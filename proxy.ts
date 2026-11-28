@@ -15,6 +15,8 @@ const correlationId = (request: NextRequest): string => {
 
 // Same attributes as the cookie written by the language switcher (lib/i18n-context.tsx).
 const LANGUAGE_COOKIE_OPTIONS = { path: '/', maxAge: 31536000, sameSite: 'lax' } as const
+const PLESK_360_MONITOR_USER_AGENT =
+  'Mozilla/5.0 (compatible; monitoring360bot/1.1; +https://app.360monitoring.com/bot.html)'
 
 /**
  * Language for an unprefixed URL, decided before anything renders: the saved
@@ -31,6 +33,21 @@ function unprefixedLanguage(request: NextRequest) {
 
 export function proxy(request: NextRequest): NextResponse {
   const { pathname } = request.nextUrl
+
+  if (
+    request.method === 'HEAD'
+    && pathname === '/'
+    && request.headers.get('user-agent') === PLESK_360_MONITOR_USER_AGENT
+  ) {
+    return new NextResponse(null, {
+      status: 200,
+      headers: {
+        'Cache-Control': 'no-store, max-age=0',
+        Pragma: 'no-cache',
+        Expires: '0',
+      },
+    })
+  }
 
   if (pathname.startsWith('/api/')) {
     const requestId = correlationId(request)

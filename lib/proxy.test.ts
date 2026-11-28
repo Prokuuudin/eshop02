@@ -8,9 +8,54 @@ import { proxy } from '../proxy'
 
 const request = (path: string, init?: ConstructorParameters<typeof NextRequest>[1]) =>
   new NextRequest(`https://hairshoppro.lv${path}`, init)
+const PLESK_360_USER_AGENT =
+  'Mozilla/5.0 (compatible; monitoring360bot/1.1; +https://app.360monitoring.com/bot.html)'
 
 describe('proxy', () => {
   beforeEach(() => guard.mockReset().mockReturnValue(null))
+
+  it('answers the exact Plesk 360 root HEAD probe without rendering', async () => {
+    const response = proxy(request('/', {
+      method: 'HEAD',
+      headers: { 'user-agent': PLESK_360_USER_AGENT },
+    }))
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store, max-age=0')
+    expect(response.headers.get('pragma')).toBe('no-cache')
+    expect(response.headers.get('expires')).toBe('0')
+    expect(response.headers.get('location')).toBeNull()
+    expect(response.headers.get('x-middleware-rewrite')).toBeNull()
+    expect(await response.text()).toBe('')
+    expect(guard).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['GET', '/', PLESK_360_USER_AGENT, '/ru'],
+    ['HEAD', '/', 'Mozilla/5.0', '/ru'],
+    ['HEAD', '/', 'monitoring360', '/ru'],
+    ['HEAD', '/catalog', PLESK_360_USER_AGENT, '/ru/catalog'],
+  ])(
+    'does not intercept %s %s with User-Agent %s',
+    (method, path, userAgent, rewritePath) => {
+      const response = proxy(request(path, { method, headers: { 'user-agent': userAgent } }))
+
+      expect(response.headers.get('x-middleware-rewrite')).toBe(`https://hairshoppro.lv${rewritePath}`)
+    },
+  )
+
+  it('keeps API handling ahead of rendering for the monitoring User-Agent', () => {
+    const response = proxy(request('/api/health', {
+      method: 'HEAD',
+      headers: {
+        'user-agent': PLESK_360_USER_AGENT,
+        'x-correlation-id': 'request-1234',
+      },
+    }))
+
+    expect(response.headers.get('x-correlation-id')).toBe('request-1234')
+    expect(guard).toHaveBeenCalledOnce()
+  })
 
   it('strips the explicit default-language prefix permanently', () => {
     const response = proxy(request('/ru/catalog?brand=test'))

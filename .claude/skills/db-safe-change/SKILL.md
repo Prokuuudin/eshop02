@@ -28,4 +28,6 @@ Never use production-destructive Prisma commands prohibited by `CLAUDE.md`. Do n
 
 ## 4. Execute and verify
 
-After approval, execute only the minimum operation with the planned safeguards. Verify through the admin surface and/or a new read-only query: compare actual IDs, counts, invariants, audit/history evidence, and fingerprint with the expected result. Report discrepancies without attempting unapproved cleanup. Preserve the recovery evidence and record what actually ran.
+Immediately before the approved write, re-check the target database/branch, stable IDs, row count, and material before-values or fingerprint. When concurrent changes are possible, validate those preconditions in the same transaction with suitable locking or isolation. On any mismatch, stop without writing and request new approval.
+
+Execute only the minimum operation with the planned safeguards. Verify through the admin surface and/or a new read-only query: compare actual IDs, counts, invariants, audit/history evidence, and fingerprint with the expected result. Report discrepancies without attempting unapproved cleanup. Preserve the recovery evidence and record what actually ran.

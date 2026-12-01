@@ -2,299 +2,48 @@
 
 ## Project
 
-`eshop02` is a production B2B e-commerce application for professional hair, beauty and nail products.
+`eshop02` (do not rename): production multilingual B2B shop for professional hair, beauty and nail products (Hairshop Pro). Stack: Next.js, React, TypeScript, Prisma, PostgreSQL (Neon), shadcn/ui, Zustand.
 
-Internal repository/project name: `eshop02`.
-Do not rename it.
+## Production
 
-Stack:
+* **Hosting:** Plesk/IIS serves `main`. Only the owner deploys (Plesk UI: Pull → NPM Install if `package*.json` changed → `build:plesk` → Restart App → `/api/health`; rollback = revert merge commit). Release handoffs state whether NPM Install, env changes or migrations are needed. See `docs/deploy-plesk.md`.
+* **Vercel:** not the production host; previews = staging on a separate Neon branch.
+* **Neon:** production DB. `.env.local` points at it: never test mutations via local dev; use a temporary Neon branch. Builds never migrate; migrations run only via `npm run db:migrate:deploy` after approval.
+* Against production Neon, never run `prisma migrate dev`, `prisma migrate reset`, `prisma db push`, `--force-reset` or any other command that can drop, reset or rewrite schema or data. A repaired migration history does not lift this ban.
+* Temporary Neon branches (backups, tests) expire 7 days after creation; a longer life needs an agreed exception with its reason and date. Permanent production and staging branches are exempt.
+* **GrinS (ERP):** source of truth for stock and prices of linked products. Exporter on the GrinS machine (no agent access) → export + manifest on FTPS → scheduled stocks-only pull; it updates stock only (sum of the Hairshop warehouses), never prices. Prices come from full or prices-only imports, primary tier `price2` (`SYNC_PRIMARY_PRICE_TIER`) → `Product.price`. No write-back to GrinS. `stock = 10000` on unlinked products means "in stock", not an actual quantity; it is not an error.
+* **hairshop-unified:** separate repo, not deployed, no production DB. Code flows only eshop02 `main` → `develop/unified-shop` by owner-started merges. Do not edit it from here or bring its code back without instruction.
+* Repo is public: no hosts, logins, server paths, secrets or real customer data in commits; fixtures are synthetic.
 
-* Next.js
-* React
-* TypeScript
-* Prisma
-* PostgreSQL / Neon
-* shadcn/ui
-* Zustand
-* Vercel
+## Working rules
 
-The application is multilingual.
-
-## Working principles
-
-Prefer the simplest safe solution.
-
-Do not introduce new abstractions, dependencies, architectural layers, or infrastructure unless they solve a concrete problem.
-
-Before changing code:
-
-1. Inspect only the files relevant to the task.
-2. Understand the existing implementation.
-3. Reuse existing patterns where reasonable.
-4. Avoid repository-wide investigation unless the task genuinely requires it.
-
-Do not refactor unrelated code.
-
-Do not fix unrelated issues unless they are critical security or data-integrity problems. Report them separately instead.
-
-## Context and token efficiency
-
-Keep investigation focused.
-
-Do not read large parts of the repository preemptively.
-
-Do not repeatedly inspect files already understood unless the implementation has changed.
-
-Prefer targeted searches for symbols, routes, imports, types and usages over broad repository scans.
-
-Do not produce long explanations of routine actions.
-
-Do not repeat information already established during the current task.
-
-If the task becomes substantially different from the original task, recommend starting a fresh session rather than accumulating unrelated context.
-
-## Subagents
-
-Default: work directly in the main agent.
-
-Do NOT spawn subagents for routine tasks such as:
-
-* localized bug fixes;
-* component changes;
-* small API changes;
-* TypeScript errors;
-* lint fixes;
-* styling;
-* translation/UI text changes;
-* adding or modifying a small feature;
-* investigating a bug with a reasonably narrow scope.
-
-Use subagents only when independent parallel investigation provides clear value.
-
-Examples:
-
-* repository-wide security audit;
-* large architectural analysis;
-* several genuinely independent subsystems;
-* complex root-cause investigation with multiple plausible areas;
-* large refactoring impact analysis.
-
-Do not use subagents merely to verify work that can be verified directly.
-
-If subagents are useful, use the minimum number necessary.
-
-Prefer specialized, narrowly scoped subagent prompts over `general-purpose`.
-
-## Planning
-
-Do not create an extensive implementation plan for small or obvious tasks.
-
-For small tasks:
-inspect → implement → verify.
-
-Use a written plan when:
-
-* multiple subsystems are affected;
-* database/schema changes are involved;
-* authentication/security architecture changes;
-* ERP synchronization changes;
-* payment logic changes;
-* migration or destructive operations are involved;
-* implementation has significant architectural choices.
-
-Do not brainstorm when the requested implementation is already clear.
-
-## Git / worktrees
-
-Do not create a Git worktree for routine fixes or small features.
-
-Use a worktree only when isolation is genuinely useful for a substantial branch of work.
-
-Do not create unnecessary branches, commits, or worktrees merely as part of a generic workflow.
-
-Never perform destructive Git operations unless explicitly requested.
+* Simplest safe change; reuse existing patterns. No new abstractions, dependencies or infrastructure without a concrete need (justify any new dependency).
+* Inspect only relevant files. Do not refactor or fix unrelated code, or turn a fix into an audit: finish, then report adjacent findings. Stop and report at once if continuing risks security, production data, payments or irreversible damage.
+* Plan in writing only for multi-subsystem, schema/data, auth/security, ERP, payment, destructive or architecturally open work. Otherwise: inspect → implement → verify → report.
+* Subagents only for clearly parallel, independent investigation; minimum number. No worktrees or extra branches for routine work.
+* Never commit, merge, deploy or run destructive Git operations without explicit instruction.
+* Keep context lean; suggest a fresh session if the task changes substantially.
 
 ## Verification
 
-Verification is required, but it should be proportional to the change.
+Proportional to real risk:
 
-### Small/local change
+* **Ordinary change:** targeted `tsc`, lint on changed files, relevant tests, then CI. CI has no secrets: it skips browser E2E and `next build`.
+* **Critical change** (auth, payments, checkout, pricing, inventory, ERP sync, schema, security, deployment config): broader checks of the affected system, a local production build if build/runtime may change or before declaring a major workstream complete, independent review where warranted.
+* **After review fixes:** verify the delta, not the whole project, unless the fix touches shared or critical code.
+* Do not rerun expensive checks without relevant changes. Never claim success without passing verification.
 
-Run only relevant checks:
+## Domain rules
 
-* TypeScript for affected code where practical;
-* lint for changed files;
-* relevant unit tests.
-
-Do not run a full repository audit.
-
-### Medium change
-
-Run:
-
-* relevant tests;
-* TypeScript;
-* lint where appropriate.
-
-### High-risk or release-level change
-
-For changes involving:
-
-* authentication;
-* authorization;
-* payments;
-* checkout;
-* database schema;
-* ERP synchronization;
-* inventory;
-* pricing;
-* security;
-* deployment configuration;
-
-perform broader verification appropriate to the affected system.
-
-Run a full production build when the change can affect build/runtime behavior or before declaring a major workstream complete.
-
-Do not repeatedly run the same expensive checks when nothing relevant has changed since the previous successful run.
-
-## Security
-
-Treat security findings seriously, but distinguish between:
-
-* exploitable vulnerability;
-* architectural weakness;
-* defense-in-depth improvement;
-* code-quality issue.
-
-Do not label something critical without explaining a realistic attack or failure path.
-
-Never weaken existing authentication, authorization, CSRF protection, rate limiting, validation, security headers, payment verification or data protection to simplify implementation.
-
-Server-side authorization is authoritative. UI restrictions alone are never considered security controls.
-
-## Money
-
-Never use floating-point arithmetic for monetary calculations.
-
-Preserve the project's Decimal/integer-safe money handling.
-
-Do not expose restricted B2B prices through public API responses, metadata, JSON-LD, server-rendered HTML or other unauthenticated surfaces.
-
-## Authentication
-
-Authentication and authorization must be enforced server-side.
-
-A UI guard or modal is not sufficient.
-
-Onboarding or forced-password-change users must not automatically receive unrestricted access to protected operations.
-
-Do not change authentication/session semantics without tracing affected server APIs.
-
-## ERP / synchronization
-
-The external ERP/live database is the authoritative source for ERP-owned data unless explicitly defined otherwise.
-
-Do not invent synchronization behavior.
-
-Before changing sync logic, identify:
-
-* source of truth;
-* field ownership;
-* direction of synchronization;
-* conflict behavior;
-* idempotency requirements;
-* stock consistency implications;
-* failure/retry behavior.
-
-Never assume last-write-wins is safe.
-
-Do not enable production synchronization or write-back without explicit instruction and appropriate safeguards.
-
-Do not use placeholder stock values as real inventory.
-
-## Database
-
-Do not make destructive schema or data changes without explicit approval.
-
-For migrations:
-
-1. explain what changes;
-2. identify compatibility/data risks;
-3. preserve rollback or recovery options where practical;
-4. verify the migration before treating it as production-ready.
-
-Do not run production migrations merely to test an idea.
-
-## Dependencies
-
-Do not install a new dependency when the task can reasonably be solved with the existing stack.
-
-Before adding one, explain:
-
-* why it is needed;
-* why existing dependencies are insufficient;
-* maintenance/security implications if material.
-
-## Scope control
-
-When given a task, first determine its actual scope.
-
-Do not turn:
-"fix this bug"
-
-into:
-"audit and redesign this subsystem."
-
-If you discover adjacent problems:
-
-1. finish the requested task;
-2. report the additional findings;
-3. do not implement unrelated changes without permission.
-
-Exception: stop and report immediately if continuing would risk security, production data, payments, or irreversible damage.
+* **Security:** separate exploitable vulnerability / architectural weakness / defense-in-depth / code quality; "critical" needs a realistic attack or failure path. Never weaken auth, authorization, CSRF, rate limiting, validation, security headers, payment verification or data protection.
+* **Auth:** server-side only; UI guards are not controls. Onboarding or forced-password-change users get no unrestricted access. Trace server APIs before changing session semantics.
+* **Money:** no floating point; keep Decimal/integer-safe handling. Restricted B2B prices never reach unauthenticated surfaces (API, metadata, JSON-LD, HTML).
+* **ERP sync:** do not invent behaviour. Before changes, define source of truth, field ownership, direction, conflicts, idempotency, stock consistency, retries. Never assume last-write-wins. No production sync/write-back without explicit instruction and safeguards. No placeholder stock as real inventory.
+* **Database:** no destructive schema/data change without approval. Migrations: explain the change, risks and rollback; verify before calling them production-ready. Never migrate production to test an idea.
 
 ## Completion report
 
-At the end of a task, keep the report concise.
-
-Report:
-
-1. what was changed;
-2. important files affected;
-3. verification performed and result;
-4. unresolved risks or decisions, if any.
-
-Do not provide a long narrative of every action performed.
-
-Do not claim success unless the relevant verification actually passed.
-
-## Default workflow
-
-For normal tasks use:
-
-UNDERSTAND
-→ inspect relevant code
-
-IMPLEMENT
-→ make the smallest correct change
-
-VERIFY
-→ run targeted checks
-
-REPORT
-→ concise result
-
-Do not automatically expand this into:
-
-brainstorm
-→ multiple subagents
-→ extensive plan
-→ worktree
-→ implementation
-→ multiple verification agents
-→ repository-wide review
-
-unless the complexity or risk of the task actually justifies it.
+Concise: what changed, key files, verification and result, open risks or decisions.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

@@ -30,6 +30,8 @@ Coordinate the GitHub release boundary. Apply `CLAUDE.md`; do not repeat its sta
 
 Present the PR URL, head SHA, CI state, unresolved review findings, and deployment notes. Then wait for explicit permission to merge. Invoking `/release`, pushing the branch, or approving the PR plan is not merge permission.
 
-After explicit approval, use the repository's merge-commit convention (`gh pr merge --merge`) unless the user chooses another method. Confirm the PR is merged and obtain the merge commit SHA from GitHub.
+Record the exact PR head SHA that passed CI and received merge approval as `<SHA>`. Immediately before merging, query the current PR head with `gh pr view --json headRefOid` and require an exact match. If HEAD changed, stop without merging, report both SHAs, and require the new HEAD to pass the necessary CI/review and receive fresh approval.
+
+Merge with the repository's merge-commit convention and the SHA guard: `gh pr merge --merge --match-head-commit <SHA>`. After merge, confirm the PR merge commit and read the full SHA of remote `main` (for example, `git ls-remote origin refs/heads/main`); do not substitute a stale local `main` SHA.
 
 Do not deploy, operate Plesk, run production migrations, merge another repository, or trigger infrastructure changes. Finish with the PR URL, merge SHA, migration/env/NPM-install handoff, and a clear statement that production deployment remains an owner action.

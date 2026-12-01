@@ -15,7 +15,9 @@ Review is read-only unless the user separately asks for fixes. Use `CLAUDE.md` f
 4. Reuse valid CI and test evidence already produced for the same SHA. Run only the smallest missing check that can resolve a material uncertainty. Use `git diff --check` for patch hygiene.
 5. Documentation or Skill-only changes need format, link/path and instruction-consistency checks; do not run TSC, lint or build solely for them.
 
-Do not turn a localized review into a security, architecture, dependency or infrastructure audit. Do not repeat an unchanged full suite after review fixes. Re-review the fix delta; widen again only when it changes shared or critical behavior.
+Substantial changes to critical authorization, payment, bonus or security logic require an independent review of the affected boundary. Ordinary changes do not require independent review merely as process ceremony.
+
+Do not turn a localized review into a security, architecture, dependency or infrastructure audit. After local fixes, review the fix delta rather than repeating the full review or unchanged suite. Widen only when the fix changes shared or critical behavior, invalidates earlier evidence, or introduces a new material dependency or risk.
 
 ## Report
 

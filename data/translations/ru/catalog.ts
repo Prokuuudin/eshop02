@@ -274,7 +274,7 @@ const ruCatalog: Record<string, string> = {
   'product.bulkProgressUnlocked': 'Оптовая цена активна!',
   'product.addToWishlist': 'В избранное',
   'product.inStock': 'В наличии',
-  'product.outOfStock': 'Нет в наличии',
+  'product.outOfStock': 'Под заказ',
   'product.quantity': 'Количество',
   'product.minimumOrder': 'Минимальный заказ',
   'product.pieces': 'шт.',

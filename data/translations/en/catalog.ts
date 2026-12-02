@@ -54,7 +54,7 @@ const enCatalog: Record<string, string> = {
   'product.bulkProgressUnlocked': 'Wholesale price active!',
   'product.addToWishlist': 'Add to Wishlist',
   'product.inStock': 'In Stock',
-  'product.outOfStock': 'Out of Stock',
+  'product.outOfStock': 'On request',
   'product.quantity': 'Quantity',
   'product.minimumOrder': 'Minimum order',
   'product.pieces': 'pcs',

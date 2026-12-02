@@ -54,7 +54,7 @@ const lvCatalog: Record<string, string> = {
   'product.bulkProgressUnlocked': 'Vairumtirdzniecības cena aktīva!',
   'product.addToWishlist': 'Pievienot favorītiem',
   'product.inStock': 'Pieejams',
-  'product.outOfStock': 'Nav pieejams',
+  'product.outOfStock': 'Pēc pasūtījuma',
   'product.quantity': 'Daudzums',
   'product.minimumOrder': 'Minimālais pasūtījums',
   'product.pieces': 'gab.',

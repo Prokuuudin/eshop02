@@ -10,7 +10,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { readFtpsRunFilesSnapshot } from '@/lib/sync/ftps-client'
 import { sendClientSyncAlert } from '@/lib/sync/grins-clients/alert'
-import type { SqlTx } from '@/lib/sync/grins-clients/db'
+import { prismaClientSyncTransaction } from '@/lib/sync/grins-clients/prisma-transaction'
 import { runGrinsClientSync } from '@/lib/sync/grins-clients/run'
 import { CLIENTS_MANIFEST_MAX_BYTES, CLIENTS_XML_MAX_BYTES, getClientsFtpsConfig } from '@/lib/sync/grins-clients/source'
 
@@ -29,19 +29,7 @@ async function main(): Promise<number> {
         manifestMaxBytes: CLIENTS_MANIFEST_MAX_BYTES,
         onRetry: (retry) => console.log(JSON.stringify({ event: 'grins_client_ftps_retry', ...retry })),
       }),
-      transaction: (fn, { readOnly }) => prisma.$transaction(async (tx) => {
-        if (readOnly) await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY')
-        const sql: SqlTx = {
-          query: async <T,>(text: string, params: unknown[] = []) => {
-            if (/^\s*(SET|LOCK)\b/iu.test(text)) {
-              await tx.$executeRawUnsafe(text, ...params)
-              return [] as T[]
-            }
-            return tx.$queryRawUnsafe<T[]>(text, ...params)
-          },
-        }
-        return fn(sql)
-      }, { timeout: 120_000, maxWait: 15_000 }),
+      transaction: prismaClientSyncTransaction(prisma),
       hashPassword: () => bcrypt.hash(randomBytes(32).toString('hex'), 12),
       newId: () => randomUUID(),
       sendAlert: (alert) => sendClientSyncAlert(alert),

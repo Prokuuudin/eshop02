@@ -131,7 +131,7 @@ email (`@client.local`); переносить SoglKlient в маркетинго
 
 - [x] 0. Ветка `feat/grins-client-sync` от `origin/main`, влит экспортёр 1.1.0 (PR #49).
 - [x] 1. Рабочий документ задачи.
-- [ ] 2. Экспортёр: задание `clients` (конфиг `job`, параметризованный снимок, схема POTREB,
+- [x] 2. Экспортёр: задание `clients` (конфиг `job`, параметризованный снимок, схема POTREB,
       сборка XML+manifest, preflight по числу строк, публикация run-files), unittest, пример конфига.
 - [ ] 3. Pro: разбор XML+manifest клиентов (kind, SHA, count, свежесть) + тесты.
 - [ ] 4. Pro: чистый планировщик (порт правил разового импорта) + тесты на синтетике.
@@ -152,10 +152,18 @@ email (`@client.local`); переносить SoglKlient в маркетинго
 
 - Этап 0: merge `96df4178` — `tools/grins-pro-exporter/**`, `docs/grins-pro-exporter-runbook.md`.
 - Этап 1: `docs/tasks/grins-client-sync.md`.
+- Этап 2 (экспортёр 1.2.0): `grins_pro_exporter/clients.py` (схема POTREB закреплена: 66 полей /
+  1140 B / отпечаток `669a7511…`; DATE/LOGICAL; недопустимые для XML и неопределённые cp1257
+  символы → U+FFFD; preflight: минимум строк, падение > 5 % / рост > 10 % к прошлой выгрузке,
+  round-trip XML), `config.py` (`job`, `clientsPreflight`, clients ⇒ только `run-files`),
+  `snapshot.py` (`required_files`), `__main__.py` (диспетчер по `job`, `build-clients`),
+  `config.clients.example.json`, `run-clients-exporter.cmd`, `tests/test_clients.py`,
+  `tests/fixtures.py` (синтетический POTREB). Товарное задание не менялось (кроме версии в manifest).
 
 ## Результаты проверок
 
-_(пока нет)_
+- Этап 2: `python -m unittest discover -s tests -t tests` → 150 тестов OK (5 skipped — golden,
+  нужны реальные файлы). Проверка на реальной копии POTREB (локально, вне Git) — в этапе 10.
 
 ## Открытые вопросы / блокеры
 
@@ -172,4 +180,4 @@ _(пока нет)_
 
 ## Следующий шаг
 
-Этап 2: задание `clients` в `tools/grins-pro-exporter`.
+Этап 3: разбор XML+manifest клиентов на стороне Pro (`lib/sync/grins-clients/`).

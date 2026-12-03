@@ -10,10 +10,19 @@ from .preflight import Thresholds
 from .publish import LAYOUTS, validate_remote_dir, validate_remote_name, PublishError
 
 MODES = ('shadow', 'publish')
+JOBS = ('products', 'clients')
 
 
 class ConfigError(Exception):
     pass
+
+
+@dataclass
+class ClientThresholds:
+    """Client job preflight (job "clients"): POTREB row count bounds against the last good export."""
+    min_clients: int = 10000
+    max_drop_ratio: float = 0.05
+    max_growth_ratio: float = 0.10
 
 
 @dataclass
@@ -48,6 +57,8 @@ class Config:
     thresholds: Thresholds = field(default_factory=Thresholds)
     publish: Optional[PublishConfig] = None
     alerts: Optional[dict] = None
+    job: str = 'products'
+    client_thresholds: ClientThresholds = field(default_factory=ClientThresholds)
 
 
 def _abs(path: str, name: str) -> str:
@@ -92,6 +103,10 @@ def parse_config(raw: dict) -> Config:
     mode = raw.get('mode', 'shadow')
     if mode not in MODES:
         raise ConfigError('mode must be one of %s' % ', '.join(MODES))
+    job = raw.get('job', 'products')
+    if job not in JOBS:
+        raise ConfigError('job must be one of %s' % ', '.join(JOBS))
+    cpf = raw.get('clientsPreflight') or {}
     try:
         t = Thresholds(
             min_products=int(pf.get('minProducts', 14000)),
@@ -105,7 +120,12 @@ def parse_config(raw: dict) -> Config:
             state_dir=dirs['stateDir'], mode=mode,
             max_attempts=int(snap.get('maxAttempts', 3)), pause_seconds=float(snap.get('pauseBetweenCopiesSeconds', 5)),
             retry_delay_seconds=float(snap.get('retryDelaySeconds', 60)), keep_runs=int(snap.get('keepRuns', 3)),
-            keep_outputs=int(raw.get('keepOutputs', 14)), thresholds=t, alerts=raw.get('alerts'),
+            keep_outputs=int(raw.get('keepOutputs', 14)), thresholds=t, alerts=raw.get('alerts'), job=job,
+            client_thresholds=ClientThresholds(
+                min_clients=int(cpf.get('minClients', 10000)),
+                max_drop_ratio=float(cpf.get('maxDropRatio', 0.05)),
+                max_growth_ratio=float(cpf.get('maxGrowthRatio', 0.10)),
+            ),
         )
     except (TypeError, ValueError) as e:
         raise ConfigError('invalid numeric setting: %s' % e)
@@ -115,6 +135,9 @@ def parse_config(raw: dict) -> Config:
         raise ConfigError('snapshot.keepRuns must be 1..100 and keepOutputs 1..1000')
     if t.min_products < 1 or not 0 < t.max_drop_ratio < 1 or t.max_growth_ratio <= 0:
         raise ConfigError('preflight thresholds out of range')
+    ct = cfg.client_thresholds
+    if ct.min_clients < 1 or not 0 < ct.max_drop_ratio < 1 or ct.max_growth_ratio <= 0:
+        raise ConfigError('clientsPreflight thresholds out of range')
     pub = raw.get('publish')
     if pub:
         try:
@@ -143,6 +166,8 @@ def parse_config(raw: dict) -> Config:
             raise ConfigError('publish.layout "run-files" requires requireRemoteSize')
         if any(k in pub for k in ('password', 'user', 'username')):
             raise ConfigError('credentials must not be in the config file; use publish.credentialTarget')
+    if job == 'clients' and cfg.publish and cfg.publish.layout != 'run-files':
+        raise ConfigError('job "clients" publishes only with publish.layout "run-files"')
     if mode == 'publish' and not cfg.publish:
         raise ConfigError('mode "publish" requires a publish section')
     return cfg

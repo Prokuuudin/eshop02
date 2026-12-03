@@ -7,6 +7,11 @@
   python -m grins_pro_exporter --config ... probe-ftps                                  # capability test with probe-* files only (per publish.layout)
   python -m grins_pro_exporter build --snapshot-dir DIR --out FILE [--manifest FILE]    # offline, from an existing snapshot copy
   python -m grins_pro_exporter compare --legacy A.xml --pro B.xml [--same-snapshot] [--report R.json]
+  python -m grins_pro_exporter build-clients --snapshot-dir DIR --out FILE              # offline clients XML from a POTREB.DB copy
+
+A config with "job": "clients" runs the daily client export (POTREB.DB -> clients XML, run-files
+publication to its own remote directory) instead of the product export; run/check-config/probe-ftps
+work the same way for both jobs.
 
 Publishing happens only when the config says "mode": "publish" AND neither --dry-run nor --shadow
 is given. Exit codes: 0 ok, 2 compare found suspicious differences, 10 skipped (another run holds
@@ -50,7 +55,24 @@ def main(argv=None) -> int:
     c.add_argument('--pro', required=True)
     c.add_argument('--same-snapshot', action='store_true')
     c.add_argument('--report')
+    bc = sub.add_parser('build-clients')
+    bc.add_argument('--snapshot-dir', required=True)
+    bc.add_argument('--out', required=True)
     a = ap.parse_args(argv)
+
+    if a.cmd == 'build-clients':
+        from .clients import client_stats, read_clients, render_clients_xml
+        from .paradox import ParadoxError
+        try:
+            data = read_clients(a.snapshot_dir)
+        except ParadoxError as e:
+            _print({'error': str(e)})
+            return EXIT_SOURCE
+        xml = render_clients_xml(data['rows'])
+        write_verified(os.path.abspath(a.out), xml)
+        _print({'clients': len(data['rows']), 'bytes': len(xml), 'sha256': hashlib.sha256(xml).hexdigest(),
+                'stats': client_stats(data['rows'])})
+        return EXIT_OK
 
     if a.cmd == 'compare':
         from .compare import compare
@@ -111,7 +133,9 @@ def main(argv=None) -> int:
     if a.cmd == 'check-config':
         from .credentials import SecretError, read_windows_credential
         from .snapshot import REQUIRED_FILES, SnapshotError, resolve_source_file
-        report = {'mode': cfg.mode, 'source': cfg.source_db_path, 'publishConfigured': bool(cfg.publish), 'publishLayout': cfg.publish.layout if cfg.publish else None,
+        if cfg.job == 'clients':
+            from .clients import CLIENT_FILES as REQUIRED_FILES  # noqa: F811
+        report = {'job': cfg.job, 'mode': cfg.mode, 'source': cfg.source_db_path, 'publishConfigured': bool(cfg.publish), 'publishLayout': cfg.publish.layout if cfg.publish else None,
                   'alerts': (cfg.alerts or {}).get('type', 'none'), 'checks': {}}
         ok = True
         for name in REQUIRED_FILES:
@@ -158,6 +182,9 @@ def main(argv=None) -> int:
 
     mode = 'dry-run' if a.dry_run else 'shadow' if a.shadow else cfg.mode
     try:
+        if cfg.job == 'clients':
+            from .clients import run_clients
+            return run_clients(cfg, mode, log)
         return run(cfg, mode, log)
     except Exception as e:  # noqa: BLE001
         log('export_failed', level='error', stage='cli', reason=str(e))

@@ -9,6 +9,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 CENIC_FIELDS = [('KeyPx', 22, 4), ('TovarKod', 1, 14), ('StrihKod', 1, 14), ('Xarakter', 1, 45), ('SkladKod', 1, 6), ('TovarNai', 1, 60), ('Emkost', 6, 8), ('Krepost', 6, 8), ('AkcizNalog', 6, 8), ('EdIzm', 1, 6), ('EdIzm1', 1, 6), ('EdIzm2', 1, 6), ('EdIzmKoef1', 6, 8), ('EdIzmKoef2', 6, 8), ('Massa', 6, 8), ('ProcNal', 3, 2), ('SchetKod', 1, 4), ('Cena1', 6, 8), ('Cena2', 6, 8), ('Cena3', 6, 8), ('Cena4', 6, 8), ('TovarGrup', 1, 15), ('UpakKoeff', 6, 8), ('UpakKod', 1, 14), ('NormaZapas1', 6, 8), ('NormaZapas2', 6, 8), ('KlientKod', 1, 6), ('AlkogolGrup', 1, 40), ('PlanPrizn', 9, 1), ('PlanKod', 1, 1), ('DniRezerv', 3, 2), ('CenaUchetn1', 6, 8), ('CenaUchetn2', 6, 8), ('CenaUchetn3', 6, 8), ('CenaUchetn4', 6, 8), ('CenaUchetn5', 6, 8), ('CenaNakl1', 6, 8), ('CenaNakl2', 6, 8), ('CenaNakl3', 6, 8), ('CenaNakl4', 6, 8), ('CenaNakl5', 6, 8), ('DataCenaUchetn1', 2, 4), ('DataCenaUchetn2', 2, 4), ('DataCenaUchetn3', 2, 4), ('DataCenaUchetn4', 2, 4), ('DataCenaUchetn5', 2, 4), ('Parol', 1, 6), ('ParolKorr', 1, 6), ('SozdData', 2, 4), ('KorrData', 2, 4), ('SrokGarantDni', 3, 2), ('SrokGarantChas', 3, 2), ('Brutto', 6, 8), ('EdIzmDef', 3, 2), ('Comment', 12, 20), ('ProcZarPlata', 6, 8), ('ProcProcee', 6, 8), ('TovarNaiKratk', 1, 40), ('TamozKod', 1, 14), ('ValstProizvKod', 1, 2), ('ProcNaklRashod', 6, 8), ('ProcSkid', 6, 8), ('KolvoDefault', 6, 8), ('ProizvodKod', 1, 6), ('TovarZapret', 9, 1), ('PriznKonvCen', 9, 1), ('KolvoVihod', 6, 8), ('Revers', 1, 2)]
 OSTATOK_FIELDS = [('KeyPx', 22, 4), ('SkladKod', 1, 6), ('TovarKod', 1, 14), ('CenaUcetn', 6, 8), ('DataPrihod', 2, 4), ('DataRashod', 2, 4), ('Kolvo', 6, 8), ('KolvoOld', 6, 8), ('KolvoRezerv', 6, 8), ('OstatkFakt', 6, 8), ('DataOporn', 2, 4), ('KolvoOporn', 6, 8), ('Parol', 1, 6), ('ParolKorr', 1, 6), ('SozdData', 2, 4), ('KorrData', 2, 4), ('Summa', 6, 8), ('SummaOporn', 6, 8), ('KolvoPrihod', 6, 8), ('SummaPrihod', 6, 8), ('SummaRezerv', 6, 8), ('CenaUcetnDo', 6, 8), ('SummaLVL', 6, 8)]
 
+# POTREB (clients): names/types/sizes of the GrinS layout pinned on 2026-12-03; no client data.
+POTREB_FIELDS = [('KlientKod', 1, 6), ('KlientNpp', 1, 2), ('AnalitDet', 1, 20), ('KlientNai', 1, 80), ('KlientAdr', 1, 80), ('BankaKorSchet', 1, 35), ('KlientSchet', 1, 35), ('BankaNai', 1, 80), ('BankaKod', 1, 25), ('BankaInd', 1, 6), ('KlientVid', 1, 10), ('KlientLic', 1, 75), ('KlientRegNod', 1, 25), ('KlientRegNum', 1, 25), ('KlientAdrUr', 1, 80), ('KlientTelef', 1, 50), ('KlientFio', 1, 40), ('BankaAdr', 1, 80), ('OplatSrok', 3, 2), ('OptPrizn', 1, 1), ('ProcSkid', 6, 8), ('Agent', 1, 25), ('SchetPoluc', 1, 8), ('SumKredit', 6, 8), ('Parol', 1, 6), ('ParolKorr', 1, 6), ('SozdData', 2, 4), ('KorrData', 2, 4), ('SvojNpp', 1, 2), ('OperacKod', 1, 2), ('OplatKod', 1, 2), ('DniPost', 3, 2), ('DniZakaz', 3, 2), ('MarshrutNum', 1, 14), ('ProcSkidKolvo', 6, 8), ('KlientPlatKod', 1, 6), ('KlientFax', 1, 11), ('KlientMail', 1, 50), ('KlientZapret', 9, 1), ('PriznNakopl', 1, 2), ('SumOporn', 6, 8), ('OplatSrokKreditor', 3, 2), ('DniZakaza', 1, 7), ('KlientZapretPlat', 9, 1), ('ValstKod', 1, 2), ('LicData', 2, 4), ('LicDataKon', 2, 4), ('KlientPlatData', 2, 4), ('Prim', 1, 20), ('PriznElektronSchet', 9, 1), ('SchetVozv', 1, 8), ('TerminalNum', 1, 15), ('PriznBankSchet', 9, 1), ('BankaBalSchet', 1, 8), ('BankaBalSchetAnalit', 1, 20), ('GrupaDop', 1, 20), ('KlientKodDop', 1, 7), ('KlientSkladKod', 1, 6), ('PriznZanesenVKassu', 9, 1), ('SektorKod', 1, 10), ('NumVMarshrut', 1, 20), ('TeritKod', 1, 7), ('GrupaNodal', 1, 30), ('PriznUcetaSkidPoTovaru', 9, 1), ('OpornData', 2, 4), ('SoglKlient', 9, 1)]
+
 BLOCK = 2048
 
 
@@ -27,6 +30,11 @@ def enc_value(ftype: int, size: int, v) -> bytes:
         return bytes(b)
     if ftype == 22:
         return bytes([((v >> 24) & 0xFF) ^ 0x80]) + (v & 0xFFFFFF).to_bytes(3, 'big')
+    if ftype == 2:   # date -> day number (1 = 0001-01-01), or a raw int for out-of-range values
+        n = v.toordinal() if hasattr(v, 'toordinal') else int(v)
+        return ((n ^ 0x80000000) & 0xFFFFFFFF).to_bytes(4, 'big')
+    if ftype == 9:
+        return bytes([0x81 if v else 0x80])
     return b'\x00' * size
 
 
@@ -91,6 +99,21 @@ def write_snapshot(directory: str, cenic_rows: List[dict], ostatok_rows: List[di
     os.makedirs(directory, exist_ok=True)
     write_table(os.path.join(directory, 'CENIC.DB'), CENIC_FIELDS, cenic_rows)
     write_table(os.path.join(directory, 'OSTATOK.DB'), OSTATOK_FIELDS, ostatok_rows, header_size=2048, **ostatok_kw)
+    return directory
+
+
+def client(code: str, name: str = 'Anna Testa', email: str = '', phone: str = '', blocked=False, npp: str = '1',
+           created=None, modified=None, **extra) -> dict:
+    """One synthetic POTREB row (fictional values only)."""
+    row = {'KlientKod': right(code, 6) if code else None, 'KlientNpp': npp, 'KlientNai': name, 'KlientTelef': phone or None,
+           'KlientMail': email or None, 'KlientZapret': blocked, 'SozdData': created, 'KorrData': modified}
+    row.update(extra)
+    return row
+
+
+def write_clients(directory: str, rows: List[dict], **kw) -> str:
+    os.makedirs(directory, exist_ok=True)
+    write_table(os.path.join(directory, 'POTREB.DB'), POTREB_FIELDS, rows, **kw)
     return directory
 
 

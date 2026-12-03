@@ -270,7 +270,7 @@ class QuarantineRunnerTests(unittest.TestCase):
         self.assertIn('stock_quarantine', events)
         man = self.manifest(cfg, log)
         self.assertEqual(man['schemaVersion'], 1)                         # consumer contract unchanged
-        self.assertEqual(man['exporterVersion'], '1.1.0')
+        self.assertEqual(man['exporterVersion'], '1.2.0')
         self.assertEqual(man['productCount'], 20)                         # SKU stays in the feed
         self.assertEqual(man['stockQuarantine']['skus'], [{'sku': 'P00002', 'lots': [{'warehouse': '10000', 'kolvo': '7.99'}]}])
         self.assertEqual(man['stats']['totalQuantity'], 5)                # P00002's integer 4 not exported

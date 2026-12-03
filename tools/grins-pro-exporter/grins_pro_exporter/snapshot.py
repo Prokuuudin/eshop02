@@ -6,7 +6,7 @@ snapshot is accepted only when SHA-256(A) == SHA-256(B) for every file and the s
 not move. Otherwise the attempt is discarded and retried a bounded number of times; exhausting the
 attempts fails closed (nothing is generated or published).
 
-Only CENIC.DB and OSTATOK.DB are required: the proven reader walks the .DB data blocks and never
+The product job requires CENIC.DB and OSTATOK.DB; the client job passes required_files=('POTREB.DB',). The proven reader walks the .DB data blocks and never
 uses the .PX primary index or the .MB memo file (CENIC.Comment is not exported).
 """
 from __future__ import annotations
@@ -77,11 +77,12 @@ def copy_with_hash(src: str, dst: str) -> Tuple[str, int]:
 def take_stable_snapshot(source_dir: str, run_dir: str, max_attempts: int = 3, pause_seconds: float = 5,
                          retry_delay_seconds: float = 60, log: Callable[..., None] = lambda *a, **k: None,
                          sleep: Callable[[float], None] = time.sleep,
-                         copy: Callable[[str, str], Tuple[str, int]] = copy_with_hash) -> dict:
+                         copy: Callable[[str, str], Tuple[str, int]] = copy_with_hash,
+                         required_files: Tuple[str, ...] = REQUIRED_FILES) -> dict:
     if max_attempts < 1:
         raise SnapshotError('max_attempts must be >= 1')
     os.makedirs(run_dir)          # a fresh directory per run; never reuse an existing one
-    sources = {name: resolve_source_file(source_dir, name) for name in REQUIRED_FILES}
+    sources = {name: resolve_source_file(source_dir, name) for name in required_files}
     for attempt in range(1, max_attempts + 1):
         log('snapshot_started', attempt=attempt, maxAttempts=max_attempts)
         base = os.path.join(run_dir, 'attempt-%d' % attempt)
@@ -96,7 +97,7 @@ def take_stable_snapshot(source_dir: str, run_dir: str, max_attempts: int = 3, p
             sleep(pause_seconds)
             b = {n: copy(p, os.path.join(b_dir, n)) for n, p in sources.items()}
             after = {n: _meta(p) for n, p in sources.items()}
-            for n in REQUIRED_FILES:
+            for n in required_files:
                 if a[n] != b[n]:
                     reasons.append('%s changed between copy A and copy B' % n)
                 if before[n] != after[n]:

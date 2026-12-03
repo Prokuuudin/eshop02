@@ -78,13 +78,15 @@ export const USER_REFERENCES: readonly UserReference[] = [
   owner('ProductNewsSubscription', 'userId', true, { uniqueWith: 'productId' }),
   owner('PromoCodeRedemption', 'userId', false),
   owner('UserNotification', 'userId', true),
-  // Customer data that only exists once the account was used in the new shop, or that cannot be
-  // restored exactly (tokens are secrets, bonus ledgers are balance chains).
-  ownerBlock('Session', 'userId', true, 'source_sessions'),
-  ownerBlock('PasswordResetToken', 'userId', true, 'source_pending_tokens'),
-  ownerBlock('MfaChallenge', 'userId', true, 'source_pending_tokens'),
-  ownerBlock('InvitationToken', 'userId', true, 'source_invitations'),
-  ownerBlock('InvitationDelivery', 'userId', true, 'source_invitations'),
+  // Inactive access rows are owner history: move them so an undo remains exact. Live rows are
+  // checked separately by admin-account-merge and can only be revoked by the explicit guarded
+  // «revoke access and merge» path. Token hashes are never copied into the recovery record.
+  owner('Session', 'userId', true),
+  owner('PasswordResetToken', 'userId', true),
+  owner('MfaChallenge', 'userId', true),
+  owner('InvitationToken', 'userId', true),
+  owner('InvitationDelivery', 'userId', true),
+  // Bonus ledgers are balance chains and cannot be folded safely.
   ownerBlock('BonusTransaction', 'userId', true, 'source_bonus_history'),
   ownerBlock('CompanyMember', 'userId', false, 'source_company'),
   ownerBlock('CompanyActivityLog', 'userId', false, 'source_company'),

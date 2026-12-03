@@ -73,14 +73,19 @@ export async function restoreAccountMerge(tx: Db, sourceId: string): Promise<Res
     throw new AccountMergeError('target_changed', 409)
   }
 
-  // New ways into the card account since the merge (the merge refused open tokens on it).
+  // New live ways into the card account since the merge. Expired credentials are inert owner
+  // history and may have existed before the merge; accepted invitations created after it still
+  // prove that the account was activated and therefore block an automatic undo.
   const mergedAt = record.dbMergedAt
   const [{ n: access }] = await tx.$queryRaw<Array<{ n: number }>>`
-    SELECT ((SELECT count(*) FROM "PasswordResetToken" WHERE "userId" = ${targetId})
-          + (SELECT count(*) FROM "MfaChallenge" WHERE "userId" = ${targetId})
-          + (SELECT count(*) FROM "InvitationToken" WHERE "userId" = ${targetId} AND (status <> 'accepted' OR "createdAt" >= ${mergedAt}::timestamp))
+    SELECT ((SELECT count(*) FROM "PasswordResetToken" WHERE "userId" = ${targetId} AND "expiresAt" > CURRENT_TIMESTAMP)
+          + (SELECT count(*) FROM "MfaChallenge" WHERE "userId" = ${targetId} AND "expiresAt" > CURRENT_TIMESTAMP)
+          + (SELECT count(*) FROM "InvitationToken" WHERE "userId" = ${targetId}
+              AND ((status = 'sent' AND "acceptedAt" IS NULL AND "expiresAt" > CURRENT_TIMESTAMP)
+                OR (status = 'accepted' AND "createdAt" >= ${mergedAt}::timestamp)))
           + (SELECT count(*) FROM "InvitationDelivery" WHERE "userId" = ${targetId} AND "sentAt" >= ${mergedAt}::timestamp)
-          + (SELECT count(*) FROM "Session" WHERE "userId" = ${targetId} AND "createdAt" >= ${mergedAt}::timestamp))::int AS n`
+          + (SELECT count(*) FROM "Session" WHERE "userId" = ${targetId} AND "createdAt" >= ${mergedAt}::timestamp
+              AND "expiresAt" > CURRENT_TIMESTAMP))::int AS n`
   if (access > 0) throw new AccountMergeError('target_new_access', 409)
 
   // Mailing blocks exactly as the merge left them; nobody may change them until this commits.

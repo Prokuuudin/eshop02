@@ -11,6 +11,7 @@ vi.mock('@/lib/mailer', () => ({ sendEmail: vi.fn() }))
 import {
   SECRET_USER_FIELDS,
   TARGET_RESTORE_COLUMNS,
+  canRevokeAccessAndMerge,
   evaluateMergeBlockers,
   planProfile,
   type BlockerInput,
@@ -39,11 +40,15 @@ const card = (fields: Partial<MergeUserRow> = {}): MergeUserRow => legacy({
   createdAt: new Date('2026-08-01T12:00:00.000Z'), updatedAt: new Date('2026-09-01T12:00:00.000Z'), ...fields,
 })
 const noRefs = Object.fromEntries(USER_REFERENCES.map((ref) => [referenceKey(ref), 0]))
+const noActiveAccess = {
+  source: { sessions: 0, passwordResets: 0, mfaChallenges: 0, invitations: 0 },
+  target: { passwordResets: 0, mfaChallenges: 0, invitations: 0 },
+}
 const blockers = (overrides: Partial<BlockerInput> = {}) => {
   const source = overrides.source ?? legacy()
   const target = overrides.target ?? card()
   return evaluateMergeBlockers({
-    source, target, sourceReferences: noRefs, sourceSettingsReferences: 0, sourceOpenOrders: 0, targetPendingTokens: 0,
+    source, target, sourceReferences: noRefs, sourceSettingsReferences: 0, sourceOpenOrders: 0, activeAccess: noActiveAccess,
     sourceHasRevokedCard: false, targetCardRevoked: false, profileConflicts: planProfile(source, target).conflicts,
     ...overrides,
   })
@@ -139,7 +144,11 @@ describe('evaluateMergeBlockers', () => {
     ['target without card', { target: card({ cardNumber: null }) }, ['target_no_card']],
     ['revoked target card', { targetCardRevoked: true }, ['target_card_revoked']],
     ['erased target', { target: card({ cardRecoveryEmailHash: 'h' }) }, ['target_erased']],
-    ['open invitation on the target', { targetPendingTokens: 1 }, ['target_pending_tokens']],
+    ['active source session', { activeAccess: { ...noActiveAccess, source: { ...noActiveAccess.source, sessions: 1 } } }, ['source_sessions']],
+    ['active source password reset', { activeAccess: { ...noActiveAccess, source: { ...noActiveAccess.source, passwordResets: 1 } } }, ['source_pending_tokens']],
+    ['active source MFA challenge', { activeAccess: { ...noActiveAccess, source: { ...noActiveAccess.source, mfaChallenges: 1 } } }, ['source_pending_tokens']],
+    ['active source invitation', { activeAccess: { ...noActiveAccess, source: { ...noActiveAccess.source, invitations: 1 } } }, ['source_invitations']],
+    ['open invitation on the target', { activeAccess: { ...noActiveAccess, target: { ...noActiveAccess.target, invitations: 1 } } }, ['target_pending_tokens']],
     ['same account', { source: card(), target: card() }, ['same_account', 'source_has_card', 'source_no_email', 'source_secrets']],
   ] as Array<[string, Partial<BlockerInput>, string[]]>)('refuses: %s', (_label, overrides, expected) => {
     expect(blockers(overrides)).toEqual(expected)
@@ -151,6 +160,15 @@ describe('evaluateMergeBlockers', () => {
       if (ref.policy === 'block') expect(result, referenceKey(ref)).toEqual([ref.blocker])
       else expect(result, referenceKey(ref)).toEqual([])
     }
+  })
+
+  it('offers access revocation only for the narrow access-only case', () => {
+    expect(canRevokeAccessAndMerge({ source: legacy({ mustChangePassword: false }), blockers: ['source_activated'] })).toBe(true)
+    expect(canRevokeAccessAndMerge({ source: legacy(), blockers: ['source_sessions', 'target_pending_tokens'] })).toBe(true)
+    expect(canRevokeAccessAndMerge({ source: legacy({ privacyAcknowledgedAt: new Date() }), blockers: ['source_activated'] })).toBe(false)
+    expect(canRevokeAccessAndMerge({ source: legacy({ mfaEnabled: true }), blockers: ['source_activated'] })).toBe(false)
+    expect(canRevokeAccessAndMerge({ source: legacy({ mustChangePassword: false }), blockers: ['source_activated', 'source_open_orders'] })).toBe(false)
+    expect(canRevokeAccessAndMerge({ source: legacy(), blockers: [] })).toBe(false)
   })
 })
 

@@ -88,6 +88,7 @@ describe('POST /api/admin/users/merge', () => {
     ['with an unknown reason code', { reasonCode: 'because' }],
     ['with a free-text reason field', { reason: 'same person' }],
     ['with unknown fields', { force: true }],
+    ['with a non-boolean access confirmation', { revokeAccessAndMerge: 'yes' }],
   ])('refuses a request %s', async (_label, fields) => {
     expect((await send('POST', mergeBody(fields))).status).toBe(400)
     expect(transactionMock).not.toHaveBeenCalled()
@@ -135,6 +136,21 @@ describe('POST /api/admin/users/merge', () => {
     const response = await send('POST', mergeBody())
     expect(await response.json()).toEqual({ alreadyMerged: true, targetId: 'card-1' })
     expect(auditMock).not.toHaveBeenCalled()
+  })
+
+  it('passes the separate access-revocation confirmation and audits counts without credential material', async () => {
+    const accessRevoked = {
+      source: { sessions: 1, passwordResets: 1, mfaChallenges: 0, invitations: 0 },
+      target: { passwordResets: 0, mfaChallenges: 0, invitations: 1 },
+    }
+    mergeMock.mockResolvedValueOnce({ ...MERGED, accessRevoked, sourcePasswordDiscarded: true })
+
+    const response = await send('POST', mergeBody({ revokeAccessAndMerge: true }))
+    expect(response.status).toBe(200)
+    expect(mergeMock).toHaveBeenCalledWith(TX, expect.objectContaining({ revokeAccessAndMerge: true }))
+    const entry = auditMock.mock.calls[0][3]
+    expect(entry.after).toMatchObject({ accessRevoked, sourcePasswordDiscarded: true })
+    expect(JSON.stringify(entry)).not.toMatch(/tokenHash|passwordHash|pkLast3|challengeToken/iu)
   })
 
   it.each([

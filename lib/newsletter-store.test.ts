@@ -1,19 +1,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 
-const settingUpsertMock = vi.hoisted(() => vi.fn())
-
 vi.mock('server-only', () => ({}))
-vi.mock('@/lib/prisma', () => ({
-  prisma: {
-    keyValueSetting: {
-      upsert: settingUpsertMock,
-    },
-  },
-}))
+vi.mock('@/lib/prisma', () => ({ prisma: {} }))
 
-import { prisma } from '@/lib/prisma'
 import {
-  subscribeToNewsletter,
   marketingUnsubToken,
   verifyMarketingUnsubToken,
   marketingUnsubUrl,
@@ -69,78 +59,5 @@ describe('marketing unsubscribe token', () => {
 
     vi.stubEnv('NEWSLETTER_UNSUB_SECRET', 'configured-secret')
     expect(marketingUnsubAvailable()).toBe(true)
-  })
-})
-
-describe('subscribeToNewsletter', () => {
-  it('calls upsert with lowercased email in key', async () => {
-    settingUpsertMock.mockResolvedValue({
-      key: 'newsletter:subscriber:foo@bar.com',
-      value: { email: 'foo@bar.com', consentAt: '2026-01-01T00:00:00.000Z' },
-    })
-
-    await subscribeToNewsletter('Foo@Bar.com')
-
-    expect(prisma.keyValueSetting.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { key: 'newsletter:subscriber:foo@bar.com' },
-      })
-    )
-  })
-
-  it('stores value with lowercased email and ISO timestamp in both create and update', async () => {
-    settingUpsertMock.mockResolvedValue({
-      key: 'newsletter:subscriber:test@example.com',
-      value: { email: 'test@example.com', consentAt: '2026-01-01T00:00:00.000Z' },
-    })
-
-    await subscribeToNewsletter('Test@Example.com')
-
-    const call = vi.mocked(prisma.keyValueSetting.upsert).mock.calls[0][0]
-
-    // create/update.value are typed as the generic Prisma Json union, which doesn't
-    // expose our subscriber shape — cast to the shape the store actually writes.
-    const createValue = call.create.value as unknown as { email: string; consentAt: string }
-    const updateValue = call.update.value as unknown as { email: string; consentAt: string }
-
-    // Check create payload
-    expect(createValue).toEqual(
-      expect.objectContaining({
-        email: 'test@example.com',
-      })
-    )
-    expect(createValue.consentAt).toBeTruthy()
-    // Verify consentAt is an ISO string
-    expect(typeof createValue.consentAt).toBe('string')
-    expect(createValue.consentAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/)
-
-    // Check update payload
-    expect(updateValue).toEqual(
-      expect.objectContaining({
-        email: 'test@example.com',
-      })
-    )
-    expect(updateValue.consentAt).toBeTruthy()
-    expect(typeof updateValue.consentAt).toBe('string')
-  })
-
-  it('handles re-subscribe by calling upsert both times without error', async () => {
-    settingUpsertMock.mockResolvedValue({
-      key: 'newsletter:subscriber:user@test.com',
-      value: { email: 'user@test.com', consentAt: '2026-01-01T00:00:00.000Z' },
-    })
-
-    // First subscribe
-    await subscribeToNewsletter('user@test.com')
-    expect(prisma.keyValueSetting.upsert).toHaveBeenCalledTimes(1)
-
-    // Second subscribe (re-subscribe)
-    await subscribeToNewsletter('user@test.com')
-    expect(prisma.keyValueSetting.upsert).toHaveBeenCalledTimes(2)
-
-    // Both calls should have the same key
-    const firstCall = vi.mocked(prisma.keyValueSetting.upsert).mock.calls[0][0]
-    const secondCall = vi.mocked(prisma.keyValueSetting.upsert).mock.calls[1][0]
-    expect(firstCall.where.key).toBe(secondCall.where.key)
   })
 })

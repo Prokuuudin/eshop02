@@ -17,13 +17,119 @@ import type { ServerUser } from '@/lib/server-auth'
 const keyFor = (email: string) => `${NEWSLETTER_SUBSCRIBER_PREFIX}${normalizeMarketingEmail(email)}`
 const developmentUnsubSecret = crypto.randomBytes(32).toString('hex')
 
-export async function subscribeToNewsletter(email: string): Promise<void> {
-  const value = { email: email.toLowerCase(), consentAt: new Date().toISOString() }
+/** Unconfirmed footer sign-ups: `newsletter:pending:<email>`. Never read as consent. */
+export const NEWSLETTER_PENDING_PREFIX = 'newsletter:pending:'
+/** How long the confirmation link in the email stays valid. */
+export const NEWSLETTER_CONFIRM_TTL_MS = 48 * 60 * 60 * 1000
+
+const pendingKeyFor = (email: string) => `${NEWSLETTER_PENDING_PREFIX}${normalizeMarketingEmail(email)}`
+const hashSignupToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex')
+
+type PendingSignup = { email: string; tokenHash: string; requestedAt: string; expiresAt: string }
+
+function readPendingSignup(value: unknown): PendingSignup | null {
+  const v = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  return typeof v.email === 'string' && typeof v.tokenHash === 'string' && typeof v.requestedAt === 'string' && typeof v.expiresAt === 'string'
+    ? { email: v.email, tokenHash: v.tokenHash, requestedAt: v.requestedAt, expiresAt: v.expiresAt }
+    : null
+}
+
+export type NewsletterSignupRequest =
+  | { status: 'confirmation_required'; token: string; expiresAt: Date }
+  | { status: 'already_subscribed' | 'opted_out' }
+
+/**
+ * Step 1 of the footer double opt-in. Nothing is subscribed here: an unconfirmed request is
+ * stored under its own prefix, which no consent check reads, together with the hash of a
+ * one-time token. A new request replaces the previous one, so only the latest link works.
+ * An address with an opt-out the client cannot lift (admin, erasure) gets no email.
+ */
+export async function requestNewsletterSignup(email: string, now: Date = new Date()): Promise<NewsletterSignupRequest> {
+  const address = normalizeMarketingEmail(email)
+  const [subscriber, suppressions] = await Promise.all([
+    prisma.keyValueSetting.findUnique({ where: { key: keyFor(address) }, select: { key: true } }),
+    getMarketingSuppressions([address]),
+  ])
+  const optOut = suppressions.get(address)
+  if (optOut && !clientCanLiftSuppression(optOut.source)) return { status: 'opted_out' }
+  if (subscriber && !optOut) return { status: 'already_subscribed' }
+  const token = crypto.randomBytes(32).toString('hex')
+  const expiresAt = new Date(now.getTime() + NEWSLETTER_CONFIRM_TTL_MS)
+  const value: PendingSignup = { email: address, tokenHash: hashSignupToken(token), requestedAt: now.toISOString(), expiresAt: expiresAt.toISOString() }
+  const key = pendingKeyFor(address)
   await prisma.keyValueSetting.upsert({
-    where: { key: keyFor(email) },
-    create: { key: keyFor(email), value: value as unknown as Prisma.InputJsonValue },
+    where: { key },
+    create: { key, value: value as unknown as Prisma.InputJsonValue },
     update: { value: value as unknown as Prisma.InputJsonValue },
   })
+  return { status: 'confirmation_required', token, expiresAt }
+}
+
+export type NewsletterLinkState = 'valid' | 'invalid' | 'expired'
+
+async function readSignupLink(
+  db: Pick<ExtendedTransactionClient, 'keyValueSetting'>,
+  address: string,
+  token: string,
+  now: Date,
+): Promise<{ state: NewsletterLinkState; pending: PendingSignup | null }> {
+  const row = await db.keyValueSetting.findUnique({ where: { key: pendingKeyFor(address) }, select: { value: true } })
+  // No request: never used or already used. Answering "already subscribed" here would let
+  // anyone with an address and a made-up token find out whether that address is subscribed.
+  if (!row) return { state: 'invalid', pending: null }
+  const pending = readPendingSignup(row.value)
+  const expected = Buffer.from(pending?.tokenHash ?? '')
+  const got = Buffer.from(hashSignupToken(token))
+  if (!pending || expected.length !== got.length || !crypto.timingSafeEqual(expected, got)) return { state: 'invalid', pending: null }
+  if (!(Date.parse(pending.expiresAt) > now.getTime())) return { state: 'expired', pending }
+  return { state: 'valid', pending }
+}
+
+/** Read-only check for the confirmation page, before the person presses the button. */
+export async function checkNewsletterSignupLink(email: string, token: string, now: Date = new Date()): Promise<NewsletterLinkState> {
+  return (await readSignupLink(prisma, normalizeMarketingEmail(email), token, now)).state
+}
+
+export type NewsletterConfirmResult = 'confirmed' | 'invalid' | 'expired' | 'opted_out'
+
+/**
+ * Step 2: the person followed the link from the email and confirmed. The link is used up
+ * (the pending row is deleted; of two concurrent confirmations only one wins). Following the
+ * link proves control of the address, so an earlier self-service unsubscribe is lifted, as
+ * when the client gives consent in the account; an admin or erasure opt-out always wins.
+ */
+export async function confirmNewsletterSignup(email: string, token: string, now: Date = new Date()): Promise<NewsletterConfirmResult> {
+  const address = normalizeMarketingEmail(email)
+  return prisma.$transaction(async (tx) => {
+    const { state, pending } = await readSignupLink(tx, address, token, now)
+    if (state === 'expired') {
+      await tx.keyValueSetting.deleteMany({ where: { key: pendingKeyFor(address) } })
+      return 'expired'
+    }
+    if (state !== 'valid') return state
+    if (!pending) return 'invalid'
+    const { count } = await tx.keyValueSetting.deleteMany({ where: { key: pendingKeyFor(address) } })
+    if (count !== 1) return 'invalid'
+    const optOut = (await getMarketingSuppressions([address], tx)).get(address)
+    if (optOut && !clientCanLiftSuppression(optOut.source)) return 'opted_out'
+    if (optOut) await removeMarketingSuppression(tx, address)
+    const confirmedAt = now.toISOString()
+    const value = { email: address, consentAt: confirmedAt, confirmedAt, requestedAt: pending.requestedAt, method: 'double_opt_in' }
+    await tx.keyValueSetting.upsert({
+      where: { key: keyFor(address) },
+      create: { key: keyFor(address), value: value as unknown as Prisma.InputJsonValue },
+      update: { value: value as unknown as Prisma.InputJsonValue },
+    })
+    return 'confirmed'
+  })
+}
+
+/** Unconfirmed requests older than the link lifetime are removed (best effort, like gcRateLimitStore). */
+export async function gcExpiredNewsletterSignups(now: Date = new Date()): Promise<number> {
+  const { count } = await prisma.keyValueSetting.deleteMany({
+    where: { key: { startsWith: NEWSLETTER_PENDING_PREFIX }, updatedAt: { lt: new Date(now.getTime() - NEWSLETTER_CONFIRM_TTL_MS) } },
+  })
+  return count
 }
 
 /**
@@ -38,7 +144,8 @@ export async function unsubscribeFromMarketing(
   source: Extract<MarketingSuppressionSource, 'self_service' | 'erasure'> = 'self_service',
 ): Promise<void> {
   const lower = normalizeMarketingEmail(email)
-  await prisma.keyValueSetting.deleteMany({ where: { key: keyFor(lower) } })
+  // An unconfirmed footer request goes too: it is never consent and holds the address.
+  await prisma.keyValueSetting.deleteMany({ where: { key: { in: [keyFor(lower), pendingKeyFor(lower)] } } })
   await addMarketingSuppression(prisma, { email: lower, source })
   // The unsubscribe also withdraws the consent of every account with this address, so the
   // account switch and the admin preview show the same state as the suppression list.

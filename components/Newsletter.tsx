@@ -35,7 +35,7 @@ export default function Newsletter({ compact = false, embedded = false, registra
     setError('')
     setSuccess(false)
     if (!validateEmail(email)) {
-      setError('Введите корректный email')
+      setError(t('newsletter.invalidEmail'))
       return
     }
     if (!consent) {
@@ -46,17 +46,17 @@ export default function Newsletter({ compact = false, embedded = false, registra
       const res = await fetch('/api/newsletter/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, consent }),
+        body: JSON.stringify({ email, consent, lang: language }),
       })
       if (!res.ok) {
-        setError('Не удалось подписаться, попробуйте позже')
+        setError(t(res.status === 429 ? 'newsletter.rateLimited' : 'newsletter.error'))
         return
       }
       setSuccess(true)
       setEmail('')
       setConsent(false)
     } catch {
-      setError('Ошибка сети, попробуйте ещё раз')
+      setError(t('newsletter.networkError'))
     }
   }
 
@@ -127,7 +127,7 @@ export default function Newsletter({ compact = false, embedded = false, registra
         </form>
 
         {error && <div className="newsletter__error text-red-600 text-sm mt-2">{error}</div>}
-        {success && <div className="newsletter__success text-green-600 text-sm mt-2">{t('newsletter.subscribed')}</div>}
+        {success && <div className="newsletter__success text-green-600 text-sm mt-2">{t('newsletter.checkEmail')}</div>}
         </>}
       </div>
     </div>

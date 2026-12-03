@@ -9,6 +9,7 @@ import { deleteCertificate } from '@/lib/certificate-store'
 import { sendEmail } from '@/lib/mailer'
 import { buildInviteEmail, pickInviteTemplate } from '@/lib/invitation-emails'
 import { invitationOptOutAvailable, invitationOptOutUrl } from '@/lib/invitation-suppression'
+import { isMarketingOptedOut } from '@/lib/newsletter-store'
 import { getBonusProgramConfig } from '@/lib/bonus-config-server-store'
 import { getTemplates } from '@/lib/email-templates-server-store'
 import {
@@ -157,6 +158,15 @@ export async function PATCH(
         return NextResponse.json({ error: 'user_has_card', cardNumber: sameEmail.cardNumber }, { status: 409 })
       }
 
+      // Marketing consent. The request email is unverified, so approval never changes an
+      // existing account's consent (neither withdraws nor grants it: the person can grant it
+      // at invite activation or in the account). A new account takes the consent ticked in
+      // the request, unless the address is on the suppression list: approval never lifts an
+      // opt-out. The invitation email itself is a service email and is not gated by this.
+      const marketingConsent: 'unchanged' | 'granted' | 'not_requested' | 'opted_out' = sameEmail ? 'unchanged'
+        : existing.marketingConsent !== true ? 'not_requested'
+          : await isMarketingOptedOut(existing.email) ? 'opted_out' : 'granted'
+
       // The token is persisted in the same transaction as the decision, before
       // SMTP is attempted: a failed delivery can be retried from the invitations
       // screen without recreating the account, and a rolled-back decision never
@@ -180,8 +190,6 @@ export async function PATCH(
                 mustChangePassword: true,
                 privacyNoticeVersion: existing.privacyNoticeVersion,
                 privacyAcknowledgedAt: existing.privacyAcknowledgedAt,
-                marketingConsent: existing.marketingConsent,
-                marketingConsentAt: existing.marketingConsentAt,
                 customerType,
                 companyName: customerType === 'company' ? body.companyName : null,
                 registrationNumber: customerType === 'company' ? registrationNumber : null,
@@ -207,8 +215,8 @@ export async function PATCH(
                 mustChangePassword: true,
                 privacyNoticeVersion: existing.privacyNoticeVersion,
                 privacyAcknowledgedAt: existing.privacyAcknowledgedAt,
-                marketingConsent: existing.marketingConsent,
-                marketingConsentAt: existing.marketingConsentAt,
+                marketingConsent: marketingConsent === 'granted',
+                marketingConsentAt: marketingConsent === 'granted' ? existing.marketingConsentAt ?? new Date() : null,
               },
             })
             targetUserId = created.id
@@ -232,6 +240,7 @@ export async function PATCH(
               requestType: existing.requestType,
               customerType,
               account: { userId: targetUserId, action: sameEmail ? 'updated' : 'created' },
+              marketingConsent,
               invitation: { created: true, expiresAt: expiresAt.toISOString() },
               certificateDeleted,
             },

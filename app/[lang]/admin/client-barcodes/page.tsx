@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import AdminGate from '@/components/admin/AdminGate';
 import IconSearch from '@/components/ui/icon-search';
 import CardRequestsPanel from '../CardRequestsPanel';
+import GrinsClientSyncPanel from './GrinsClientSyncPanel';
 import { pointsToEuros } from '@/lib/bonus-program';
 import { formatEuro, getLocaleFromLanguage } from '@/lib/utils';
 
@@ -124,6 +125,9 @@ export default function AdminClientBarcodesPage(): React.ReactElement {
 
                 {/* ── Заявки клиентов без карты (та же панель, что на главной админки) ── */}
                 {registeredOnly && <CardRequestsPanel locale={locale} l={l} enabled alwaysVisible onChanged={loadCardHolders} />}
+
+                {/* ── Ежедневная синхронизация клиентов GrinS (только чтение) ── */}
+                {!registeredOnly && <GrinsClientSyncPanel locale={locale} l={l} onShowCard={setSearch} />}
 
                 {/* ── Держатели карт ── */}
                 <section className="min-h-[70vh] rounded-lg border border-border bg-card p-6">

@@ -139,7 +139,7 @@ email (`@client.local`); переносить SoglKlient в маркетинго
       статус в KV + тесты (PGlite).
 - [x] 6. Pro: скрипт `scripts/sync-grins-clients.ts`, npm-скрипты, kill-switch, `--dry-run`,
       письмо об ошибке/остановке + тесты.
-- [ ] 7. Админка: API статуса + блок UI (LV/RU/EN).
+- [x] 7. Админка: API статуса + блок UI (LV/RU/EN).
 - [ ] 8. Проверки: tsc, lint изменённых файлов, целевые тесты, python unittest, CI.
 - [ ] 9. Независимое ревью критической логики импорта; исправления.
 - [ ] 10. Инструкция PowerShell для установки обновлённого экспортёра на компьютер GrinS.
@@ -166,6 +166,11 @@ email (`@client.local`); переносить SoglKlient в маркетинго
   идемпотентность, свежесть), `alert.ts` (письмо), `scripts/sync-grins-clients.ts`,
   `package.json` (`sync:clients:dry-run`, `sync:clients:scheduled`), тесты `*.test.ts`,
   `test-fixtures.ts` (синтетика + DDL из `prisma migrate diff`).
+- Этап 7 (админка): `app/api/admin/grins-client-sync/route.ts` (GET, право `customers.read`,
+  только чтение KV, повреждённый документ → 503) + тест; `app/[lang]/admin/client-barcodes/GrinsClientSyncPanel.tsx`
+  (свёрнутая панель на странице «База клиентов»: статус последнего запуска, последняя успешная,
+  добавлено/дополнено/исправлено, причина остановки, нерешённые конфликты с действием и датой
+  появления; клик по карте подставляет её в поиск списка; LV/RU/EN через `l()`), подключение в `page.tsx`.
 
 ## Результаты проверок
 
@@ -182,6 +187,9 @@ email (`@client.local`); переносить SoglKlient в маркетинго
   идемпотентность, реестр конфликтов без дублей, остановка по порогам с откатом, откат при сбое
   записи на середине, устаревший/старый снимок, падение строк, нарушение контракта, dry-run без
   записи, параллельный запуск).
+- Этап 7: vitest API + страница client-barcodes → 29 тестов OK; tsc OK; eslint OK. Визуальная
+  проверка панели в браузере не выполнялась (локальный `.env.local` = production; нужен
+  staging/превью — пункт приёмки).
 
 ## Открытые вопросы / блокеры
 
@@ -198,6 +206,5 @@ email (`@client.local`); переносить SoglKlient в маркетинго
 
 ## Следующий шаг
 
-Этап 7: админка — API статуса + блок UI (LV/RU/EN). Перед этим прочитать руководство Next.js в
-`node_modules/next/dist/docs/` (route handlers / server components) и повторить паттерн
-`app/[lang]/admin/import/GrinsImportSection.tsx` + `app/api/admin/grins-import/history`.
+Этапы 9–11: независимое ревью критической логики; инструкция установки экспортёра (PowerShell);
+порядок деплоя и отката.

@@ -4,6 +4,8 @@ import { NextRequest } from 'next/server'
 const permissionMock = vi.hoisted(() => vi.fn())
 const findManyMock = vi.hoisted(() => vi.fn())
 const countMock = vi.hoisted(() => vi.fn())
+const suppressedMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/marketing-suppression', () => ({ suppressedUserIds: suppressedMock }))
 vi.mock('@/lib/server-auth', () => ({ requireAdminPermission: permissionMock }))
 vi.mock('@/lib/prisma', () => ({ prisma: { user: { findMany: findManyMock, count: countMock } } }))
 import { GET } from './route'
@@ -14,6 +16,7 @@ describe('GET /api/admin/notifications/recipients', () => {
     permissionMock.mockResolvedValue({ id: 'admin', platformRole: 'admin' })
     findManyMock.mockResolvedValue([{ id: 'customer-150', email: 'found@example.com', name: 'Found', phone: null, cardNumber: null, notificationChannel: 'email', notificationsSubscribed: true }])
     countMock.mockResolvedValue(151)
+    suppressedMock.mockResolvedValue([])
   })
 
   it('searches only registered customers and excludes technical addresses', async () => {
@@ -45,6 +48,35 @@ describe('GET /api/admin/notifications/recipients', () => {
     const response = await GET(new NextRequest(`http://localhost/api/admin/notifications/recipients?delivery=${delivery}`))
     expect(response.status).toBe(200)
     expect(findManyMock.mock.calls[0]?.[0]?.where).toMatchObject(expected)
+  })
+
+  it('marks each listed client with marketing consent and opt-out', async () => {
+    findManyMock.mockResolvedValue([
+      { id: 'c1', email: 'a@example.com', name: null, phone: null, cardNumber: null, notificationChannel: 'app', notificationsSubscribed: false, marketingConsent: true },
+      { id: 'c2', email: 'b@example.com', name: null, phone: null, cardNumber: null, notificationChannel: 'app', notificationsSubscribed: false, marketingConsent: true },
+    ])
+    suppressedMock.mockResolvedValue(['c2'])
+    const response = await GET(new NextRequest('http://localhost/api/admin/notifications/recipients'))
+    const json = await response.json()
+    expect(json.users.map((u: { id: string; marketingConsent: boolean; marketingSuppressed: boolean }) => [u.id, u.marketingConsent, u.marketingSuppressed]))
+      .toEqual([['c1', true, false], ['c2', true, true]])
+    expect(findManyMock.mock.calls[0]?.[0]?.select).toMatchObject({ marketingConsent: true })
+  })
+
+  it('promo_email filter: consent and no opt-out, independent of notification settings', async () => {
+    suppressedMock.mockResolvedValueOnce(['blocked-1'])
+    const response = await GET(new NextRequest('http://localhost/api/admin/notifications/recipients?delivery=promo_email'))
+    expect(response.status).toBe(200)
+    const where = findManyMock.mock.calls[0]?.[0]?.where
+    expect(where).toMatchObject({ marketingConsent: true, id: { notIn: ['blocked-1'] } })
+    expect(where).not.toHaveProperty('notificationsSubscribed')
+    expect(countMock.mock.calls[0]?.[0]?.where).toEqual(where)
+  })
+
+  it('promo_app filter: consent, no opt-out and in-app notifications on', async () => {
+    suppressedMock.mockResolvedValueOnce(['blocked-1'])
+    await GET(new NextRequest('http://localhost/api/admin/notifications/recipients?delivery=promo_app'))
+    expect(findManyMock.mock.calls[0]?.[0]?.where).toMatchObject({ marketingConsent: true, notificationsSubscribed: true, notificationChannel: { in: ['app', 'both'] }, id: { notIn: ['blocked-1'] } })
   })
 
   it('rejects an unknown delivery filter', async () => {

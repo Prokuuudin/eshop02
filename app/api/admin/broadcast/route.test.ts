@@ -22,6 +22,7 @@ vi.mock('@/lib/mailer', () => ({ sendEmail: vi.fn() }))
 vi.mock('@/lib/site-url', () => ({ getSiteUrl: vi.fn(() => 'https://shop.test') }))
 vi.mock('@/lib/newsletter-store', () => ({
   getMarketingOptedOutSet: vi.fn(),
+  getMarketingConsentedSet: vi.fn(),
   marketingUnsubAvailable: vi.fn(() => true),
   marketingUnsubUrl: vi.fn((email: string) => `https://shop.test/api/newsletter/unsubscribe?email=${encodeURIComponent(email)}&token=signed`),
 }))
@@ -57,7 +58,7 @@ vi.mock('@/lib/prisma', () => ({
 }))
 
 import { sendEmail } from '@/lib/mailer'
-import { getMarketingOptedOutSet, marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
+import { getMarketingConsentedSet, getMarketingOptedOutSet, marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
 import { requireAdmin } from '@/lib/server-auth'
 import { POST } from './route'
 import { getCustomerRecipients } from '@/lib/admin/customer-segments'
@@ -91,6 +92,8 @@ beforeEach(() => {
   h.appendServerAudit.mockImplementation(writeAudit)
   vi.mocked(requireAdmin).mockResolvedValue({ id: 'admin', email: 'admin@test.com' } as never)
   vi.mocked(getMarketingOptedOutSet).mockResolvedValue(new Set())
+  // Everyone consented unless a test says otherwise.
+  vi.mocked(getMarketingConsentedSet).mockImplementation(async (emails: string[]) => new Set(emails.map((e) => e.trim().toLowerCase())))
   vi.mocked(sendEmail).mockResolvedValue(undefined)
   vi.mocked(getCustomerRecipients).mockResolvedValue([])
   vi.mocked(marketingUnsubAvailable).mockReturnValue(true)
@@ -128,7 +131,7 @@ describe('POST /api/admin/broadcast email lifecycle', () => {
 
     const res = await request(THREE)
 
-    expect(await res.json()).toEqual({ ok: true, sent: 1, failed: 1, skipped: 1, failedEmails: ['fail@test.com'] })
+    expect(await res.json()).toEqual({ ok: true, sent: 1, failed: 1, skipped: 1, optedOut: 1, noConsent: 0, failedEmails: ['fail@test.com'] })
     expect(sendEmail).toHaveBeenCalledTimes(2)
     expect(sendEmail).not.toHaveBeenCalledWith('opted@test.com', expect.anything(), expect.anything(), expect.anything())
   })
@@ -181,12 +184,12 @@ describe('POST /api/admin/broadcast — audit', () => {
       {
         actorId: 'admin', action: 'broadcast.prepared', entityType: 'broadcast', entityId: 'broadcast:admin:bcast-key-0001',
         requestId: 'broadcast:admin:bcast-key-0001',
-        after: { channel: 'email', audience: 'manual', segment: null, recipients: 3, optedOut: 1 },
+        after: { channel: 'email', audience: 'manual', segment: null, recipients: 3, optedOut: 1, noConsent: 0 },
       },
       {
         actorId: 'admin', action: 'broadcast.delivery_recorded', entityType: 'broadcast', entityId: 'broadcast:admin:bcast-key-0001',
         requestId: 'broadcast:admin:bcast-key-0001',
-        after: { channel: 'email', sent: 1, failed: 1, skipped: 1 },
+        after: { channel: 'email', sent: 1, failed: 1, skipped: 1, optedOut: 1, noConsent: 0 },
       },
     ])
     const serialized = JSON.stringify(h.audits)
@@ -238,7 +241,7 @@ describe('POST /api/admin/broadcast — repeats and concurrency', () => {
     vi.mocked(getMarketingOptedOutSet).mockResolvedValue(new Set(['opted@test.com']))
     await request(THREE, 'bcast-key-0003')
     const retry = await request(THREE, 'bcast-key-0003')
-    expect(await retry.json()).toEqual({ ok: true, sent: 2, failed: 0, skipped: 1, failedEmails: [], replayed: true })
+    expect(await retry.json()).toEqual({ ok: true, sent: 2, failed: 0, skipped: 1, optedOut: 1, noConsent: 0, failedEmails: [], replayed: true })
     expect(sendEmail).toHaveBeenCalledTimes(2)
     expect(h.audits).toHaveLength(2)
   })
@@ -286,7 +289,33 @@ describe('POST /api/admin/broadcast — «Рассылки запрещены»'
       { email: 'ok@test.com', firstName: 'Ok', lastName: 'Two' },
     ])
 
-    expect(await res.json()).toEqual({ ok: true, sent: 1, failed: 0, skipped: 1, failedEmails: [] })
+    expect(await res.json()).toEqual({ ok: true, sent: 1, failed: 0, skipped: 1, optedOut: 1, noConsent: 0, failedEmails: [] })
     expect(vi.mocked(sendEmail).mock.calls.map(([to]) => to)).toEqual(['ok@test.com'])
+  })
+})
+
+describe('POST /api/admin/broadcast — marketing consent', () => {
+  it('sends only to addresses with marketing consent and counts the rest', async () => {
+    vi.mocked(getMarketingConsentedSet).mockResolvedValue(new Set(['ok@test.com']))
+    vi.mocked(getMarketingOptedOutSet).mockResolvedValue(new Set(['opted@test.com']))
+
+    const res = await request(THREE)
+
+    expect(await res.json()).toEqual({ ok: true, sent: 1, failed: 0, skipped: 2, optedOut: 1, noConsent: 1, failedEmails: [] })
+    expect(vi.mocked(sendEmail).mock.calls.map(([to]) => to)).toEqual(['ok@test.com'])
+    expect(h.audits[0].after).toMatchObject({ recipients: 3, optedOut: 1, noConsent: 1 })
+  })
+
+  it('asks for the consent to be re-read right before SMTP', async () => {
+    const suppression = await import('@/lib/marketing-suppression')
+    vi.mocked(suppression.sendMarketingEmail).mockResolvedValueOnce('no_consent')
+
+    const res = await request([
+      { email: 'withdrawn@test.com', firstName: 'W', lastName: 'D' },
+      { email: 'ok@test.com', firstName: 'Ok', lastName: 'Two' },
+    ])
+
+    expect(await res.json()).toEqual({ ok: true, sent: 1, failed: 0, skipped: 1, optedOut: 0, noConsent: 1, failedEmails: [] })
+    expect(vi.mocked(suppression.sendMarketingEmail).mock.calls[0]?.[3]).toEqual({ category: 'broadcast', consent: 'user_or_newsletter' })
   })
 })

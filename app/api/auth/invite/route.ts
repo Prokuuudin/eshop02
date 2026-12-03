@@ -3,7 +3,8 @@ import { lockAccountOwner } from '@/lib/account-owner-lock'
 import { logApiError } from '@/lib/observability'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
-import { hashPassword, createSession, SESSION_COOKIE } from '@/lib/server-auth'
+import { hashPassword, createSession, mapDbToServerUser, SESSION_COOKIE } from '@/lib/server-auth'
+import { grantMarketingConsent } from '@/lib/newsletter-store'
 import { hashInviteToken } from '@/lib/invitations'
 import { grantWelcomeBonus } from '@/lib/bonus-ledger'
 import { checkRateLimit } from '@/lib/rate-limit'
@@ -51,7 +52,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     const found = await findValid(req.nextUrl.searchParams.get('token'))
     if (!found.ok) return found.res
     const inv = found.invitation
-    return NextResponse.json({ ok: true, email: inv.email, name: found.user.name ?? '', cardNumber: inv.cardNumber })
+    return NextResponse.json({ ok: true, email: inv.email, name: found.user.name ?? '', cardNumber: inv.cardNumber, marketingConsent: found.user.marketingConsent === true })
   } catch (error) {
     if (isRevokedCardPolicyError(error)) {
       return NextResponse.json({ ok: false, error: 'temporarily_unavailable' }, { status: 503 })
@@ -63,7 +64,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
-    const body = (await req.json()) as { token?: string; password?: string; privacyAcknowledged?: unknown }
+    const body = (await req.json()) as { token?: string; password?: string; privacyAcknowledged?: unknown; marketingConsent?: unknown }
     const tokenHash = hashInviteToken(body.token ?? '')
     const limits = await Promise.all([
       checkRateLimit(`invite:ip:${getClientIp(req)}`, INVITE_ATTEMPT_LIMIT),
@@ -140,6 +141,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         return NextResponse.json({ ok: false, error: 'already_used' }, { status: 409 })
       }
       throw error
+    }
+
+    // Optional marketing consent (unticked by default). Recorded after the activation commits,
+    // outside its serializable transaction: a failure here never blocks the activation and
+    // leaves the client without consent (no marketing email), which is the safe direction.
+    if (body.marketingConsent === true) {
+      try {
+        await prisma.$transaction((tx) => grantMarketingConsent(tx, { id: user.id, email: user.email }, {
+          request: req, actor: mapDbToServerUser(user), source: 'activation',
+        }))
+      } catch (error) {
+        logApiError('[auth/invite POST] marketing consent', error)
+      }
     }
 
     const sessionToken = await createSession(user.id)

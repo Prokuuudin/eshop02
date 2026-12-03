@@ -5,6 +5,7 @@ import Link from '@/components/LocalizedLink';
 import { Upload, X, Camera } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
 import PhoneInput from '@/components/ui/phone-input';
 import { useTranslation } from '@/lib/use-translation';
 import { submitNoCardRequest } from '@/lib/auth';
@@ -28,6 +29,8 @@ export default function RegisterNoCardForm({ onClose }: Props): React.ReactEleme
     const [success, setSuccess] = useState(false);
     const [error, setError] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    // Optional and unticked by default: marketing email needs an explicit opt-in.
+    const [marketingConsent, setMarketingConsent] = useState(false);
     const {
         enabled: turnstileEnabled,
         token: turnstileToken,
@@ -60,6 +63,7 @@ export default function RegisterNoCardForm({ onClose }: Props): React.ReactEleme
                 language: language as 'ru' | 'en' | 'lv',
                 turnstileToken,
                 privacyAcknowledged: true,
+                marketingConsent,
             });
 
             if (!result.success) {
@@ -238,6 +242,13 @@ export default function RegisterNoCardForm({ onClose }: Props): React.ReactEleme
                 </div>
             </div>
             {turnstileEnabled && <div ref={setTurnstileContainer} className="mb-2" />}
+            <Checkbox
+                id="register-marketing-consent"
+                checked={marketingConsent}
+                onCheckedChange={setMarketingConsent}
+                label={t('auth.marketingConsent')}
+                className="register-form__marketing items-start"
+            />
             <p className="text-xs leading-snug text-muted-foreground">
                 {t('auth.privacyAcknowledgement', 'Отправляя форму, вы подтверждаете, что ознакомились с')}{' '}
                 <Link href="/privacy" className="underline text-foreground">

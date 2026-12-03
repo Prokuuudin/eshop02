@@ -20,6 +20,12 @@ vi.mock('@/lib/marketing-suppression', async () => (await import('@/tests/helper
 vi.mock('@/lib/server-auth', () => ({ requireAdminPermission: getServerUserMock }))
 vi.mock('@/lib/server-audit', () => ({ appendServerAudit: vi.fn() }))
 vi.mock('@/lib/mailer', () => ({ sendEmail: sendEmailMock }))
+const unsub = vi.hoisted(() => ({ available: true }))
+vi.mock('@/lib/newsletter-store', () => ({
+  marketingUnsubAvailable: vi.fn(() => unsub.available),
+  marketingUnsubUrl: vi.fn((email: string) => `https://shop.test/api/newsletter/unsubscribe?email=${encodeURIComponent(email)}&token=signed`),
+}))
+vi.mock('@/lib/site-url', () => ({ getSiteUrl: vi.fn(() => 'https://shop.test') }))
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     user: { findMany: userFindManyMock },
@@ -42,6 +48,7 @@ function makeRequest(body: unknown): NextRequest {
 describe('POST /api/admin/notifications/send', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    unsub.available = true
     userFindManyMock.mockImplementation(({ where }: { where: { id: { in: string[] } } }) => Promise.resolve(where.id.in.map((id) => ({ id, email: `${id}@example.com`, notificationChannel: 'app', notificationsSubscribed: true, marketingConsent: true }))))
   })
 
@@ -109,7 +116,7 @@ describe('POST /api/admin/notifications/send', () => {
       userIds: ['u1', 'u2'],
       title: 'Flash sale',
       message: 'Use code SAVE10',
-      type: 'promo',
+      type: 'info',
       channel: 'app',
     }))
     const json = await res.json()
@@ -230,7 +237,7 @@ describe('POST /api/admin/notifications/send', () => {
     getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
     userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'both', notificationsSubscribed: false, marketingConsent: true }])
     const res = await POST(makeRequest({ userIds: ['u1'], title: 'T', message: 'M', type: 'info', channel: 'both' }))
-    expect(await res.json()).toMatchObject({ preferencesSkipped: 1, appDelivered: 0, emailsSent: 0 })
+    expect(await res.json()).toMatchObject({ appDelivered: 0, emailsSent: 0, appExcluded: { notifications_off: 1 }, emailExcluded: { notifications_off: 1 } })
     expect(notificationCreateManyMock).not.toHaveBeenCalled()
     expect(sendEmailMock).not.toHaveBeenCalled()
   })
@@ -239,7 +246,8 @@ describe('POST /api/admin/notifications/send', () => {
     getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
     userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'both', notificationsSubscribed: true, marketingConsent: false }])
     const res = await POST(makeRequest({ userIds: ['u1'], title: 'T', message: 'M', type: 'promo', channel: 'both' }))
-    expect(await res.json()).toMatchObject({ marketingConsentSkipped: 1, appDelivered: 0, emailsSent: 0 })
+    expect(await res.json()).toMatchObject({ appDelivered: 0, emailsSent: 0, appExcluded: { no_consent: 1 }, emailExcluded: { no_consent: 1 } })
+    expect(sendEmailMock).not.toHaveBeenCalled()
   })
 
   it.each(['https://evil.test', '//evil.test', 'javascript:alert(1)'])('rejects unsafe link %s', async (link) => {
@@ -290,7 +298,7 @@ describe('POST /api/admin/notifications/send — «Рассылки запрещ
 
     const res = await POST(makeRequest({ userIds: ['u1', 'u2'], title: 'T', message: 'M', type: 'info' }))
 
-    expect(await res.json()).toMatchObject({ appDelivered: 2, emailsSent: 1, marketingSuppressedSkipped: 1 })
+    expect(await res.json()).toMatchObject({ appDelivered: 2, emailsSent: 1, emailExcluded: { opted_out: 1 } })
     expect(sendEmailMock.mock.calls.map(([to]) => to)).toEqual(['ok@example.com'])
   })
 
@@ -302,7 +310,90 @@ describe('POST /api/admin/notifications/send — «Рассылки запрещ
 
     const res = await POST(makeRequest({ userIds: ['u1'], title: 'T', message: 'M', type: 'info' }))
 
-    expect(await res.json()).toMatchObject({ emailsSent: 0, emailsFailed: 0, marketingSuppressedSkipped: 1 })
+    expect(await res.json()).toMatchObject({ emailsSent: 0, emailsFailed: 0, emailsStoppedAtSend: { opted_out: 1, no_consent: 0 } })
     expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /api/admin/notifications/send — promo: marketing email separate from notifications', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    unsub.available = true
+    getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
+    sendEmailMock.mockResolvedValue(undefined)
+    notificationCreateManyMock.mockResolvedValue({ count: 1 })
+  })
+
+  const promo = (extra: Record<string, unknown> = {}) => makeRequest({ userIds: ['u1'], title: 'Sale', message: 'Offer', type: 'promo', ...extra })
+
+  it('emails a consenting client whose internal notifications are off, without an in-app notification', async () => {
+    userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'app', notificationsSubscribed: false, marketingConsent: true }])
+    const json = await (await POST(promo())).json()
+    expect(json).toMatchObject({ appDelivered: 0, emailsPlanned: 1, emailsSent: 1, appExcluded: { notifications_off: 1 } })
+    expect(notificationCreateManyMock).not.toHaveBeenCalled()
+    const [to, , html, options] = sendEmailMock.mock.calls[0]!
+    expect(to).toBe('u1@example.com')
+    expect(html).toContain('token=signed')
+    expect(options).toMatchObject({ listUnsubscribeUrl: expect.stringContaining('token=signed') })
+  })
+
+  it('re-reads consent right before SMTP and counts a withdrawal during the send', async () => {
+    const suppression = await import('@/lib/marketing-suppression')
+    vi.mocked(suppression.sendMarketingEmail).mockResolvedValueOnce('no_consent')
+    userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'email', notificationsSubscribed: true, marketingConsent: true }])
+    const json = await (await POST(promo())).json()
+    expect(vi.mocked(suppression.sendMarketingEmail).mock.calls[0]?.[3]).toEqual({ category: 'admin_notification', userId: 'u1', consent: 'user' })
+    expect(json).toMatchObject({ emailsSent: 0, emailsStoppedAtSend: { no_consent: 1, opted_out: 0 } })
+  })
+
+  it('gives the in-app promo only with consent and notifications on, and email to app-only clients too', async () => {
+    userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'app', notificationsSubscribed: true, marketingConsent: true }])
+    const json = await (await POST(promo())).json()
+    expect(json).toMatchObject({ appDelivered: 1, emailsSent: 1 })
+  })
+
+  it('an opt-out overrides consent: no promo email and no in-app promo', async () => {
+    const suppression = await import('@/lib/marketing-suppression')
+    vi.mocked(suppression.suppressedUserIds).mockResolvedValueOnce(['u1'])
+    userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'both', notificationsSubscribed: true, marketingConsent: true }])
+    const json = await (await POST(promo())).json()
+    expect(json).toMatchObject({ appDelivered: 0, emailsSent: 0, emailExcluded: { opted_out: 1 }, appExcluded: { opted_out: 1 } })
+    expect(notificationCreateManyMock).not.toHaveBeenCalled()
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses with 503 before creating anything when the unsubscribe link cannot be signed', async () => {
+    unsub.available = false
+    userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'both', notificationsSubscribed: true, marketingConsent: true }])
+    const res = await POST(promo())
+    expect(res.status).toBe(503)
+    expect((await res.json()).error).toBe('unsubscribe_unavailable')
+    expect(notificationCreateManyMock).not.toHaveBeenCalled()
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps non-promo types on the notification settings: consent alone sends nothing', async () => {
+    userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'app', notificationsSubscribed: false, marketingConsent: true }])
+    const json = await (await POST(makeRequest({ userIds: ['u1'], title: 'T', message: 'M', type: 'info' }))).json()
+    expect(json).toMatchObject({ appDelivered: 0, emailsSent: 0 })
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('dry run returns the exact plan without creating, sending or auditing', async () => {
+    const audit = await import('@/lib/server-audit')
+    userFindManyMock.mockResolvedValue([
+      { id: 'u1', email: 'u1@example.com', notificationChannel: 'app', notificationsSubscribed: false, marketingConsent: true },
+      { id: 'u2', email: 'u2@example.com', notificationChannel: 'both', notificationsSubscribed: true, marketingConsent: false },
+    ])
+    const res = await POST(makeRequest({ userIds: ['u1', 'u2', 'gone'], type: 'promo', dryRun: true }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({
+      dryRun: true, selected: 3, ineligibleSkipped: 1, email: 1, app: 0, none: 1,
+      emailExcluded: { no_consent: 1 }, appExcluded: { no_consent: 1, notifications_off: 1 },
+      unreachableIds: ['u2', 'gone'], unsubscribeAvailable: true,
+    })
+    expect(notificationCreateManyMock).not.toHaveBeenCalled()
+    expect(sendEmailMock).not.toHaveBeenCalled()
+    expect(audit.appendServerAudit).not.toHaveBeenCalled()
   })
 })

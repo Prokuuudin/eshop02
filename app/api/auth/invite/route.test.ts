@@ -21,7 +21,10 @@ vi.mock('@/lib/prisma', () => ({
 }))
 vi.mock('@/lib/server-auth', () => ({
   hashPassword: hashPasswordMock, createSession: createSessionMock, SESSION_COOKIE: 'eshop_session',
+  mapDbToServerUser: (u: { id: string; email: string }) => ({ id: u.id, email: u.email }),
 }))
+const grantConsentMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/newsletter-store', () => ({ grantMarketingConsent: grantConsentMock }))
 vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: rateLimitMock }))
 
 import { GET, POST } from './route'
@@ -214,5 +217,60 @@ describe('/api/auth/invite validation and abuse protection', () => {
     expect(transactionMock).not.toHaveBeenCalled()
     expect(createSessionMock).not.toHaveBeenCalled()
     expect(response.headers.get('set-cookie')).toBeNull()
+  })
+})
+
+describe('/api/auth/invite optional marketing consent at activation', () => {
+  const invitation = { status: 'sent', expiresAt: future, userId: 'u1', email: 'buyer@test.com', cardNumber: '1234567890' }
+  const activationTx = () => ({
+    invitationToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    user: { update: vi.fn().mockResolvedValue({ bonusPoints: 500 }) }, session: { deleteMany: vi.fn() },
+    bonusTransaction: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn() },
+    keyValueSetting: { findUnique: vi.fn().mockResolvedValue(null) },
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    rateLimitMock.mockResolvedValue({ limited: false, remaining: 9, resetAt: Date.now() + 60_000 })
+    hashPasswordMock.mockResolvedValue('new-hash')
+    createSessionMock.mockResolvedValue('session-token')
+    settingMock.mockResolvedValue(null)
+    resetRevokedCardPolicyCache()
+    invitationFindMock.mockResolvedValue(invitation)
+    userFindMock.mockResolvedValue({ id: 'u1', email: 'buyer@test.com', name: 'Buyer', companyId: 'company-a', marketingConsent: false })
+  })
+
+  it('shows whether consent was already given at registration', async () => {
+    userFindMock.mockResolvedValue({ id: 'u1', email: 'buyer@test.com', name: 'Buyer', companyId: null, marketingConsent: true })
+    expect(await (await GET(new NextRequest('https://shop.test/api/auth/invite?token=token'))).json()).toMatchObject({ ok: true, marketingConsent: true })
+  })
+
+  it('records consent after the activation commits when the box is ticked', async () => {
+    const tx = activationTx()
+    transactionMock.mockImplementation(async (fn) => fn(tx))
+    const response = await post({ token: 'token', password: 'valid-password', marketingConsent: true })
+    expect(response.status).toBe(200)
+    expect(grantConsentMock).toHaveBeenCalledWith(expect.anything(), { id: 'u1', email: 'buyer@test.com' }, expect.objectContaining({ source: 'activation' }))
+    // The activation itself never writes consent.
+    expect(tx.user.update.mock.calls[0]?.[0]?.data).not.toHaveProperty('marketingConsent')
+  })
+
+  it.each([undefined, false, 'true'])('records nothing when the box is not ticked (%s)', async (value) => {
+    transactionMock.mockImplementation(async (fn) => fn(activationTx()))
+    const response = await post({ token: 'token', password: 'valid-password', ...(value === undefined ? {} : { marketingConsent: value }) })
+    expect(response.status).toBe(200)
+    expect(grantConsentMock).not.toHaveBeenCalled()
+  })
+
+  it('a failure to record consent never blocks the activation', async () => {
+    let call = 0
+    transactionMock.mockImplementation(async (fn) => {
+      call += 1
+      if (call === 2) throw new Error('consent write failed')
+      return fn(activationTx())
+    })
+    const response = await post({ token: 'token', password: 'valid-password', marketingConsent: true })
+    expect(response.status).toBe(200)
+    expect(response.cookies.get('eshop_session')?.value).toBe('session-token')
   })
 })

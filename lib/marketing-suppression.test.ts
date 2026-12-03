@@ -3,15 +3,19 @@ import { PGlite } from '@electric-sql/pglite'
 import { Prisma } from '@/generated/prisma/client'
 
 // In-memory KeyValueSetting: the suppression list is plain rows keyed by normalized email.
+type TestUser = { id: string; email: string; marketingConsent: boolean; marketingConsentAt: Date | null }
 const h = vi.hoisted(() => ({
   kv: new Map<string, unknown>(),
+  users: new Map<string, TestUser>(),
   failReads: false,
   sendEmail: vi.fn(),
+  audit: vi.fn(),
 }))
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/observability', () => ({ logOperationalEvent: vi.fn(), logApiError: vi.fn() }))
 vi.mock('@/lib/mailer', () => ({ sendEmail: h.sendEmail }))
+vi.mock('@/lib/server-audit', () => ({ appendServerAudit: h.audit }))
 vi.mock('@/lib/prisma', () => {
   type Where = { key: string | { in: string[] } }
   const read = () => { if (h.failReads) throw new Error('db unavailable') }
@@ -34,7 +38,29 @@ vi.mock('@/lib/prisma', () => {
       return { count: had ? 1 : 0 }
     }),
   }
-  return { prisma: { keyValueSetting } }
+  type EmailWhere = { email?: { equals: string }; marketingConsent?: boolean; OR?: Array<{ email: { equals: string } }> }
+  // Like Postgres ILIKE-equals: case-insensitive, no trimming.
+  const lower = (value: string) => value.toLowerCase()
+  const matches = (u: TestUser, where: EmailWhere) =>
+    (where.marketingConsent === undefined || u.marketingConsent === where.marketingConsent)
+    && (!where.email || lower(u.email) === lower(where.email.equals))
+    && (!where.OR || where.OR.some((item) => lower(u.email) === lower(item.email.equals)))
+  const user = {
+    findUnique: vi.fn(async ({ where }: { where: { id: string } }) => h.users.get(where.id) ?? null),
+    findFirst: vi.fn(async ({ where }: { where: EmailWhere }) => [...h.users.values()].find((u) => matches(u, where)) ?? null),
+    findMany: vi.fn(async ({ where }: { where: EmailWhere }) => [...h.users.values()].filter((u) => matches(u, where))),
+    update: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<TestUser> }) => {
+      const u = h.users.get(where.id)!
+      Object.assign(u, data)
+      return u
+    }),
+    updateMany: vi.fn(async ({ where, data }: { where: EmailWhere; data: Partial<TestUser> }) => {
+      const hit = [...h.users.values()].filter((u) => matches(u, where))
+      hit.forEach((u) => Object.assign(u, data))
+      return { count: hit.length }
+    }),
+  }
+  return { prisma: { keyValueSetting, user } }
 })
 
 import { prisma } from '@/lib/prisma'
@@ -48,13 +74,22 @@ import {
   sendMarketingEmail,
   suppressedUserIds,
 } from '@/lib/marketing-suppression'
-import { getMarketingOptedOutSet, unsubscribeFromMarketing } from '@/lib/newsletter-store'
+import {
+  getMarketingConsentedSet,
+  getMarketingConsentState,
+  getMarketingOptedOutSet,
+  grantMarketingConsent,
+  unsubscribeFromMarketing,
+  withdrawMarketingConsent,
+} from '@/lib/newsletter-store'
 import { addInvitationSuppression } from '@/lib/invitation-suppression'
 
 const db = prisma as unknown as Parameters<typeof addMarketingSuppression>[0]
 
 beforeEach(() => {
   h.kv.clear()
+  h.users.clear()
+  h.audit.mockReset()
   h.failReads = false
   h.sendEmail.mockReset()
   h.sendEmail.mockResolvedValue(undefined)
@@ -183,5 +218,84 @@ describe('suppressedUserIds on real SQL (PGlite)', () => {
   it('a re-imported (deleted and recreated) client with the same address is still blocked', async () => {
     await pg.exec(`DELETE FROM "User" WHERE id IN ('u1','u2'); INSERT INTO "User" VALUES ('u9','ANNA@EXAMPLE.LV');`)
     expect(await suppressedUserIds(sqlDb, ['u9', 'u3'])).toEqual(['u9'])
+  })
+})
+
+describe('marketing consent — one state across account, unsubscribe link, newsletter and send', () => {
+  const tx = prisma as unknown as Parameters<typeof grantMarketingConsent>[0]
+  const audit = { request: {} as never, actor: { id: 'u1', email: 'anna@x.lv' } as never, source: 'account' as const }
+  const addUser = (id: string, email: string, marketingConsent = false) =>
+    h.users.set(id, { id, email, marketingConsent, marketingConsentAt: marketingConsent ? new Date() : null })
+
+  it('grants consent, audits it with the text version and leaves no opt-out', async () => {
+    addUser('u1', 'Anna@X.lv')
+    expect(await grantMarketingConsent(tx, { id: 'u1', email: 'Anna@X.lv' }, audit)).toEqual({ liftedOptOut: false, blockedBy: null })
+    expect(h.users.get('u1')).toMatchObject({ marketingConsent: true, marketingConsentAt: expect.any(Date) })
+    expect(h.audit.mock.calls[0]?.[3]).toMatchObject({ action: 'marketing_consent.granted', entityId: 'u1', after: { source: 'account', textVersion: expect.any(String) } })
+    expect(await getMarketingConsentState(tx, 'u1')).toEqual({ consent: true, optOut: null })
+  })
+
+  it('consent given again lifts only the client\'s own unsubscribe', async () => {
+    addUser('u1', 'anna@x.lv')
+    await unsubscribeFromMarketing('anna@x.lv')
+    expect(await grantMarketingConsent(tx, { id: 'u1', email: 'anna@x.lv' }, audit)).toEqual({ liftedOptOut: true, blockedBy: null })
+    expect(await isMarketingSuppressed('anna@x.lv')).toBe(false)
+  })
+
+  it('an admin block is never lifted by the client and consent is not recorded under it', async () => {
+    addUser('u1', 'anna@x.lv')
+    await addMarketingSuppression(db, { email: 'anna@x.lv', source: 'admin', reason: 'complaint' })
+    expect(await grantMarketingConsent(tx, { id: 'u1', email: 'anna@x.lv' }, { ...audit, source: 'activation' })).toEqual({ liftedOptOut: false, blockedBy: 'admin' })
+    expect(h.users.get('u1')?.marketingConsent).toBe(false)
+    expect(h.audit).not.toHaveBeenCalled()
+    expect(await isMarketingSuppressed('anna@x.lv')).toBe(true)
+    expect(await getMarketingConsentState(tx, 'u1')).toEqual({ consent: false, optOut: 'admin' })
+    expect(await sendMarketingEmail('anna@x.lv', 'S', 'H', { category: 'admin_notification', userId: 'u1', consent: 'user' })).toBe('suppressed')
+  })
+
+  it('the unsubscribe link withdraws the consent of every account with that address', async () => {
+    addUser('u1', 'Anna@X.lv', true)
+    addUser('u2', 'ANNA@x.lv', true)
+    addUser('u3', 'other@x.lv', true)
+    await unsubscribeFromMarketing('ANNA@x.lv')
+    expect([...h.users.values()].map((u) => [u.id, u.marketingConsent])).toEqual([['u1', false], ['u2', false], ['u3', true]])
+  })
+
+  it('withdrawing in the account covers every account with the address and the newsletter sign-up', async () => {
+    addUser('u1', 'anna@x.lv', true)
+    addUser('u2', 'Anna@X.lv', true)
+    h.kv.set('newsletter:subscriber:anna@x.lv', { email: 'anna@x.lv' })
+    expect(await getMarketingConsentedSet(['Anna@x.lv'])).toEqual(new Set(['anna@x.lv']))
+    await withdrawMarketingConsent(tx, { id: 'u1', email: 'anna@x.lv' }, audit)
+    expect(h.users.get('u1')).toMatchObject({ marketingConsent: false, marketingConsentAt: null })
+    expect(h.users.get('u2')).toMatchObject({ marketingConsent: false, marketingConsentAt: null })
+    expect(h.kv.has('newsletter:subscriber:anna@x.lv')).toBe(false)
+    expect(await getMarketingConsentedSet(['anna@x.lv'])).toEqual(new Set())
+    expect(h.audit.mock.calls[0]?.[3]).toMatchObject({ action: 'marketing_consent.withdrawn', after: { otherAccountsWithdrawn: 1, newsletterSignupRemoved: true } })
+  })
+
+  it('broadcast consent: account consent or a newsletter sign-up', async () => {
+    addUser('u1', 'consented@x.lv', true)
+    addUser('u2', 'silent@x.lv', false)
+    h.kv.set('newsletter:subscriber:guest@x.lv', { email: 'guest@x.lv' })
+    expect(await getMarketingConsentedSet(['consented@x.lv', 'silent@x.lv', 'Guest@x.lv', 'nobody@x.lv'])).toEqual(new Set(['consented@x.lv', 'guest@x.lv']))
+  })
+
+  it('sendMarketingEmail re-reads consent right before SMTP', async () => {
+    addUser('u1', 'anna@x.lv', true)
+    expect(await sendMarketingEmail('anna@x.lv', 'S', 'H', { category: 'admin_notification', userId: 'u1', consent: 'user' })).toBe('sent')
+    h.users.get('u1')!.marketingConsent = false
+    expect(await sendMarketingEmail('anna@x.lv', 'S', 'H', { category: 'admin_notification', userId: 'u1', consent: 'user' })).toBe('no_consent')
+    // The address must still belong to the consenting user.
+    h.users.get('u1')!.marketingConsent = true
+    expect(await sendMarketingEmail('someone@x.lv', 'S', 'H', { category: 'admin_notification', userId: 'u1', consent: 'user' })).toBe('no_consent')
+    expect(await sendMarketingEmail('guest@x.lv', 'S', 'H', { category: 'broadcast', consent: 'user_or_newsletter' })).toBe('no_consent')
+    h.kv.set('newsletter:subscriber:guest@x.lv', { email: 'guest@x.lv' })
+    expect(await sendMarketingEmail('Guest@x.lv', 'S', 'H', { category: 'broadcast', consent: 'user_or_newsletter' })).toBe('sent')
+    expect(h.sendEmail).toHaveBeenCalledTimes(2)
+  })
+
+  it('without a consent requirement the behaviour of other senders is unchanged', async () => {
+    expect(await sendMarketingEmail('c@x.lv', 'S', 'H', { category: 'product_news', userId: 'nobody' })).toBe('sent')
   })
 })

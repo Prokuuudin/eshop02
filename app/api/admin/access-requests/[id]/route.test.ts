@@ -32,6 +32,8 @@ const h = vi.hoisted(() => ({
   userIds: 0,
   revokedCardSetting: null as { value: unknown; updatedAt: Date } | null,
   adminRevocations: null as { value: unknown } | null,
+  // Marketing suppression list rows by key (`marketing:optout:<email>`).
+  suppressions: {} as Record<string, unknown>,
 }))
 
 function uniqueViolation(field: string): Error {
@@ -84,7 +86,10 @@ function makeDb(s: State) {
     },
     keyValueSetting: {
       // Revoked-card registry: absent unless a test installs one.
-      findUnique: async ({ where }: { where: { key: string } }) => (where.key === 'revoked-client-cards:admin:v1' ? h.adminRevocations : h.revokedCardSetting),
+      findUnique: async ({ where }: { where: { key: string } }) => {
+        if (where.key.startsWith('marketing:optout:')) return where.key in h.suppressions ? { key: where.key, value: h.suppressions[where.key] } : null
+        return where.key === 'revoked-client-cards:admin:v1' ? h.adminRevocations : h.revokedCardSetting
+      },
       deleteMany: async ({ where }: { where: { key: string } }) => {
         const id = where.key.replace(/^access-request-cert-/u, '')
         const existed = id in s.certificates
@@ -216,6 +221,7 @@ beforeEach(() => {
   h.userIds = 0
   h.revokedCardSetting = null
   h.adminRevocations = null
+  h.suppressions = {}
   resetRevokedCardPolicyCache()
   seed()
   h.getServerUser.mockResolvedValue(ADMIN)
@@ -411,6 +417,78 @@ describe('PATCH /api/admin/access-requests/[id] — staff accounts are never tou
   })
 })
 
+describe('PATCH /api/admin/access-requests/[id] — marketing consent (issue #81)', () => {
+  const CONSENT_AT = '2026-12-01T10:00:00.000Z'
+  const CONSENTING_REQUEST: RequestRow = { ...NO_CARD_REQUEST, marketingConsent: true, marketingConsentAt: CONSENT_AT }
+  const optOut = (source: string) => {
+    h.suppressions['marketing:optout:master@inbox.lv'] = { email: 'master@inbox.lv', optedOutAt: CONSENT_AT, source }
+  }
+  const auditAfter = () => h.state.audits[0].input.after as Record<string, unknown>
+
+  it('a request without consent does not withdraw the consent of an existing account', async () => {
+    seed({ users: [{ id: 'u5', email: 'master@inbox.lv', cardNumber: null, platformRole: 'customer', marketingConsent: true, marketingConsentAt: CONSENT_AT }] })
+
+    const res = await patch('req1', { status: 'approved', cardNumber: '77002' })
+
+    expect(res.status).toBe(200)
+    expect(h.state.users.u5).toMatchObject({ cardNumber: '77002', marketingConsent: true, marketingConsentAt: CONSENT_AT })
+    expect(auditAfter()).toMatchObject({ account: { userId: 'u5', action: 'updated' }, marketingConsent: 'unchanged' })
+  })
+
+  it('a request with consent does not bring back consent the existing account withdrew', async () => {
+    seed({
+      requests: [CONSENTING_REQUEST],
+      users: [{ id: 'u5', email: 'master@inbox.lv', cardNumber: null, platformRole: 'customer', marketingConsent: false, marketingConsentAt: null }],
+    })
+
+    const res = await patch('req1', { status: 'approved', cardNumber: '77002' })
+
+    expect(res.status).toBe(200)
+    expect(h.state.users.u5).toMatchObject({ marketingConsent: false, marketingConsentAt: null })
+    expect(auditAfter().marketingConsent).toBe('unchanged')
+  })
+
+  it('a new account keeps the consent ticked in the request, with its timestamp', async () => {
+    seed({ requests: [CONSENTING_REQUEST] })
+
+    const res = await patch('req1', { status: 'approved', cardNumber: '77001' })
+
+    expect(res.status).toBe(200)
+    expect(usersWithCard('77001')[0]).toMatchObject({ marketingConsent: true, marketingConsentAt: CONSENT_AT })
+    expect(auditAfter().marketingConsent).toBe('granted')
+  })
+
+  it('a new account without consent in the request stays without consent', async () => {
+    const res = await patch('req1', { status: 'approved', cardNumber: '77001' })
+
+    expect(res.status).toBe(200)
+    expect(usersWithCard('77001')[0]).toMatchObject({ marketingConsent: false, marketingConsentAt: null })
+    expect(auditAfter().marketingConsent).toBe('not_requested')
+  })
+
+  it.each(['admin', 'erasure', 'self_service'])('a %s opt-out of the address wins over consent in the request and stays in place', async (source) => {
+    seed({ requests: [CONSENTING_REQUEST] })
+    optOut(source)
+
+    const res = await patch('req1', { status: 'approved', cardNumber: '77001' })
+
+    expect(res.status).toBe(200)
+    expect(usersWithCard('77001')[0]).toMatchObject({ marketingConsent: false, marketingConsentAt: null })
+    expect(h.suppressions).toHaveProperty(['marketing:optout:master@inbox.lv'])
+    expect(auditAfter().marketingConsent).toBe('opted_out')
+  })
+
+  it('the opt-out check matches the address case-insensitively', async () => {
+    seed({ requests: [{ ...CONSENTING_REQUEST, email: 'Master@Inbox.LV' }] })
+    optOut('admin')
+
+    const res = await patch('req1', { status: 'approved', cardNumber: '77001' })
+
+    expect(res.status).toBe(200)
+    expect(usersWithCard('77001')[0].marketingConsent).toBe(false)
+  })
+})
+
 describe('PATCH /api/admin/access-requests/[id] — permissions', () => {
   it.each([
     ['no session', null],
@@ -448,6 +526,7 @@ describe('PATCH /api/admin/access-requests/[id] — audit', () => {
       after: {
         status: 'approved', approvedTeamRole: 'buyer', requestType: 'no-card', customerType: 'individual',
         account: { userId, action: 'created' },
+        marketingConsent: 'not_requested',
         invitation: { created: true, expiresAt: expect.any(String) },
         certificateDeleted: true,
       },

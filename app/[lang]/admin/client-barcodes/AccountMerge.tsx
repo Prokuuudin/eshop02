@@ -160,6 +160,7 @@ export function AccountMergeDialog({ request, l, locale, onClose, onMerged }: {
     const [preview, setPreview] = useState<MergePreview | null>(null);
     const [loadError, setLoadError] = useState('');
     const [confirmed, setConfirmed] = useState(false);
+    const [accessRevocationConfirmed, setAccessRevocationConfirmed] = useState(false);
     const [reasonCode, setReasonCode] = useState<MergeReasonCode | ''>('');
     const [note, setNote] = useState('');
     const [busy, setBusy] = useState(false);
@@ -173,6 +174,11 @@ export function AccountMergeDialog({ request, l, locale, onClose, onMerged }: {
             .then(async (response) => {
                 const payload = await response.json().catch(() => null) as { preview?: MergePreview; error?: string } | null;
                 if (!response.ok || !payload?.preview) throw new Error(mergeErrorText(l, payload?.error, response.status));
+                setConfirmed(false);
+                setAccessRevocationConfirmed(false);
+                setReasonCode('');
+                setNote('');
+                setError('');
                 setPreview(payload.preview);
             })
             .catch((cause: unknown) => {
@@ -184,7 +190,13 @@ export function AccountMergeDialog({ request, l, locale, onClose, onMerged }: {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [request]);
 
-    const canSubmit = preview !== null && preview.blockers.length === 0 && confirmed && reasonValid(reasonCode, note) && !busy;
+    const revocationPath = preview?.access.canRevokeAndMerge === true;
+    const canSubmit = preview !== null
+        && (preview.blockers.length === 0 || revocationPath)
+        && confirmed
+        && (!revocationPath || accessRevocationConfirmed)
+        && reasonValid(reasonCode, note)
+        && !busy;
 
     const submit = async () => {
         if (!preview || !canSubmit || !reasonCode) return;
@@ -199,10 +211,16 @@ export function AccountMergeDialog({ request, l, locale, onClose, onMerged }: {
                 reasonCode,
                 note: note.trim() || null,
                 confirmed: true,
+                revokeAccessAndMerge: revocationPath && accessRevocationConfirmed,
             });
             if (!ok) {
                 const blockers = payload?.blockers as MergeBlocker[] | undefined;
-                if (blockers?.length) setPreview({ ...preview, blockers });
+                if (blockers?.length) setPreview({
+                    ...preview,
+                    blockers,
+                    // A concurrent non-access blocker must require a fresh server preview.
+                    access: { ...preview.access, canRevokeAndMerge: false },
+                });
                 setError(mergeErrorText(l, payload?.error as string | undefined, status));
                 return;
             }
@@ -296,14 +314,37 @@ export function AccountMergeDialog({ request, l, locale, onClose, onMerged }: {
                             {preview.result.marketingSuppressed && <p>{l('Запрет рассылок сохраняется.', 'The mailing block is kept.', 'Sūtījumu aizliegums tiek saglabāts.')}</p>}
                         </div>
 
-                        {preview.blockers.length > 0 ? (
+                        {preview.blockers.length > 0 && (
                             <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">
-                                <p className="mb-1 font-semibold">{l('Объединение недоступно', 'Merge not available', 'Apvienošana nav pieejama')}</p>
+                                <p className="mb-1 font-semibold">{preview.access.canRevokeAndMerge
+                                    ? l('Требуется аннулировать доступ', 'Access must be revoked', 'Jāanulē piekļuve')
+                                    : l('Объединение недоступно', 'Merge not available', 'Apvienošana nav pieejama')}</p>
                                 <ul className="list-disc pl-5">{preview.blockers.map((blocker) => <li key={blocker}>{mergeBlockerText(l, blocker)}</li>)}</ul>
-                                <p className="mt-1">{l('Такие случаи решаются вручную.', 'Such cases are resolved by hand.', 'Šādi gadījumi tiek risināti manuāli.')}</p>
+                                {!preview.access.canRevokeAndMerge && (
+                                    <p className="mt-1">{l('Такие случаи решаются вручную.', 'Such cases are resolved by hand.', 'Šādi gadījumi tiek risināti manuāli.')}</p>
+                                )}
                             </div>
-                        ) : (
+                        )}
+
+                        {(preview.blockers.length === 0 || preview.access.canRevokeAndMerge) && (
                             <div className="space-y-2">
+                                {preview.access.canRevokeAndMerge && (
+                                    <div className="space-y-2 rounded-md border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
+                                        <p className="font-semibold">{l('Аннулировать доступ старого аккаунта и объединить', 'Revoke old-account access and merge', 'Anulēt vecā konta piekļuvi un apvienot')}</p>
+                                        <p>{l(
+                                            'Старый пароль не переносится и перестанет работать. Действующие сессии и ссылки входа, активации или сброса пароля будут аннулированы. Ссылки аккаунта с картой также будут закрыты, потому что его email изменится.',
+                                            'The old password is not transferred and will stop working. Active sessions and sign-in, activation or password-reset links will be revoked. Links for the card account will also be closed because its email changes.',
+                                            'Vecā parole netiek pārcelta un vairs nedarbosies. Aktīvās sesijas un pieteikšanās, aktivizācijas vai paroles atiestatīšanas saites tiks anulētas. Arī kartes konta saites tiks slēgtas, jo mainīsies tā e-pasts.',
+                                        )}</p>
+                                        <p>{l(
+                                            'После объединения клиент сможет выбрать новый пароль обычной процедурой «Забыли пароль?» для перенесённого email и войти в аккаунт с картой.',
+                                            'After the merge, the customer can choose a new password through the normal “Forgot password?” flow for the transferred email and sign in to the card account.',
+                                            'Pēc apvienošanas klients varēs izvēlēties jaunu paroli ar parasto “Aizmirsāt paroli?” procesu pārceltajam e-pastam un pieteikties kartes kontā.',
+                                        )}</p>
+                                        <Checkbox checked={accessRevocationConfirmed} onCheckedChange={setAccessRevocationConfirmed}
+                                            label={l('Я понимаю последствия и подтверждаю аннулирование доступа', 'I understand the consequences and confirm access revocation', 'Es saprotu sekas un apstiprinu piekļuves anulēšanu')} />
+                                    </div>
+                                )}
                                 <Checkbox checked={confirmed} onCheckedChange={setConfirmed}
                                     label={l('Я проверил(а): это один и тот же клиент', 'I have checked: this is the same customer', 'Esmu pārbaudījis(-usi): tas ir viens un tas pats klients')} />
                                 <ReasonFields l={l} code={reasonCode} note={note} onCode={setReasonCode} onNote={setNote} />
@@ -316,7 +357,11 @@ export function AccountMergeDialog({ request, l, locale, onClose, onMerged }: {
                 <DialogFooter>
                     <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{l('Отмена', 'Cancel', 'Atcelt')}</Button>
                     <Button type="button" variant="destructive" disabled={!canSubmit} onClick={() => void submit()}>
-                        {busy ? l('Объединение…', 'Merging…', 'Apvieno…') : l('Объединить', 'Merge', 'Apvienot')}
+                        {busy
+                            ? l('Объединение…', 'Merging…', 'Apvieno…')
+                            : revocationPath
+                                ? l('Аннулировать доступ и объединить', 'Revoke access and merge', 'Anulēt piekļuvi un apvienot')
+                                : l('Объединить', 'Merge', 'Apvienot')}
                     </Button>
                 </DialogFooter>
             </DialogContent>

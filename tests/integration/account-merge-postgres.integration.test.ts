@@ -1,9 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
+import { NextRequest } from 'next/server'
 import { assertNotProductionDatabaseUrl } from '../../scripts/e2e-database-guard'
 
+const { sendEmailMock } = vi.hoisted(() => ({ sendEmailMock: vi.fn() }))
 vi.mock('server-only', () => ({}))
-vi.mock('@/lib/mailer', () => ({ sendEmail: vi.fn() }))
+vi.mock('@/lib/mailer', () => ({ sendEmail: sendEmailMock }))
 
 // Account merge and its undo on real PostgreSQL: transactions, rollback, row locks against
 // concurrent writers, and an exact round trip. Synthetic data only. Run against a disposable DB:
@@ -29,7 +31,7 @@ suite('account merge on isolated PostgreSQL', () => {
   let merge: typeof import('@/lib/admin-account-merge')
   let restore: typeof import('@/lib/admin-account-merge-restore')
   let ownerLock: typeof import('@/lib/account-owner-lock')
-  const created: { users: string[]; promo: string[]; keys: string[] } = { users: [], promo: [], keys: [] }
+  const created: { users: string[]; promo: string[]; keys: string[]; rateKeys: string[] } = { users: [], promo: [], keys: [], rateKeys: [] }
 
   beforeAll(async () => {
     if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required')
@@ -48,11 +50,14 @@ suite('account merge on isolated PostgreSQL', () => {
     await prisma.promoCodeRedemption.deleteMany({ where: { userId: { in: ids } } })
     await prisma.auditLog.deleteMany({ where: { entityId: { in: ids } } })
     await prisma.keyValueSetting.deleteMany({ where: { key: { in: created.keys } } })
+    await prisma.rateLimit.deleteMany({ where: { key: { in: created.rateKeys } } })
     await prisma.user.deleteMany({ where: { id: { in: ids } } })
     await prisma.promoCode.deleteMany({ where: { id: { in: created.promo } } })
     created.users = []
     created.promo = []
     created.keys = []
+    created.rateKeys = []
+    sendEmailMock.mockReset()
   })
 
   afterAll(async () => {
@@ -73,9 +78,11 @@ suite('account merge on isolated PostgreSQL', () => {
       mustChangePassword: true, marketingConsent: true, marketingConsentAt: new Date('2024-03-04T05:06:07.123Z'),
       avatarUrl: '/synthetic.png', createdAt: new Date('2024-05-01T09:00:00.000Z'), updatedAt: new Date(),
     } })
+    const cardNumber = `9${tag.replace(/\D/gu, '').padEnd(5, '1').slice(0, 5)}`
     await prisma.user.create({ data: {
       id: targetId, email: targetEmail, passwordHash: '$2b$10$synthetic-card-hash', name: 'Synthetic Legacy',
-      phone: '20000001', cardNumber: `9${tag.replace(/\D/gu, '').padEnd(5, '1').slice(0, 5)}`, pkLast3: '901',
+      phone: '20000001', cardNumber, pkLast3: '901',
+      mustChangePassword: true,
       createdAt: new Date('2026-08-01T12:00:00.000Z'), updatedAt: new Date(),
     } })
     const order = (id: string, userId: string) => prisma.order.create({ data: {
@@ -105,7 +112,7 @@ suite('account merge on isolated PostgreSQL', () => {
     await prisma.keyValueSetting.create({ data: { key: `marketing:optout:${targetEmail}`, value: { email: targetEmail, source: 'admin', optedOutAt: '2026-11-24T10:00:00.000Z' } } })
     const users = await prisma.user.findMany({ where: { id: { in: [sourceId, targetId] } }, select: { id: true, updatedAt: true } })
     const updatedAt = (id: string) => users.find((u) => u.id === id)!.updatedAt.toISOString()
-    return { tag, sourceId, targetId, sourceEmail, targetEmail, promoId, sourceUpdatedAt: updatedAt(sourceId), targetUpdatedAt: updatedAt(targetId) }
+    return { tag, sourceId, targetId, sourceEmail, targetEmail, cardNumber, promoId, sourceUpdatedAt: updatedAt(sourceId), targetUpdatedAt: updatedAt(targetId) }
   }
   type Seed = Awaited<ReturnType<typeof seed>>
 
@@ -186,6 +193,111 @@ suite('account merge on isolated PostgreSQL', () => {
     expect(await snapshot(s)).toEqual(before)
   })
 
+  it('ignores expired access rows, moves their history, and restores it on undo', async () => {
+    const s = await seed()
+    const expiredAt = new Date(Date.now() - 60_000)
+    await prisma.session.create({ data: { id: `merge-it-${s.tag}-expired-session`, userId: s.sourceId, tokenHash: `merge-it-${s.tag}-expired-session`, expiresAt: expiredAt } })
+    await prisma.passwordResetToken.createMany({ data: [
+      { id: `merge-it-${s.tag}-expired-reset-source`, tokenHash: `merge-it-${s.tag}-expired-reset-source`, userId: s.sourceId, expiresAt: expiredAt },
+      { id: `merge-it-${s.tag}-expired-reset-target`, tokenHash: `merge-it-${s.tag}-expired-reset-target`, userId: s.targetId, expiresAt: expiredAt },
+    ] })
+    await prisma.mfaChallenge.createMany({ data: [
+      { id: `merge-it-${s.tag}-expired-mfa-source`, tokenHash: `merge-it-${s.tag}-expired-mfa-source`, userId: s.sourceId, expiresAt: expiredAt },
+      { id: `merge-it-${s.tag}-expired-mfa-target`, tokenHash: `merge-it-${s.tag}-expired-mfa-target`, userId: s.targetId, expiresAt: expiredAt },
+    ] })
+    await prisma.invitationToken.createMany({ data: [
+      { id: `merge-it-${s.tag}-expired-invite-source`, tokenHash: `merge-it-${s.tag}-expired-invite-source`, userId: s.sourceId, email: s.sourceEmail, cardNumber: s.cardNumber, expiresAt: expiredAt },
+      { id: `merge-it-${s.tag}-expired-invite-target`, tokenHash: `merge-it-${s.tag}-expired-invite-target`, userId: s.targetId, email: s.targetEmail, cardNumber: s.cardNumber, expiresAt: expiredAt },
+    ] })
+    await prisma.invitationDelivery.create({ data: { id: `merge-it-${s.tag}-delivery`, userId: s.sourceId, channel: 'email', status: 'sent' } })
+
+    const preview = await merge.buildMergePreview(prisma, s.sourceId, s.targetId)
+    expect(preview.blockers).toEqual([])
+    expect(preview.access.active).toEqual({
+      source: { sessions: 0, passwordResets: 0, mfaChallenges: 0, invitations: 0 },
+      target: { passwordResets: 0, mfaChallenges: 0, invitations: 0 },
+    })
+
+    await runMerge(s)
+    expect((await prisma.session.findUniqueOrThrow({ where: { id: `merge-it-${s.tag}-expired-session` } })).userId).toBe(s.targetId)
+    expect((await prisma.invitationDelivery.findUniqueOrThrow({ where: { id: `merge-it-${s.tag}-delivery` } })).userId).toBe(s.targetId)
+    await runRestore(s)
+    expect((await prisma.session.findUniqueOrThrow({ where: { id: `merge-it-${s.tag}-expired-session` } })).userId).toBe(s.sourceId)
+    expect((await prisma.invitationDelivery.findUniqueOrThrow({ where: { id: `merge-it-${s.tag}-delivery` } })).userId).toBe(s.sourceId)
+  })
+
+  it('revokes access atomically, discards only password activation, then supports reset and card login', async () => {
+    const s = await seed()
+    await prisma.user.update({ where: { id: s.sourceId }, data: { mustChangePassword: false } })
+    const sourceUpdatedAt = (await prisma.user.findUniqueOrThrow({ where: { id: s.sourceId }, select: { updatedAt: true } })).updatedAt.toISOString()
+    const activeUntil = new Date(Date.now() + 60_000)
+    await prisma.session.create({ data: { id: `merge-it-${s.tag}-active-session`, userId: s.sourceId, tokenHash: `merge-it-${s.tag}-active-session`, expiresAt: activeUntil } })
+    await prisma.passwordResetToken.createMany({ data: [
+      { id: `merge-it-${s.tag}-active-reset-source`, tokenHash: `merge-it-${s.tag}-active-reset-source`, userId: s.sourceId, expiresAt: activeUntil },
+      { id: `merge-it-${s.tag}-active-reset-target`, tokenHash: `merge-it-${s.tag}-active-reset-target`, userId: s.targetId, expiresAt: activeUntil },
+    ] })
+    await prisma.mfaChallenge.create({ data: { id: `merge-it-${s.tag}-active-mfa`, tokenHash: `merge-it-${s.tag}-active-mfa`, userId: s.sourceId, expiresAt: activeUntil } })
+    await prisma.invitationToken.create({ data: { id: `merge-it-${s.tag}-active-invite`, tokenHash: `merge-it-${s.tag}-active-invite`, userId: s.targetId, email: s.targetEmail, cardNumber: s.cardNumber, expiresAt: activeUntil } })
+
+    const preview = await merge.buildMergePreview(prisma, s.sourceId, s.targetId)
+    expect(preview.blockers).toEqual(['source_activated', 'source_sessions', 'source_pending_tokens', 'target_pending_tokens'])
+    expect(preview.access.canRevokeAndMerge).toBe(true)
+    await expect(runMerge(s, { sourceUpdatedAt })).rejects.toMatchObject({ code: 'blocked' })
+
+    const outcome = await runMerge(s, { sourceUpdatedAt, revokeAccessAndMerge: true })
+    expect(outcome).toMatchObject({
+      alreadyMerged: false,
+      sourcePasswordDiscarded: true,
+      accessRevoked: {
+        source: { sessions: 1, passwordResets: 1, mfaChallenges: 1, invitations: 0 },
+        target: { passwordResets: 1, mfaChallenges: 0, invitations: 1 },
+      },
+    })
+    expect(await prisma.session.count({ where: { userId: { in: [s.sourceId, s.targetId] } } })).toBe(0)
+    const target = await prisma.user.findUniqueOrThrow({ where: { id: s.targetId } })
+    expect(target).toMatchObject({ email: s.sourceEmail, cardNumber: s.cardNumber, mustChangePassword: true })
+
+    const forgotIp = `203.0.113.${Number.parseInt(s.tag.slice(0, 2), 16) % 200 + 1}`
+    created.rateKeys.push(`forgot-password:ip:${forgotIp}`, `forgot-password:email:${s.sourceEmail}`)
+    const forgot = (await import('@/app/api/auth/forgot-password/route')).POST
+    expect((await forgot(new NextRequest('http://localhost/api/auth/forgot-password', {
+      method: 'POST', headers: { 'x-forwarded-for': forgotIp }, body: JSON.stringify({ email: s.sourceEmail, language: 'ru' }),
+    }))).status).toBe(200)
+    const html = String(sendEmailMock.mock.calls.at(-1)?.[2] ?? '')
+    const rawToken = /[?&]token=([a-f0-9]+)/u.exec(html)?.[1]
+    expect(rawToken).toBeTruthy()
+
+    const newPassword = 'Synthetic-new-password-42'
+    const reset = (await import('@/app/api/auth/reset-password/route')).POST
+    expect((await reset(new NextRequest('http://localhost/api/auth/reset-password', {
+      method: 'POST', headers: { 'x-forwarded-for': forgotIp }, body: JSON.stringify({ token: rawToken, password: newPassword }),
+    }))).status).toBe(200)
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: s.targetId } })).mustChangePassword).toBe(false)
+
+    const loginIp = `198.51.100.${Number.parseInt(s.tag.slice(2, 4), 16) % 200 + 1}`
+    created.rateKeys.push(`login:ip:${loginIp}`, `login:card:${s.cardNumber}`)
+    const login = (await import('@/app/api/auth/login/route')).POST
+    const loginResponse = await login(new NextRequest('http://localhost/api/auth/login', {
+      method: 'POST', headers: { 'x-forwarded-for': loginIp }, body: JSON.stringify({ identifier: s.cardNumber, password: newPassword }),
+    }))
+    expect(loginResponse.status).toBe(200)
+    expect((await loginResponse.json()).user.id).toBe(s.targetId)
+  })
+
+  it('rolls access revocation back when the merge fails later', async () => {
+    const s = await seed()
+    const activeUntil = new Date(Date.now() + 60_000)
+    await prisma.passwordResetToken.create({ data: { tokenHash: `merge-it-${s.tag}-rollback-reset`, userId: s.sourceId, expiresAt: activeUntil } })
+    await prisma.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION merge_it_fail() RETURNS trigger AS $$
+      BEGIN IF NEW.key LIKE 'account-merge:v1:a-merge-it-%' THEN RAISE EXCEPTION 'merge_it_forced_failure'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`)
+    await prisma.$executeRawUnsafe('CREATE TRIGGER merge_it_fail BEFORE INSERT ON "KeyValueSetting" FOR EACH ROW EXECUTE FUNCTION merge_it_fail()')
+
+    await expect(runMerge(s, { revokeAccessAndMerge: true })).rejects.toThrow(/merge_it_forced_failure/u)
+    expect(await prisma.passwordResetToken.count({ where: { userId: s.sourceId } })).toBe(1)
+    expect(await prisma.user.findUnique({ where: { id: s.sourceId } })).not.toBeNull()
+  })
+
   it('a writer of a plain user-id column that waits on the merge finds the account gone and writes nothing', async () => {
     const s = await seed()
     // Hold the target row so the merge locks the source (lower id) and then waits.
@@ -216,6 +328,38 @@ suite('account merge on isolated PostgreSQL', () => {
     await expect(writer).rejects.toBeInstanceOf(ownerLock.AccountOwnerMissingError)
     expect(await prisma.order.findUnique({ where: { id: orderId } })).toBeNull()
     expect(await prisma.order.count({ where: { userId: s.sourceId } })).toBe(0)
+  })
+
+  it('a reset request racing access revocation cannot issue a link for the removed account', async () => {
+    const s = await seed()
+    await prisma.passwordResetToken.create({ data: {
+      tokenHash: `merge-it-${s.tag}-active-reset`, userId: s.sourceId, expiresAt: new Date(Date.now() + 60_000),
+    } })
+    const releaseTarget = deferred()
+    const targetHeld = deferred()
+    const holder = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${s.targetId} FOR UPDATE`
+      targetHeld.resolve()
+      await releaseTarget.promise
+    }, { timeout: 20_000 })
+    await targetHeld.promise
+
+    const merging = runMerge(s, { revokeAccessAndMerge: true })
+    await sleep(300)
+    const ip = `192.0.2.${Number.parseInt(s.tag.slice(4, 6), 16) % 200 + 1}`
+    created.rateKeys.push(`forgot-password:ip:${ip}`, `forgot-password:email:${s.sourceEmail}`)
+    const forgot = (await import('@/app/api/auth/forgot-password/route')).POST
+    const requesting = forgot(new NextRequest('http://localhost/api/auth/forgot-password', {
+      method: 'POST', headers: { 'x-forwarded-for': ip }, body: JSON.stringify({ email: s.sourceEmail, language: 'ru' }),
+    }))
+    expect(await settledWithin(requesting, 300)).toBe('pending')
+
+    releaseTarget.resolve()
+    await holder
+    await expect(merging).resolves.toMatchObject({ alreadyMerged: false })
+    expect((await requesting).status).toBe(200)
+    expect(await prisma.passwordResetToken.count({ where: { userId: { in: [s.sourceId, s.targetId] } } })).toBe(0)
+    expect(sendEmailMock).not.toHaveBeenCalled()
   })
 
   it('a merge that waits on a writer moves the row the writer committed', async () => {

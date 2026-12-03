@@ -27,6 +27,8 @@ const mergeSchema = z.object({
   ...reasonFields,
   // The admin ticked «это один и тот же клиент» in the dialog.
   confirmed: z.literal(true),
+  // Narrow, explicit consent. The server still accepts only access-related blockers.
+  revokeAccessAndMerge: z.boolean().optional().default(false),
 }).strict()
 const restoreSchema = z.object({ sourceId: idSchema, ...reasonFields, confirmed: z.literal(true) }).strict()
 
@@ -75,12 +77,12 @@ export async function POST(req: NextRequest): Promise<Response> {
   if (!parsed.success) return NextResponse.json({ error: 'invalid_request' }, { status: 400 })
   const reason = readReason(parsed.data)
   if ('problem' in reason) return NextResponse.json({ error: 'invalid_note', problem: reason.problem }, { status: 400 })
-  const { sourceId, targetId, sourceUpdatedAt, targetUpdatedAt, reasonCode } = parsed.data
+  const { sourceId, targetId, sourceUpdatedAt, targetUpdatedAt, reasonCode, revokeAccessAndMerge } = parsed.data
 
   try {
     const outcome = await prisma.$transaction(async (tx) => {
       const result = await executeAccountMerge(tx, {
-        sourceId, targetId, sourceUpdatedAt, targetUpdatedAt, reasonCode, note: reason.note,
+        sourceId, targetId, sourceUpdatedAt, targetUpdatedAt, reasonCode, note: reason.note, revokeAccessAndMerge,
         actor: { id: caller.id, email: caller.email },
       })
       if (result.alreadyMerged) return result
@@ -90,7 +92,16 @@ export async function POST(req: NextRequest): Promise<Response> {
         entityType: 'user',
         entityId: targetId,
         before: { sourceId },
-        after: { moved: result.moved, dropped: result.dropped, profileCopied: result.profileCopied, suppressionCarried: result.suppressionCarried },
+        after: {
+          moved: result.moved,
+          dropped: result.dropped,
+          profileCopied: result.profileCopied,
+          suppressionCarried: result.suppressionCarried,
+          ...(result.accessRevoked ? {
+            accessRevoked: result.accessRevoked,
+            sourcePasswordDiscarded: result.sourcePasswordDiscarded,
+          } : {}),
+        },
         details: `recoveryRecord=${result.recoveryKey}`,
         reason: mergeAuditReason(reasonCode, reason.note),
       })

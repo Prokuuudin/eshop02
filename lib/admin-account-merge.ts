@@ -26,9 +26,10 @@ export type { MergeBlocker } from '@/lib/admin-account-merge-references'
  * source's email can live on the card account.
  *
  * Only an explicit admin request for one source/target pair merges anything; nothing is
- * merged automatically. The first stage is narrow: anything that cannot be moved and restored
- * exactly (sessions, tokens, bonus ledgers, company or staff links, legal details, conflicting
- * checkout profiles, open new-shop orders…) refuses the merge; such cases are resolved by hand.
+ * merged automatically. Anything that cannot be moved and restored exactly (bonus ledgers,
+ * company or staff links, legal details, conflicting checkout profiles, open new-shop orders…)
+ * refuses the merge. Live access credentials may only be deleted by the separately confirmed,
+ * narrow revoke-access path; expired credentials are inert owner history and move normally.
  *
  * Concurrency: the merge holds FOR UPDATE on both User rows. Columns with a foreign key wait on
  * that lock by themselves; writers of plain user-id columns take the owner lock
@@ -37,8 +38,9 @@ export type { MergeBlocker } from '@/lib/admin-account-merge-references'
  *
  * Recovery: KeyValueSetting `account-merge:v1:<sourceId>` (record version 2) keeps, as stored
  * by PostgreSQL (to_jsonb), the full source row without secrets, the target columns before the
- * merge, the ids of every moved row, every dropped duplicate row in full and every side effect.
- * lib/admin-account-merge-restore puts all of it back. The audit log only says who merged what.
+ * merge, the ids of every moved row, every dropped duplicate row in full and every reversible side
+ * effect. Revoked credentials deliberately cannot be restored; their counts go to the audit log,
+ * never their hashes. lib/admin-account-merge-restore puts the reversible account data back.
  */
 
 /**
@@ -188,7 +190,7 @@ export type BlockerInput = {
   sourceReferences: ReferenceCounts
   sourceSettingsReferences: number
   sourceOpenOrders: number
-  targetPendingTokens: number
+  activeAccess: MergeActiveAccess
   sourceHasRevokedCard: boolean
   targetCardRevoked: boolean
   profileConflicts: ProfileItem[]
@@ -214,6 +216,9 @@ export function evaluateMergeBlockers(input: BlockerInput): MergeBlocker[] {
   if (source.companyId !== null) blockers.add('source_company')
   if (source.customerType === 'company' || LEGAL_FIELDS.some((field) => !blank(source[field]))) blockers.add('source_legal_details')
   if (source.bonusPoints !== 0) blockers.add('source_bonus_balance')
+  if (input.activeAccess.source.sessions > 0) blockers.add('source_sessions')
+  if (input.activeAccess.source.passwordResets > 0 || input.activeAccess.source.mfaChallenges > 0) blockers.add('source_pending_tokens')
+  if (input.activeAccess.source.invitations > 0) blockers.add('source_invitations')
   for (const ref of USER_REFERENCES) {
     if (ref.policy !== 'block' || !input.sourceReferences[referenceKey(ref)]) continue
     blockers.add(ref.blocker ?? 'source_staff_history')
@@ -225,7 +230,9 @@ export function evaluateMergeBlockers(input: BlockerInput): MergeBlocker[] {
   if (!target.cardNumber) blockers.add('target_no_card')
   if (input.targetCardRevoked) blockers.add('target_card_revoked')
   if (isErased(target)) blockers.add('target_erased')
-  if (input.targetPendingTokens > 0) blockers.add('target_pending_tokens')
+  if (input.activeAccess.target.passwordResets > 0
+    || input.activeAccess.target.mfaChallenges > 0
+    || input.activeAccess.target.invitations > 0) blockers.add('target_pending_tokens')
   return [...blockers]
 }
 
@@ -270,12 +277,44 @@ async function countOpenOrders(db: Pick<Db, '$queryRaw'>, userId: string): Promi
   return Number(row?.n ?? 0)
 }
 
-/** Open invitations and password resets of the kept account: an email change would void them. */
-async function countTargetPendingTokens(db: Pick<Db, '$queryRaw'>, userId: string): Promise<number> {
-  const [row] = await db.$queryRaw<Array<{ n: number }>>`
-    SELECT ((SELECT count(*) FROM "InvitationToken" WHERE "userId" = ${userId} AND status <> 'accepted')
-          + (SELECT count(*) FROM "PasswordResetToken" WHERE "userId" = ${userId}))::int AS n`
-  return Number(row?.n ?? 0)
+export type MergeAccessCounts = {
+  sessions: number
+  passwordResets: number
+  mfaChallenges: number
+  invitations: number
+}
+
+export type MergeActiveAccess = {
+  source: MergeAccessCounts
+  target: Omit<MergeAccessCounts, 'sessions'>
+}
+
+const count = (value: number | bigint | undefined): number => Number(value ?? 0)
+
+/** Only credentials that can still grant access. Expired/error/accepted rows are owner history. */
+async function countActiveAccess(db: Pick<Db, '$queryRaw'>, sourceId: string, targetId: string): Promise<MergeActiveAccess> {
+  const [row] = await db.$queryRaw<Array<Record<string, number | bigint>>>`
+    SELECT
+      (SELECT count(*) FROM "Session" WHERE "userId" = ${sourceId} AND "expiresAt" > CURRENT_TIMESTAMP)::int AS "sourceSessions",
+      (SELECT count(*) FROM "PasswordResetToken" WHERE "userId" = ${sourceId} AND "expiresAt" > CURRENT_TIMESTAMP)::int AS "sourcePasswordResets",
+      (SELECT count(*) FROM "MfaChallenge" WHERE "userId" = ${sourceId} AND "expiresAt" > CURRENT_TIMESTAMP)::int AS "sourceMfaChallenges",
+      (SELECT count(*) FROM "InvitationToken" WHERE "userId" = ${sourceId} AND status = 'sent' AND "acceptedAt" IS NULL AND "expiresAt" > CURRENT_TIMESTAMP)::int AS "sourceInvitations",
+      (SELECT count(*) FROM "PasswordResetToken" WHERE "userId" = ${targetId} AND "expiresAt" > CURRENT_TIMESTAMP)::int AS "targetPasswordResets",
+      (SELECT count(*) FROM "MfaChallenge" WHERE "userId" = ${targetId} AND "expiresAt" > CURRENT_TIMESTAMP)::int AS "targetMfaChallenges",
+      (SELECT count(*) FROM "InvitationToken" WHERE "userId" = ${targetId} AND status = 'sent' AND "acceptedAt" IS NULL AND "expiresAt" > CURRENT_TIMESTAMP)::int AS "targetInvitations"`
+  return {
+    source: {
+      sessions: count(row?.sourceSessions),
+      passwordResets: count(row?.sourcePasswordResets),
+      mfaChallenges: count(row?.sourceMfaChallenges),
+      invitations: count(row?.sourceInvitations),
+    },
+    target: {
+      passwordResets: count(row?.targetPasswordResets),
+      mfaChallenges: count(row?.targetMfaChallenges),
+      invitations: count(row?.targetInvitations),
+    },
+  }
 }
 
 async function revocationState(db: Db, source: MergeUserRow, target: MergeUserRow) {
@@ -300,6 +339,7 @@ type LoadedState = {
   sourceReferences: ReferenceCounts
   profile: ProfilePlan
   blockers: MergeBlocker[]
+  activeAccess: MergeActiveAccess
 }
 
 async function loadState(db: Db, sourceId: string, targetId: string): Promise<LoadedState> {
@@ -308,19 +348,33 @@ async function loadState(db: Db, sourceId: string, targetId: string): Promise<Lo
     db.user.findUnique({ where: { id: targetId }, select: MERGE_USER_SELECT }),
   ]) as [MergeUserRow | null, MergeUserRow | null]
   if (!source || !target) throw new AccountMergeError('not_found', 404)
-  const [sourceReferences, sourceSettingsReferences, sourceOpenOrders, targetPendingTokens, revocations] = await Promise.all([
+  const [sourceReferences, sourceSettingsReferences, sourceOpenOrders, activeAccess, revocations] = await Promise.all([
     countUserReferences(db, sourceId, source.email),
     countSettingsReferences(db, sourceId),
     countOpenOrders(db, sourceId),
-    countTargetPendingTokens(db, targetId),
+    countActiveAccess(db, sourceId, targetId),
     revocationState(db, source, target),
   ])
   const profile = planProfile(source, target)
   const blockers = evaluateMergeBlockers({
-    source, target, sourceReferences, sourceSettingsReferences, sourceOpenOrders, targetPendingTokens,
+    source, target, sourceReferences, sourceSettingsReferences, sourceOpenOrders, activeAccess,
     profileConflicts: profile.conflicts, ...revocations,
   })
-  return { source, target, sourceReferences, profile, blockers }
+  return { source, target, sourceReferences, profile, blockers, activeAccess }
+}
+
+const REVOCABLE_ACCESS_BLOCKERS = new Set<MergeBlocker>([
+  'source_activated', 'source_sessions', 'source_pending_tokens', 'source_invitations', 'target_pending_tokens',
+])
+
+/** Password-only activation may be discarded explicitly; privacy acceptance and MFA never are. */
+function sourcePasswordCanBeDiscarded(source: MergeUserRow): boolean {
+  return !source.mustChangePassword && source.privacyAcknowledgedAt === null && !source.mfaEnabled
+}
+
+export function canRevokeAccessAndMerge(state: Pick<LoadedState, 'source' | 'blockers'>): boolean {
+  if (state.blockers.length === 0 || state.blockers.some((blocker) => !REVOCABLE_ACCESS_BLOCKERS.has(blocker))) return false
+  return !state.blockers.includes('source_activated') || sourcePasswordCanBeDiscarded(state.source)
 }
 
 // ── Preview ───────────────────────────────────────────────────────────────────────────────────
@@ -347,6 +401,11 @@ export type MergePreview = {
   profile: ProfilePlanEntry[]
   result: { email: string; name: string | null; phone: string | null; cardNumber: string | null; bonusPoints: number; marketingSuppressed: boolean }
   blockers: MergeBlocker[]
+  access: {
+    canRevokeAndMerge: boolean
+    sourcePasswordWillBeDiscarded: boolean
+    active: MergeActiveAccess
+  }
 }
 
 function summary(user: MergeUserRow, suppressed: boolean): MergeAccountSummary {
@@ -371,7 +430,8 @@ async function countDuplicates(db: Pick<Db, '$queryRaw'>, sourceId: string, targ
 
 /** Read-only preview for the confirmation dialog. */
 export async function buildMergePreview(db: Db, sourceId: string, targetId: string): Promise<MergePreview> {
-  const { source, target, sourceReferences, profile, blockers } = await loadState(db, sourceId, targetId)
+  const state = await loadState(db, sourceId, targetId)
+  const { source, target, sourceReferences, profile, blockers, activeAccess } = state
   const [orders, duplicates, suppressions] = await Promise.all([
     db.order.findMany({
       where: { userId: sourceId }, orderBy: { createdAt: 'desc' }, take: 50,
@@ -404,6 +464,11 @@ export async function buildMergePreview(db: Db, sourceId: string, targetId: stri
       marketingSuppressed: suppressed(source.email) || suppressed(target.email),
     },
     blockers,
+    access: {
+      canRevokeAndMerge: canRevokeAccessAndMerge(state),
+      sourcePasswordWillBeDiscarded: blockers.includes('source_activated') && sourcePasswordCanBeDiscarded(source),
+      active: activeAccess,
+    },
   }
 }
 
@@ -417,6 +482,8 @@ export type MergeInput = {
   reasonCode: MergeReasonCode
   note: string | null
   actor: { id: string; email: string }
+  /** Explicit narrow confirmation; never bypasses non-access blockers. */
+  revokeAccessAndMerge?: boolean
   now?: Date
 }
 
@@ -460,7 +527,40 @@ export type MergeOutcome =
       previousTargetEmail: string
       suppressionCarried: boolean
       recoveryKey: string
+      accessRevoked: MergeAccessRevocation | null
+      sourcePasswordDiscarded: boolean
     }
+
+export type MergeAccessRevocation = {
+  source: MergeAccessCounts
+  target: Omit<MergeAccessCounts, 'sessions'>
+}
+
+async function revokeMergeAccess(tx: Db, sourceId: string, targetId: string): Promise<MergeAccessRevocation> {
+  // Delete every still-stored source credential, not only the rows that happened to be live in
+  // the preview. Accepted invitations are immutable history and move with the owner instead.
+  const sourceSessions = await tx.session.deleteMany({ where: { userId: sourceId } })
+  const sourcePasswordResets = await tx.passwordResetToken.deleteMany({ where: { userId: sourceId } })
+  const sourceMfaChallenges = await tx.mfaChallenge.deleteMany({ where: { userId: sourceId } })
+  const sourceInvitations = await tx.invitationToken.deleteMany({ where: { userId: sourceId, status: { not: 'accepted' } } })
+  // The target survives but gets a different email. Retire links issued for its old address.
+  const targetPasswordResets = await tx.passwordResetToken.deleteMany({ where: { userId: targetId } })
+  const targetMfaChallenges = await tx.mfaChallenge.deleteMany({ where: { userId: targetId } })
+  const targetInvitations = await tx.invitationToken.deleteMany({ where: { userId: targetId, status: { not: 'accepted' } } })
+  return {
+    source: {
+      sessions: sourceSessions.count,
+      passwordResets: sourcePasswordResets.count,
+      mfaChallenges: sourceMfaChallenges.count,
+      invitations: sourceInvitations.count,
+    },
+    target: {
+      passwordResets: targetPasswordResets.count,
+      mfaChallenges: targetMfaChallenges.count,
+      invitations: targetInvitations.count,
+    },
+  }
+}
 
 const secretsOut = Prisma.raw(SECRET_USER_FIELDS.map((field) => `- '${field}'`).join(' '))
 
@@ -496,13 +596,29 @@ export async function executeAccountMerge(tx: Db, input: MergeInput): Promise<Me
   }
   if (locked.length !== 2) throw new AccountMergeError('not_found', 404)
 
-  const state = await loadState(tx, sourceId, targetId)
-  const { source, target, profile } = state
+  let state = await loadState(tx, sourceId, targetId)
+  let { source, target, profile } = state
   if (source.updatedAt.getTime() !== new Date(input.sourceUpdatedAt).getTime()
     || target.updatedAt.getTime() !== new Date(input.targetUpdatedAt).getTime()) {
     throw new AccountMergeError('optimistic_conflict', 409)
   }
-  if (state.blockers.length > 0) throw new AccountMergeError('blocked', 409, state.blockers)
+
+  let accessRevoked: MergeAccessRevocation | null = null
+  let sourcePasswordDiscarded = false
+  if (state.blockers.length > 0) {
+    if (!input.revokeAccessAndMerge || !canRevokeAccessAndMerge(state)) {
+      throw new AccountMergeError('blocked', 409, state.blockers)
+    }
+    sourcePasswordDiscarded = state.blockers.includes('source_activated') && sourcePasswordCanBeDiscarded(source)
+    accessRevoked = await revokeMergeAccess(tx, sourceId, targetId)
+
+    // Re-read every blocker while both User rows are still locked. Access issuers either waited
+    // for these locks or their FK/owner check now sees the post-merge state.
+    state = await loadState(tx, sourceId, targetId)
+    ;({ source, target, profile } = state)
+    const remaining = state.blockers.filter((blocker) => !(sourcePasswordDiscarded && blocker === 'source_activated'))
+    if (remaining.length > 0) throw new AccountMergeError('blocked', 409, remaining)
+  }
 
   const sourceRow = await userJson(tx, sourceId)
   const targetRow = await userJson(tx, targetId)
@@ -587,5 +703,7 @@ export async function executeAccountMerge(tx: Db, input: MergeInput): Promise<Me
     previousTargetEmail: target.email,
     suppressionCarried,
     recoveryKey,
+    accessRevoked,
+    sourcePasswordDiscarded,
   }
 }

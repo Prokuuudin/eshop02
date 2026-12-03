@@ -162,7 +162,13 @@ email (`@client.local`); переносить SoglKlient в маркетинго
 - [x] 12. PR в `main` (без merge) — #88.
 - [x] 12a. Merge PR #88 (по разрешению владельца, 2026-12-03 20:31Z) → `main` `e00b0103`.
 - [x] 12b. Деплой Pro на Plesk (владелец, `e00b0103`) + post-deploy проверка (2026-12-03 20:42Z).
-- [ ] 12c. Установка экспортёра 1.2.0 на GrinS, env Plesk, dry-run, включение (по разрешению).
+- [x] 12c. Экспортёр 1.2.0 на GrinS (владелец, 2026-12-04): отдельная копия `clients-app`, первая
+  публикация 11 247 клиентов на FTPS, задача `GrinsProClientExporter` 19:30, проверочный запуск — код 0.
+- [x] 12d. Env на Plesk (владелец): `GRINS_CLIENTS_FTPS_REMOTE_DIR`, `GRINS_CLIENTS_ALERT_EMAIL`,
+  `GRINS_CLIENTS_SYNC_ENABLED=false` — добавлены в `.env` (нужно в `.env.local`, см. «Блокер»).
+- [ ] 12e. Исправление загрузки `.env.local` в `scripts/sync-grins-clients.ts` (PR, этот документ) →
+  merge → деплой → dry-run на Plesk.
+- [ ] 12f. Включение (по разрешению).
 - [ ] 13. Финальная приёмка (после разрешения владельца): новый клиент в GrinS → появился
       в Pro → активация работает.
 
@@ -304,6 +310,26 @@ email (`@client.local`); переносить SoglKlient в маркетинго
 
 ## Открытые вопросы / блокеры
 
+### Блокер dry-run на Plesk (2026-12-04) — исправление в PR
+
+- `npm run sync:clients:dry-run` на Plesk → `No DATABASE_URL set`. Причина в коде `e00b0103`, не
+  в окружении сервера: скрипт статически импортировал `@/lib/marketing-suppression`, тот —
+  `@/lib/prisma`, который создаёт клиент при импорте; статические импорты выполняются раньше
+  `config({ path: '.env.local' })`. Воспроизведено локально: каталог с синтетическим `.env.local`
+  (`DATABASE_URL` на `127.0.0.1:9`), переменная процесса не задана → та же ошибка.
+- Исправление (как в `scripts/sync-products.ts`): `marketing-suppression` и `prisma` загружаются
+  в `main()` после dotenv. Окружение по-прежнему только из `.env.local` в рабочем каталоге —
+  тот же механизм, что у `sync:products:*` / `sync:stocks:scheduled`; второго механизма нет.
+  Тест-контракт `scripts/sync-grins-clients.test.ts` (на старом коде падает).
+- Проверено с синтетическим `.env.local` и без переменных процесса: `--scheduled` при
+  `GRINS_CLIENTS_SYNC_ENABLED=false` → `status: disabled`, код 0, к БД не обращается; `--dry-run`
+  доходит до проверки конфигурации FTPS (`GRINS_FTPS_HOST… must all be set` — в синтетике их нет).
+- На сервере переменные `GRINS_CLIENTS_*` добавлены в `.env`, а задача читает только `.env.local`
+  (Next-приложение читает оба, scheduled task — нет). Перенести в `.env.local`; проверка, где лежат
+  рабочие `DATABASE_URL`/`GRINS_FTPS_HOST`, — `docs/grins-client-sync-install.md` §2.2.
+- `npm exec -- node --env-file=.env …` скачал пакет `node` (Node.js 26) — так не запускать;
+  только `npm run …` из корня приложения, как товарные задачи.
+
 - GitGuardian: владелец отметил инцидент; на HEAD `d5853f4d` проверка `pass` (закрыто).
 
 - Нужна ли кнопка «оставить как есть» для конфликта (скрыть до изменения данных)? Сейчас
@@ -318,7 +344,9 @@ email (`@client.local`); переносить SoglKlient в маркетинго
   Merge-коммит `e00b0103` = SHA для деплоя; удалённая ветка `feat/grins-client-sync` удалена.
 - Это обновление документа идёт отдельным docs-only PR (прямой push в `main` агенту не разрешён);
   на рантайм не влияет, деплоить можно `e00b0103` или любой более поздний `main`.
-- Production агентом не деплоился; синхронизация не включена; экспортёр на GrinS не обновлялся.
+- Production агентом не деплоился; синхронизация не включена.
+- 2026-12-04: экспортёр 1.2.0 установлен владельцем (см. 12c), env добавлен в `.env` на Plesk,
+  dry-run упал (`No DATABASE_URL set`) — блокер и исправление выше. Экспортёр больше не трогать.
 - Деплой `main` включает также ещё не подтверждённые на Plesk PR #86 и #87 (рассылки; без
   миграций/env/зависимостей). С последнего известного прод-коммита `765be23a`:
   `package-lock.json` и `prisma/` не менялись, в `package.json` только 2 npm-скрипта.
@@ -344,13 +372,13 @@ email (`@client.local`); переносить SoglKlient в маркетинго
 
 Всё — только владелец или по его разрешению, по `docs/grins-client-sync-install.md`:
 
-1. ~~Деплой Pro~~ — выполнен владельцем, проверен (см. выше). Владелец может открыть
-   «База клиентов» → панель «Синхронизация клиентов GrinS»: ожидается «ещё не запускалась».
-2. **Экспортёр 1.2.0 на GrinS** (§1, отдельное разрешение): установка рядом с товарным,
-   FTPS-каталог клиентов, probe, задача Планировщика 19:30; первая выгрузка.
-3. **Env на Plesk + dry-run** (§2.2–2.3): `GRINS_CLIENTS_FTPS_REMOTE_DIR`,
-   `GRINS_CLIENTS_ALERT_EMAIL`; `npm run sync:clients:dry-run`. Шаг 0 §3 (временная ветка Neon)
-   уже выполнен.
+1. Merge PR с исправлением загрузки `.env.local` (включает и docs-коммиты PR #89) → деплой Plesk
+   стандартно: Pull → `build:plesk` → Restart App → `/api/health`. NPM Install, миграции и новые
+   env не нужны (`package.json` не менялся).
+2. На Plesk: `GRINS_CLIENTS_*` перенести из `.env` в `.env.local` (§2.2, сначала `findstr`).
+3. Dry-run (§2.3) как задача Plesk «Run a command» → «Run Now»:
+   `cmd /c "cd /d <APP_ROOT> && npm run sync:clients:dry-run"`. Ожидается `status: completed`,
+   `dryRun: true`; прислать JSON-строку `grins_client_sync_complete` (персональных данных в ней нет).
 4. **Включение** (§3, по разрешению): `GRINS_CLIENTS_SYNC_ENABLED=true`, первый ручной запуск,
    задача Plesk 20:30 (`npm run sync:clients:scheduled`).
 5. **Приёмка** (этап 13).

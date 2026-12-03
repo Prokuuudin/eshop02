@@ -10,12 +10,15 @@ import { config } from 'dotenv'
 import { randomBytes, randomUUID } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { readFtpsRunFilesSnapshot } from '@/lib/sync/ftps-client'
-import { erasureSuppressedEmails } from '@/lib/marketing-suppression'
 import { sendClientSyncAlert } from '@/lib/sync/grins-clients/alert'
 import { prismaClientSyncTransaction } from '@/lib/sync/grins-clients/prisma-transaction'
 import { runGrinsClientSync } from '@/lib/sync/grins-clients/run'
 import { CLIENTS_MANIFEST_MAX_BYTES, CLIENTS_XML_MAX_BYTES, getClientsFtpsConfig } from '@/lib/sync/grins-clients/source'
 
+// Same as scripts/sync-products.ts: the Plesk Scheduled Task gets its environment only from
+// .env.local in the working directory. Modules that create the Prisma client on import
+// (@/lib/prisma, @/lib/marketing-suppression) are loaded in main(), after this call:
+// static imports run before it.
 config({ path: '.env.local' })
 
 async function main(): Promise<number> {
@@ -23,6 +26,7 @@ async function main(): Promise<number> {
   const dryRun = process.argv.includes('--dry-run')
   if (scheduled === dryRun) throw new Error('pass exactly one of --scheduled or --dry-run')
   const { prisma } = await import('@/lib/prisma')
+  const { erasureSuppressedEmails } = await import('@/lib/marketing-suppression')
   try {
     const outcome = await runGrinsClientSync({
       env: process.env,

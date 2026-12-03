@@ -115,16 +115,31 @@ schtasks /Create /TN "GrinsProClientExporter" /SC DAILY /ST 19:30 /RU <DOMAIN\у
 1. Владелец мержит PR и деплоит стандартно (`docs/deploy-plesk.md`): Pull → NPM Install
    (в `package.json` добавлены только npm-скрипты, новых зависимостей нет) → `build:plesk` →
    Restart App → `/api/health`. **Миграций нет.**
-2. В `.env.local` на сервере добавить (scheduled task читает именно его):
+2. В `.env.local` на сервере добавить. Scheduled task получает окружение только из этого файла,
+   как и товарная синхронизация (`sync:products:*`, `sync:stocks:scheduled`). Переменные из панели
+   Plesk Node.js и из `.env` задача не видит. Файл, где лежат рабочие `DATABASE_URL` и
+   `GRINS_FTPS_HOST`, можно найти, не выводя значения (печатаются только имена файлов):
+   ```
+   cmd /c "cd /d <APP_ROOT> && findstr /m /b /c:DATABASE_URL= /c:GRINS_FTPS_HOST= .env .env.local"
+   ```
+   Ожидается `.env.local`. Если его нет, остановиться и сообщить.
    - `GRINS_CLIENTS_FTPS_REMOTE_DIR=/hairshop-pro-clients` (тот же каталог, что в 1.4; должен
      отличаться от товарного — скрипт это проверяет);
    - `GRINS_CLIENTS_ALERT_EMAIL=info@hairshop.lv`;
-   - `GRINS_CLIENTS_SYNC_ENABLED` пока **не задавать** (выключено).
+   - `GRINS_CLIENTS_SYNC_ENABLED` не задавать или `=false`: любое значение, кроме `true`, значит
+     «выключено».
    FTPS-учётка берётся из существующих `GRINS_FTPS_HOST/USER/PASSWORD/PORT`; SMTP — из `SMTP_*`.
-3. Проверка без записи (READ ONLY транзакция, ничего не пишет и не отправляет):
+3. Проверка без записи (READ ONLY транзакция, ничего не пишет и не отправляет). Запускать так же,
+   как товарную задачу: Plesk → Scheduled Tasks → Run a command (тот же рабочий каталог и та же
+   форма команды, что у задачи `sync:stocks:scheduled`) → «Run Now»:
    ```
    cmd /c "cd /d <APP_ROOT> && npm run sync:clients:dry-run"
    ```
+   Нужен код не старше исправления загрузки `.env.local` (PR «fix(sync): load .env.local before
+   Prisma in client sync»). В `e00b0103` скрипт падал с `No DATABASE_URL set` при любом
+   содержимом `.env.local`: Prisma-клиент создавался раньше, чем dotenv читал файл.
+   Не использовать `npm exec -- node …` или `node --env-file=…`: `npm exec node` скачивает пакет
+   `node` (другую версию Node.js) во временный кеш и запускает скрипт не той версией, что приложение.
    В выводе `grins_client_sync_complete` с `status: completed`, `dryRun: true` и счётчиками
    `counts.created / phoneFilled / nameFixed` (ожидается немного — клиенты, добавленные в GrinS
    после 2026-12-03) и `conflictsOpen` (около 373 на данных 03.12; в Excel администратору было

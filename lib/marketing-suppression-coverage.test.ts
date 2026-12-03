@@ -57,6 +57,7 @@ describe('marketing email goes through the suppression check', () => {
     const known = new Set([
       ...SERVICE_SENDERS,
       'app/api/access-requests/route.ts', // staff notification about a new request
+      'app/api/newsletter/subscribe/route.ts', // double opt-in confirmation link (opted-out addresses left out by newsletter-store)
       'app/api/admin/email-templates/[id]/send-test/route.ts', // test email to the admin
       'app/api/admin/stock-alerts/send/route.ts', // internal stock report to staff
       'app/api/notifications/send-email/route.ts', // a signed-in user mails themselves

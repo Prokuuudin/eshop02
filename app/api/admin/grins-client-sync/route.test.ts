@@ -15,7 +15,7 @@ vi.mock('@/lib/prisma', () => ({
 
 import { GET } from './route'
 
-const run = (status: string, finishedAt: string) => ({ startedAt: finishedAt, finishedAt, status, counts: { created: 2 } })
+const run = (status: string, finishedAt: string) => ({ startedAt: finishedAt, finishedAt, status, counts: { created: 2 }, changes: { created: ['u1', 'u2'], phoneFilled: [], nameFixed: [] } })
 
 beforeEach(() => {
   h.rows = []
@@ -50,6 +50,8 @@ describe('GET /api/admin/grins-client-sync', () => {
     const body = await (await GET()).json()
     expect(body.lastRun.status).toBe('halted')
     expect(body.lastSuccess.status).toBe('completed')
+    expect(body.lastSuccess.changes).toBeUndefined()
+    expect(body.history[0].changes).toBeUndefined()
     expect(body.conflicts.map((c: { category: string; card: string }) => `${c.category}:${c.card}`))
       .toEqual(['BLOCKED_IN_GRINS:3', 'BLOCKED_IN_GRINS:12', 'DORMANT_EMAIL_ADD:5'])
   })

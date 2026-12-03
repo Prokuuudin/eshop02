@@ -83,6 +83,8 @@ describe('runGrinsClientSync', () => {
     expect(all.find(u => u.id === 'active')).toMatchObject({ email: 'ivars@example.invalid', phone: null, passwordHash: 'user-hash' })
     const state = await kv<ClientSyncState>(STATE_KEY)
     expect(state?.lastSuccess).toMatchObject({ status: 'completed', sourceRunId: source.selection.runId, grinsRows: 12 })
+    expect([...(state?.lastSuccess?.changes?.created ?? [])].sort()).toEqual(created.map(u => u.id).sort())
+    expect(state?.lastSuccess?.changes).toMatchObject({ phoneFilled: ['dormant'], nameFixed: ['dormant'] })
     expect(alerts).toEqual([])
     expect((await q('SELECT 1 FROM "InvitationToken"')).length).toBe(0)
   })

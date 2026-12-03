@@ -67,7 +67,7 @@ export async function loadProState(tx: SqlTx): Promise<ProState> {
   }
 }
 
-export interface ApplyResult { created: string[]; phoneFilled: number; nameFixed: number }
+export interface ApplyResult { created: string[]; phoneFilled: string[]; nameFixed: string[] }
 
 /**
  * Inserts the planned dormant accounts and applies the guarded updates. Created rows get only
@@ -95,5 +95,5 @@ export async function applyPlan(tx: SqlTx, plan: ClientPlan, ids: string[], pass
       FROM unnest($1::text[], $2::text[], $3::text[]) AS v(id, name, expect) WHERE u.id = v.id AND u.name IS NOT DISTINCT FROM v.expect
       RETURNING u.id`, [nf.map(r => r.userId), nf.map(r => r.name), nf.map(r => r.expectName)]) : []
   if (un.length !== nf.length) throw new Error(`name updated ${un.length} of ${nf.length}`)
-  return { created: ins.map(r => r.id), phoneFilled: up.length, nameFixed: un.length }
+  return { created: ins.map(r => r.id), phoneFilled: up.map(r => r.id), nameFixed: un.map(r => r.id) }
 }

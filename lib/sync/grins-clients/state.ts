@@ -33,6 +33,8 @@ export interface RunRecord {
   grinsRows?: number
   planChecksum?: string
   counts?: RunCounts
+  /** Internal user ids changed by a completed run (audit and an exact rollback; no personal data). */
+  changes?: { created: string[]; phoneFilled: string[]; nameFixed: string[] }
 }
 
 export interface ClientSyncState {

@@ -30,10 +30,16 @@ export async function GET(): Promise<Response> {
     const registry = parseConflicts(value(CONFLICTS_KEY))
     const conflicts = Object.values(registry?.items ?? {}).sort((a, b) =>
       (ORDER.get(a.category) ?? 99) - (ORDER.get(b.category) ?? 99) || Number(a.card) - Number(b.card))
+    // Changed-account id lists stay server-side (audit/rollback); the panel needs counts only.
+    const brief = (run?: RunRecord): RunRecord | null => {
+      if (!run) return null
+      const { changes: _changes, ...rest } = run
+      return rest
+    }
     const body: GrinsClientSyncStatus = {
-      lastRun: state.lastRun ?? null,
-      lastSuccess: state.lastSuccess ?? null,
-      history: state.history.slice(0, 10),
+      lastRun: brief(state.lastRun),
+      lastSuccess: brief(state.lastSuccess),
+      history: state.history.slice(0, 10).map(run => brief(run)!),
       conflicts,
       conflictsUpdatedAt: registry?.updatedAt ?? null,
     }

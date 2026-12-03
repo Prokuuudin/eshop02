@@ -163,7 +163,8 @@ export async function runGrinsClientSync(deps: ClientSyncDeps, options: { dryRun
       const applied = await applyPlan(tx, plan, plan.creates.map(() => deps.newId()), passwordHash)
       const run = finish('completed', {
         planChecksum: plan.checksum,
-        counts: { ...counts, created: applied.created.length, phoneFilled: applied.phoneFilled, nameFixed: applied.nameFixed },
+        counts: { ...counts, created: applied.created.length, phoneFilled: applied.phoneFilled.length, nameFixed: applied.nameFixed.length },
+        changes: applied,
       })
       await writeKv(tx, CONFLICTS_KEY, conflicts.registry)
       await writeKv(tx, STATE_KEY, withRun(state, run))

@@ -52,6 +52,8 @@
     "sync:products": "tsx scripts/sync-products.ts --dry-run",
     "sync:products:scheduled": "tsx scripts/sync-products.ts --scheduled",
     "sync:stocks:scheduled": "tsx scripts/sync-products.ts --stocks-only-scheduled",
+    "sync:clients:dry-run": "tsx scripts/sync-grins-clients.ts --dry-run",
+    "sync:clients:scheduled": "tsx scripts/sync-grins-clients.ts --scheduled",
     "audit:stock-ledger-cutover": "tsx scripts/audit-stock-ledger-cutover.ts",
     "check:stock-ledger": "tsx scripts/check-stock-ledger-invariants.ts --strict",
     "verify:ftps": "tsx scripts/verify-ftps-source.ts --source primary --manifest --no-save",

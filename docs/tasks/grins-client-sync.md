@@ -133,11 +133,11 @@ email (`@client.local`); переносить SoglKlient в маркетинго
 - [x] 1. Рабочий документ задачи.
 - [x] 2. Экспортёр: задание `clients` (конфиг `job`, параметризованный снимок, схема POTREB,
       сборка XML+manifest, preflight по числу строк, публикация run-files), unittest, пример конфига.
-- [ ] 3. Pro: разбор XML+manifest клиентов (kind, SHA, count, свежесть) + тесты.
-- [ ] 4. Pro: чистый планировщик (порт правил разового импорта) + тесты на синтетике.
-- [ ] 5. Pro: транзакционное применение, блокировки, идемпотентность, пороги, реестр конфликтов,
+- [x] 3. Pro: разбор XML+manifest клиентов (kind, SHA, count, свежесть) + тесты.
+- [x] 4. Pro: чистый планировщик (порт правил разового импорта) + тесты на синтетике.
+- [x] 5. Pro: транзакционное применение, блокировки, идемпотентность, пороги, реестр конфликтов,
       статус в KV + тесты (PGlite).
-- [ ] 6. Pro: скрипт `scripts/sync-grins-clients.ts`, npm-скрипты, kill-switch, `--dry-run`,
+- [x] 6. Pro: скрипт `scripts/sync-grins-clients.ts`, npm-скрипты, kill-switch, `--dry-run`,
       письмо об ошибке/остановке + тесты.
 - [ ] 7. Админка: API статуса + блок UI (LV/RU/EN).
 - [ ] 8. Проверки: tsc, lint изменённых файлов, целевые тесты, python unittest, CI.
@@ -160,10 +160,28 @@ email (`@client.local`); переносить SoglKlient в маркетинго
   `config.clients.example.json`, `run-clients-exporter.cmd`, `tests/test_clients.py`,
   `tests/fixtures.py` (синтетический POTREB). Товарное задание не менялось (кроме версии в manifest).
 
+- Этапы 3–6 (Pro): `lib/sync/grins-clients/source.ts` (FTPS-конфиг клиентов, контракт manifest,
+  разбор XML), `plan.ts` (порт правил), `state.ts` (статус и реестр конфликтов в KV),
+  `db.ts` (SQL: состояние Pro, advisory lock, LOCK "User", запись), `run.ts` (оркестратор, пороги,
+  идемпотентность, свежесть), `alert.ts` (письмо), `scripts/sync-grins-clients.ts`,
+  `package.json` (`sync:clients:dry-run`, `sync:clients:scheduled`), тесты `*.test.ts`,
+  `test-fixtures.ts` (синтетика + DDL из `prisma migrate diff`).
+
 ## Результаты проверок
 
 - Этап 2: `python -m unittest discover -s tests -t tests` → 150 тестов OK (5 skipped — golden,
-  нужны реальные файлы). Проверка на реальной копии POTREB (локально, вне Git) — в этапе 10.
+  нужны реальные файлы).
+- Реальная копия POTREB 2026-12-03 (локально, вне Git, вывод только агрегатов): `build-clients`
+  → 11 247 строк (как в разовом импорте), 2,27 МБ.
+- **Паритет TS ↔ утверждённый план**: XML экспортёра → `parseClientsXml` → `buildClientPlan` на
+  выгрузке Pro до импорта даёт ровно утверждённый план: create 150 / phoneFill 432 / nameFix 19,
+  совпадают все записи, все категории проверки и пропуски. На состоянии после импорта —
+  0 / 0 / 0 операций (идемпотентность), категории те же.
+- Этапы 3–6: `tsc --noEmit` OK; eslint изменённых файлов OK; vitest `lib/sync/grins-clients` +
+  `lib/sync/ftps*` → 96 тестов OK (PGlite: создание, guard-обновления, активированный не меняется,
+  идемпотентность, реестр конфликтов без дублей, остановка по порогам с откатом, откат при сбое
+  записи на середине, устаревший/старый снимок, падение строк, нарушение контракта, dry-run без
+  записи, параллельный запуск).
 
 ## Открытые вопросы / блокеры
 
@@ -180,4 +198,6 @@ email (`@client.local`); переносить SoglKlient в маркетинго
 
 ## Следующий шаг
 
-Этап 3: разбор XML+manifest клиентов на стороне Pro (`lib/sync/grins-clients/`).
+Этап 7: админка — API статуса + блок UI (LV/RU/EN). Перед этим прочитать руководство Next.js в
+`node_modules/next/dist/docs/` (route handlers / server components) и повторить паттерн
+`app/[lang]/admin/import/GrinsImportSection.tsx` + `app/api/admin/grins-import/history`.

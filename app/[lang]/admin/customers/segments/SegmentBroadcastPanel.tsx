@@ -201,9 +201,9 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                                     'Apstipriniet izsūtni'
                                                 )}
                                                 description={l(
-                                                    `Отправить письмо ${broadcastRecipientCount} получателям? Это действие нельзя отменить.`,
-                                                    `Send the email to ${broadcastRecipientCount} recipients? This cannot be undone.`,
-                                                    `Nosūtīt e-pastu ${broadcastRecipientCount} saņēmējiem? Šo darbību nevar atsaukt.`
+                                                    `Отправить письмо клиентам сегмента (${broadcastRecipientCount})? Получат только клиенты с согласием на рекламу и без отписки. Это действие нельзя отменить.`,
+                                                    `Send the email to the segment (${broadcastRecipientCount})? Only clients with marketing consent and no opt-out receive it. This cannot be undone.`,
+                                                    `Nosūtīt e-pastu segmenta klientiem (${broadcastRecipientCount})? To saņems tikai klienti ar piekrišanu reklāmai un bez atteikuma. Šo darbību nevar atsaukt.`
                                                 )}
                                                 confirmLabel={l('Отправить', 'Send', 'Nosūtīt')}
                                                 cancelLabel={l('Отмена', 'Cancel', 'Atcelt')}
@@ -226,6 +226,13 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                                     )}
                                                 </span>
                                             ) : null}
+                                            <span className="text-xs text-muted-foreground">
+                                                {l(
+                                                    'Письмо получат только клиенты с согласием на рекламу (или подпиской на новости) и без отписки; остальные будут пропущены.',
+                                                    'Only clients with marketing consent (or a newsletter sign-up) and no opt-out receive it; the rest are skipped.',
+                                                    'E-pastu saņems tikai klienti ar piekrišanu reklāmai (vai jaunumu abonementu) un bez atteikuma; pārējie tiks izlaisti.'
+                                                )}
+                                            </span>
                                             {broadcastRecipientCount > 500 && (
                                                 <span className="text-xs text-amber-700 dark:text-amber-400">
                                                     {l(
@@ -264,6 +271,15 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                                         </span>
                                                     )}
                                                 </p>
+                                                {((bResult.noConsent ?? 0) + (bResult.optedOut ?? 0)) > 0 && (
+                                                    <p className="text-xs text-muted-foreground mt-1">
+                                                        {l(
+                                                            `Пропущено: нет согласия на рекламу — ${bResult.noConsent ?? 0}; отписаны — ${bResult.optedOut ?? 0}`,
+                                                            `Skipped: no marketing consent — ${bResult.noConsent ?? 0}; unsubscribed — ${bResult.optedOut ?? 0}`,
+                                                            `Izlaisti: nav piekrišanas reklāmai — ${bResult.noConsent ?? 0}; atteikušies — ${bResult.optedOut ?? 0}`
+                                                        )}
+                                                    </p>
+                                                )}
                                                 {bResult.failedEmails.length > 0 && (
                                                     <p className="text-xs text-muted-foreground mt-1">
                                                         {l(

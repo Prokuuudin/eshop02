@@ -164,22 +164,58 @@ export type MarketingCategory =
   | 'admin_notification'
   | 'product_news'
 
+/** Footer newsletter sign-ups (lib/newsletter-store.ts): `newsletter:subscriber:<email>`. */
+export const NEWSLETTER_SUBSCRIBER_PREFIX = 'newsletter:subscriber:'
+
 /**
- * The only way to send marketing email. Checks the list right before SMTP (not only when
- * the batch was planned). A failed lookup throws, so the email is not sent (fail-closed).
+ * Which consent a marketing email needs, re-read right before SMTP:
+ * - `user`: that customer's own `marketingConsent` (and the address must still be theirs);
+ * - `user_or_newsletter`: a customer account with this address that consented, or a
+ *   newsletter sign-up for it (broadcasts go to both).
+ */
+export type MarketingConsentRequirement = 'user' | 'user_or_newsletter'
+
+export async function hasMarketingConsent(
+  email: string,
+  requirement: MarketingConsentRequirement,
+  userId?: string,
+): Promise<boolean> {
+  const normalized = normalizeMarketingEmail(email)
+  if (requirement === 'user') {
+    if (!userId) return false
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, marketingConsent: true } })
+    return user?.marketingConsent === true && normalizeMarketingEmail(user.email) === normalized
+  }
+  const consented = await prisma.user.findFirst({
+    where: { email: { equals: normalized, mode: 'insensitive' }, marketingConsent: true },
+    select: { id: true },
+  })
+  if (consented) return true
+  const subscriber = await prisma.keyValueSetting.findUnique({ where: { key: `${NEWSLETTER_SUBSCRIBER_PREFIX}${normalized}` }, select: { key: true } })
+  return subscriber !== null
+}
+
+/**
+ * The only way to send marketing email. Checks the list (and, when `meta.consent` is set,
+ * the consent) right before SMTP, not only when the batch was planned. A failed lookup
+ * throws, so the email is not sent (fail-closed).
  */
 export async function sendMarketingEmail(
   to: string,
   subject: string,
   html: string,
-  meta: { category: MarketingCategory; userId?: string },
+  meta: { category: MarketingCategory; userId?: string; consent?: MarketingConsentRequirement },
   options?: Parameters<typeof sendEmail>[3],
-): Promise<'sent' | 'suppressed' | 'invitation_suppressed'> {
+): Promise<'sent' | 'suppressed' | 'invitation_suppressed' | 'no_consent'> {
   // One recipient per marketing email: a list would slip extra addresses past the check.
   if (!to || /[,;]/u.test(to)) throw new Error('marketing_email_single_recipient_required')
   if (await isMarketingSuppressed(to)) {
     logOperationalEvent({ event: 'marketing_email_suppressed', level: 'info', category: meta.category, userId: meta.userId })
     return 'suppressed'
+  }
+  if (meta.consent && !await hasMarketingConsent(to, meta.consent, meta.userId)) {
+    logOperationalEvent({ event: 'marketing_email_no_consent', level: 'info', category: meta.category, userId: meta.userId })
+    return 'no_consent'
   }
   if (meta.category === 'invitation' && meta.userId && await isInvitationSuppressed(meta.userId)) {
     logOperationalEvent({ event: 'invitation_email_suppressed', level: 'info', category: meta.category, userId: meta.userId })

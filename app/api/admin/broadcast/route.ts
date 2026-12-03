@@ -3,7 +3,7 @@ import { logApiError } from '@/lib/observability'
 import { requireAdmin } from "@/lib/server-auth"
 import { sendMarketingEmail } from '@/lib/marketing-suppression'
 import { getSiteUrl } from '@/lib/site-url'
-import { getMarketingOptedOutSet, marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
+import { getMarketingConsentedSet, getMarketingOptedOutSet, marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
 import { CUSTOMER_SEGMENTS, getCustomerRecipients, type CustomerSegment } from '@/lib/admin/customer-segments'
 import { invitationBatchId } from '@/lib/invitation-dispatch'
 import { prepareAuditedDelivery, recordAuditedDelivery } from '@/lib/audited-delivery'
@@ -13,7 +13,7 @@ export const runtime = 'nodejs'
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const MAX_RECIPIENTS = 500
 const BROADCAST_EVENTS = { prepared: 'broadcast.prepared', recorded: 'broadcast.delivery_recorded' }
-type BroadcastResult = { channel: 'email'; sent: number; failed: number; skipped: number }
+type BroadcastResult = { channel: 'email'; sent: number; failed: number; skipped: number; optedOut?: number; noConsent?: number }
 
 type Recipient = { email: string; firstName: string; lastName: string }
 
@@ -84,12 +84,18 @@ export async function POST(request: NextRequest): Promise<Response> {
     let sent = 0
     let failed = 0
     let skipped = 0
+    let optedOutSkipped = 0
+    let noConsentSkipped = 0
     const failedEmails: string[] = []
     const baseUrl = getSiteUrl()
 
     // Honour prior opt-outs — never mail an address that unsubscribed (GDPR Art. 7(3)).
     const optedOut = await getMarketingOptedOutSet(recipients.map((r) => r.email))
     const optedOutCount = recipients.filter((r) => optedOut.has(r.email.toLowerCase())).length
+    // A broadcast is a marketing email: only addresses with marketing consent (account
+    // consent or a newsletter sign-up) receive it; the rest are skipped and counted.
+    const consented = await getMarketingConsentedSet(recipients.map((r) => r.email))
+    const noConsentCount = recipients.filter((r) => !optedOut.has(r.email.toLowerCase()) && !consented.has(r.email.trim().toLowerCase())).length
 
     // Audit the send before SMTP (counts only — no addresses, subject or body).
     // A technical retry with the same Idempotency-Key replays the recorded
@@ -103,18 +109,25 @@ export async function POST(request: NextRequest): Promise<Response> {
         segment: body.audience ? (requestedSegment ?? 'all') : null,
         recipients: recipients.length,
         optedOut: optedOutCount,
+        noConsent: noConsentCount,
       },
       retryable: (result) => (result as BroadcastResult | null)?.sent === 0,
     })
     if (claim.kind === 'in_progress') return NextResponse.json({ error: 'in_progress' }, { status: 409 })
     if (claim.kind === 'replay') {
       const result = claim.result as BroadcastResult
-      return NextResponse.json({ ok: true, sent: result.sent, failed: result.failed, skipped: result.skipped, failedEmails: [], replayed: true })
+      return NextResponse.json({ ok: true, sent: result.sent, failed: result.failed, skipped: result.skipped, optedOut: result.optedOut ?? 0, noConsent: result.noConsent ?? 0, failedEmails: [], replayed: true })
     }
 
     for (const recipient of recipients) {
       if (optedOut.has(recipient.email.toLowerCase())) {
         skipped++
+        optedOutSkipped++
+        continue
+      }
+      if (!consented.has(recipient.email.trim().toLowerCase())) {
+        skipped++
+        noConsentSkipped++
         continue
       }
 
@@ -129,9 +142,15 @@ export async function POST(request: NextRequest): Promise<Response> {
 
       try {
         // Re-checked right before SMTP: a block set while this broadcast runs still applies.
-        const delivery = await sendMarketingEmail(recipient.email, personalSubject, personalHtml, { category: 'broadcast' }, { listUnsubscribeUrl: unsubUrl })
+        const delivery = await sendMarketingEmail(recipient.email, personalSubject, personalHtml, { category: 'broadcast', consent: 'user_or_newsletter' }, { listUnsubscribeUrl: unsubUrl })
         if (delivery === 'suppressed') {
           skipped++
+          optedOutSkipped++
+          continue
+        }
+        if (delivery === 'no_consent') {
+          skipped++
+          noConsentSkipped++
           continue
         }
         sent++
@@ -143,10 +162,10 @@ export async function POST(request: NextRequest): Promise<Response> {
 
     await recordAuditedDelivery({
       request, actor, batchId, actions: BROADCAST_EVENTS, target,
-      result: { channel: 'email', sent, failed, skipped } satisfies BroadcastResult,
+      result: { channel: 'email', sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped } satisfies BroadcastResult,
     })
 
-    return NextResponse.json({ ok: true, sent, failed, skipped, failedEmails })
+    return NextResponse.json({ ok: true, sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped, failedEmails })
   } catch (err) {
     logApiError("[broadcast]", err)
     return NextResponse.json({ error: 'internal_error' }, { status: 500 })

@@ -10,6 +10,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { reportAdminError } from '@/lib/admin-ui-errors'
 import { useAdminLocale } from '@/lib/use-admin-locale'
 import { ChevronDown, Info } from 'lucide-react'
+import { planRecipient, type AppExclusion, type DeliveryCounts, type EmailExclusion, type NotificationType } from '@/lib/notification-eligibility'
 
 type DbUser = {
   id: string
@@ -19,22 +20,32 @@ type DbUser = {
   cardNumber: string | null
   notificationChannel: 'app' | 'email' | 'both'
   notificationsSubscribed: boolean
+  marketingConsent: boolean
+  marketingSuppressed: boolean
 }
 
-type NotificationType = 'info' | 'success' | 'warning' | 'promo'
-type DeliveryFilter = 'all' | 'email' | 'app' | 'both' | 'disabled'
+type DeliveryFilter = 'all' | 'email' | 'app' | 'both' | 'disabled' | 'promo_email' | 'promo_app'
 type UploadedAsset = { path: string; name: string; size: number; mimeType: string }
 
 type SendResult = {
   selected?: number
+  ineligibleSkipped?: number
   appDelivered?: number
+  emailsPlanned?: number
   emailsSent?: number
   emailsFailed?: number
-  preferencesSkipped?: number
-  marketingConsentSkipped?: number
-  invalidEmailSkipped?: number
-  marketingSuppressedSkipped?: number
-  ineligibleSkipped?: number
+  appExcluded?: Record<AppExclusion, number>
+  emailExcluded?: Record<EmailExclusion, number>
+  emailsStoppedAtSend?: { opted_out: number; no_consent: number }
+}
+
+type Preview = DeliveryCounts & {
+  /** Selection and type this preview was computed for (client-side only). */
+  key: string
+  selected: number
+  ineligibleSkipped: number
+  unreachableIds: string[]
+  unsubscribeAvailable: boolean
 }
 
 export default function AdminNotificationsSendPage(): React.ReactElement {
@@ -64,6 +75,54 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
   const [errors, setErrors] = useState<string[]>([])
   const [sendError, setSendError] = useState('')
   const [helpExpanded, setHelpExpanded] = useState(false)
+  const [preview, setPreview] = useState<Preview | null>(null)
+  const [previewErrorKey, setPreviewErrorKey] = useState('')
+
+  const emailReasonText = (reason: EmailExclusion): string => ({
+    no_consent: l('нет согласия на рекламу', 'no marketing consent', 'nav piekrišanas reklāmai'),
+    opted_out: l('отписан от рассылок', 'unsubscribed from mailings', 'atteicies no sūtījumiem'),
+    invalid_email: l('некорректный email', 'invalid email', 'nederīgs e-pasts'),
+    notifications_off: l('уведомления не включены', 'notifications not enabled', 'paziņojumi nav ieslēgti'),
+    channel: l('канал без email', 'channel without email', 'kanāls bez e-pasta'),
+  })[reason]
+  const appReasonText = (reason: AppExclusion): string => ({
+    no_consent: l('нет согласия на рекламу', 'no marketing consent', 'nav piekrišanas reklāmai'),
+    opted_out: l('отписан от рассылок', 'unsubscribed from mailings', 'atteicies no sūtījumiem'),
+    notifications_off: l('уведомления не включены', 'notifications not enabled', 'paziņojumi nav ieslēgti'),
+    channel: l('канал без кабинета', 'channel without account', 'kanāls bez konta'),
+  })[reason]
+  const planFor = (u: DbUser) => planRecipient(type, u)
+  const previewKey = `${type}|${[...selectedIds].sort().join(',')}`
+  // Only a preview computed for exactly this selection and type is shown.
+  const currentPreview = preview?.key === previewKey ? preview : null
+  const isReachable = (u: DbUser) => { const plan = planFor(u); return plan.app || plan.email }
+
+  // Exact count from the server for the current selection and type (same planning as the send).
+  useEffect(() => {
+    // An empty selection shows no preview (see `selectedIds.size > 0` below); nothing to fetch.
+    if (selectedIds.size === 0) return
+    const controller = new AbortController()
+    const ids = [...selectedIds]
+    const requestKey = `${type}|${[...ids].sort().join(',')}`
+    const timer = setTimeout(() => {
+      fetch('/api/admin/notifications/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userIds: ids, type, dryRun: true }),
+        signal: controller.signal,
+      })
+        .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json() as Promise<Omit<Preview, 'key'>> })
+        .then((data) => setPreview({ ...data, key: requestKey }))
+        .catch((error) => { if (!(error instanceof DOMException && error.name === 'AbortError')) setPreviewErrorKey(requestKey) })
+    }, 400)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [selectedIds, type])
+
+  const removeUnreachable = () => {
+    if (!currentPreview?.unreachableIds.length) return
+    const drop = new Set(currentPreview.unreachableIds)
+    setSelectedIds((prev) => new Set([...prev].filter((id) => !drop.has(id))))
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -95,8 +154,9 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
     return () => { clearTimeout(timer); controller.abort() }
   }, [deliveryFilter, l, page, search])
 
+  const reachableUsers = users.filter(isReachable)
   const allFilteredSelected =
-    users.length > 0 && users.every((u) => selectedIds.has(u.id))
+    reachableUsers.length > 0 && reachableUsers.every((u) => selectedIds.has(u.id))
 
   const toggleUser = (id: string) => {
     setSelectedIds((prev) => {
@@ -113,7 +173,8 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
   const selectAll = () => {
     setSelectedIds((prev) => {
       const next = new Set(prev)
-      users.forEach((u) => { if (next.size < 500) next.add(u.id) })
+      // Only clients who would receive this type through at least one channel.
+      reachableUsers.forEach((u) => { if (next.size < 500) next.add(u.id) })
       return next
     })
   }
@@ -167,7 +228,9 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
       let data: Record<string, unknown> = {}
       try { data = await res.json() } catch {}
       if (!res.ok) {
-        setSendError(typeof data.error === 'string' ? data.error : 'Error')
+        setSendError(data.error === 'unsubscribe_unavailable'
+          ? l('Рекламный email не отправлен: не настроена ссылка отписки.', 'Marketing email not sent: the unsubscribe link is not configured.', 'Reklāmas e-pasts nav nosūtīts: nav iestatīta atteikšanās saite.')
+          : typeof data.error === 'string' ? data.error : 'Error')
       } else {
         setResult(data as typeof result)
       }
@@ -255,7 +318,7 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
             <div>
               <p className="font-semibold">4. {l('Проверьте доставку', 'Review delivery', 'Pārbaudiet piegādi')}</p>
               <p className="mt-1 text-xs leading-relaxed text-sky-800/80 dark:text-sky-200/75">
-                {l('Канал выбирает клиент в своём кабинете. Он указан рядом с каждым получателем и не может быть изменён администратором.', 'Clients choose their channel in their account. It is shown beside each recipient and cannot be changed by an administrator.', 'Klients izvēlas kanālu savā kontā. Tas ir redzams pie katra saņēmēja, un administrators to nevar mainīt.')}
+                {l('Канал выбирает клиент в своём кабинете. Рекламный email (тип promo) уходит только клиентам с согласием на рекламу и без отписки, независимо от настроек уведомлений. Счётчик под списком показывает точное число получателей.', 'Clients choose their channel in their account. A marketing email (type promo) goes only to clients with marketing consent and no opt-out, regardless of notification settings. The counter below the list shows the exact number of recipients.', 'Klients izvēlas kanālu savā kontā. Reklāmas e-pasts (tips promo) tiek sūtīts tikai klientiem ar piekrišanu reklāmai un bez atteikuma neatkarīgi no paziņojumu iestatījumiem. Skaitītājs zem saraksta rāda precīzu saņēmēju skaitu.')}
               </p>
             </div>
           </div>}
@@ -292,7 +355,9 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
                   <SelectItem value="email">{l('Email', 'Email', 'E-pasts')}</SelectItem>
                   <SelectItem value="app">{l('Кабинет', 'Account', 'Konts')}</SelectItem>
                   <SelectItem value="both">{l('Email и кабинет', 'Email and account', 'E-pasts un konts')}</SelectItem>
-                  <SelectItem value="disabled">{l('Все уведомления отключены', 'All notifications disabled', 'Visi paziņojumi izslēgti')}</SelectItem>
+                  <SelectItem value="disabled">{l('Уведомления не включены', 'Notifications not enabled', 'Paziņojumi nav ieslēgti')}</SelectItem>
+                  <SelectItem value="promo_email">{l('Promo: доступен рекламный email', 'Promo: marketing email allowed', 'Promo: reklāmas e-pasts atļauts')}</SelectItem>
+                  <SelectItem value="promo_app">{l('Promo: доступно в кабинете', 'Promo: allowed in account', 'Promo: atļauts kontā')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -333,13 +398,18 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
                   {t('admin.notifications.form.noUsers')}
                 </p>
               ) : (
-                users.map((u) => (
+                users.map((u) => {
+                  const plan = planFor(u)
+                  const reachable = plan.app || plan.email
+                  return (
                   <label
                     key={u.id}
-                    className="flex items-center gap-3 px-4 py-2.5 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                    className={`flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-gray-800/50 ${reachable || selectedIds.has(u.id) ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}
                   >
                     <Checkbox
                       checked={selectedIds.has(u.id)}
+                      // Unreachable clients cannot be added; an existing selection can always be removed.
+                      disabled={!reachable && !selectedIds.has(u.id)}
                       onCheckedChange={() => toggleUser(u.id)}
                     />
                     <div className="min-w-0 flex-1">
@@ -351,11 +421,21 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
                       <p className="text-xs text-muted-foreground">
                         {u.notificationsSubscribed
                           ? l(`Канал: ${u.notificationChannel}`, `Channel: ${u.notificationChannel}`, `Kanāls: ${u.notificationChannel}`)
-                          : l('Уведомления отключены клиентом', 'Notifications disabled by client', 'Klients ir izslēdzis paziņojumus')}
+                          : l('Уведомления не включены', 'Notifications not enabled', 'Paziņojumi nav ieslēgti')}
+                      </p>
+                      <p className="text-xs">
+                        <span className={plan.email ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
+                          Email: {plan.email ? '✓' : `✗ ${emailReasonText(plan.emailReason!)}`}
+                        </span>
+                        {' · '}
+                        <span className={plan.app ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
+                          {l('Кабинет', 'Account', 'Konts')}: {plan.app ? '✓' : `✗ ${appReasonText(plan.appReason!)}`}
+                        </span>
                       </p>
                     </div>
                   </label>
-                ))
+                  )
+                })
               )}
             </div>
             <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -363,6 +443,59 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
               <span>{page + 1} / {Math.max(1, Math.ceil(total / 50))} · {total}</span>
               <Button variant="outline" size="sm" disabled={(page + 1) * 50 >= total || usersLoading} onClick={() => setPage((p) => p + 1)}>→</Button>
             </div>
+
+            {selectedIds.size > 0 && (
+              <div className="notifications-send__preview space-y-1 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs" aria-live="polite">
+                {!currentPreview ? (
+                  previewErrorKey === previewKey
+                    ? <p className="text-red-700 dark:text-red-300">{l('Не удалось рассчитать получателей. Сервер проверит всё при отправке.', 'Could not calculate recipients. The server checks everything when sending.', 'Neizdevās aprēķināt saņēmējus. Serveris visu pārbaudīs sūtīšanas brīdī.')}</p>
+                    : <p className="text-muted-foreground">{t('common.loading')}</p>
+                ) : (
+                  <>
+                    <p className="text-sm font-medium">
+                      {l(
+                        `Тип ${type}: email получат ${currentPreview.email}, в кабинет — ${currentPreview.app} из ${currentPreview.selected}`,
+                        `Type ${type}: ${currentPreview.email} will get the email, ${currentPreview.app} in the account, of ${currentPreview.selected}`,
+                        `Tips ${type}: e-pastu saņems ${currentPreview.email}, kontā — ${currentPreview.app} no ${currentPreview.selected}`,
+                      )}
+                    </p>
+                    {(Object.entries(currentPreview.emailExcluded) as [EmailExclusion, number][]).some(([, n]) => n > 0) && (
+                      <p className="text-muted-foreground">
+                        {l('Без email', 'No email', 'Bez e-pasta')}: {(Object.entries(currentPreview.emailExcluded) as [EmailExclusion, number][]).filter(([, n]) => n > 0).map(([reason, n]) => `${emailReasonText(reason)} — ${n}`).join('; ')}
+                      </p>
+                    )}
+                    {(Object.entries(currentPreview.appExcluded) as [AppExclusion, number][]).some(([, n]) => n > 0) && (
+                      <p className="text-muted-foreground">
+                        {l('Без кабинета', 'Not in account', 'Ne kontā')}: {(Object.entries(currentPreview.appExcluded) as [AppExclusion, number][]).filter(([, n]) => n > 0).map(([reason, n]) => `${appReasonText(reason)} — ${n}`).join('; ')}
+                      </p>
+                    )}
+                    {currentPreview.ineligibleSkipped > 0 && (
+                      <p className="text-muted-foreground">
+                        {l(`Не являются активными клиентами: ${currentPreview.ineligibleSkipped}`, `Not active customers: ${currentPreview.ineligibleSkipped}`, `Nav aktīvi klienti: ${currentPreview.ineligibleSkipped}`)}
+                      </p>
+                    )}
+                    {currentPreview.unreachableIds.length > 0 && (
+                      <button type="button" onClick={removeUnreachable} className="text-amber-700 hover:underline dark:text-amber-400">
+                        {l(
+                          `Убрать из выбора тех, кто ничего не получит (${currentPreview.unreachableIds.length})`,
+                          `Remove those who will receive nothing (${currentPreview.unreachableIds.length})`,
+                          `Noņemt tos, kuri neko nesaņems (${currentPreview.unreachableIds.length})`,
+                        )}
+                      </button>
+                    )}
+                    {!currentPreview.unsubscribeAvailable && (
+                      <p className="font-medium text-red-700 dark:text-red-300">
+                        {l(
+                          'Рекламный email сейчас нельзя отправить: не настроена ссылка отписки (NEWSLETTER_UNSUB_SECRET).',
+                          'Marketing email cannot be sent now: the unsubscribe link is not configured (NEWSLETTER_UNSUB_SECRET).',
+                          'Reklāmas e-pastu pašlaik nevar nosūtīt: nav iestatīta atteikšanās saite (NEWSLETTER_UNSUB_SECRET).',
+                        )}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Right: Notification form */}
@@ -465,16 +598,29 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
               <div className="rounded-md border border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-900/30 px-4 py-3 space-y-1">
                 {result.selected !== undefined && (
                   <p className="text-sm text-green-800 dark:text-green-200">
-                    Selected: {result.selected}; app delivered: {result.appDelivered ?? 0}
+                    {l(
+                      `Выбрано: ${result.selected}; в кабинет: ${result.appDelivered ?? 0}; email запланировано: ${result.emailsPlanned ?? 0}`,
+                      `Selected: ${result.selected}; in account: ${result.appDelivered ?? 0}; emails planned: ${result.emailsPlanned ?? 0}`,
+                      `Izvēlēti: ${result.selected}; kontā: ${result.appDelivered ?? 0}; e-pasti plānoti: ${result.emailsPlanned ?? 0}`,
+                    )}
                   </p>
                 )}
-                <p className="text-sm text-yellow-800 dark:text-yellow-200">Skipped by preferences: {result.preferencesSkipped ?? 0}; promo consent: {result.marketingConsentSkipped ?? 0}; invalid email: {result.invalidEmailSkipped ?? 0}; ineligible: {result.ineligibleSkipped ?? 0}</p>
-                {(result.marketingSuppressedSkipped ?? 0) > 0 && (
+                {result.emailExcluded && (Object.entries(result.emailExcluded) as [EmailExclusion, number][]).some(([, n]) => n > 0) && (
+                  <p className="text-sm text-yellow-800 dark:text-yellow-200">
+                    {l('Без email', 'No email', 'Bez e-pasta')}: {(Object.entries(result.emailExcluded) as [EmailExclusion, number][]).filter(([, n]) => n > 0).map(([reason, n]) => `${emailReasonText(reason)} — ${n}`).join('; ')}
+                  </p>
+                )}
+                {(result.ineligibleSkipped ?? 0) > 0 && (
+                  <p className="text-sm text-yellow-800 dark:text-yellow-200">
+                    {l(`Не являются активными клиентами: ${result.ineligibleSkipped}`, `Not active customers: ${result.ineligibleSkipped}`, `Nav aktīvi klienti: ${result.ineligibleSkipped}`)}
+                  </p>
+                )}
+                {((result.emailsStoppedAtSend?.opted_out ?? 0) + (result.emailsStoppedAtSend?.no_consent ?? 0)) > 0 && (
                   <p className="text-sm font-medium text-red-700 dark:text-red-300">
                     {l(
-                      `Email не отправлен из-за запрета рассылок: ${result.marketingSuppressedSkipped}`,
-                      `Email not sent because mailings are blocked: ${result.marketingSuppressedSkipped}`,
-                      `E-pasts nav nosūtīts, jo sūtījumi ir aizliegti: ${result.marketingSuppressedSkipped}`,
+                      `Остановлено при отправке (отписка или отзыв согласия во время рассылки): ${(result.emailsStoppedAtSend?.opted_out ?? 0) + (result.emailsStoppedAtSend?.no_consent ?? 0)}`,
+                      `Stopped at send time (opt-out or consent withdrawn during the send): ${(result.emailsStoppedAtSend?.opted_out ?? 0) + (result.emailsStoppedAtSend?.no_consent ?? 0)}`,
+                      `Apturēti sūtīšanas brīdī (atteikums vai atsaukta piekrišana sūtīšanas laikā): ${(result.emailsStoppedAtSend?.opted_out ?? 0) + (result.emailsStoppedAtSend?.no_consent ?? 0)}`,
                     )}
                   </p>
                 )}

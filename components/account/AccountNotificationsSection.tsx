@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import ConfirmActionDialog from '@/components/ConfirmActionDialog';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import NotificationItem from './NotificationItem';
+import MarketingConsentSwitch from './MarketingConsentSwitch';
 
 // ── Main section ───────────────────────────────────────────────────────────────
 
@@ -198,6 +199,9 @@ export default function AccountNotificationsSection(): React.ReactElement {
                     </Tooltip>
                 </div>
             </div>
+
+            {/* Marketing email consent: separate from the store notifications below. */}
+            <MarketingConsentSwitch />
 
             {/* Expandable body */}
             {isExpanded && <div className="ui-disclosure-in">

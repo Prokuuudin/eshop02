@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from '@/components/LocalizedLink';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
 import { syncCurrentSessionUser } from '@/lib/auth';
 import { useTranslation } from '@/lib/use-translation';
 import { trackClientCardActivation, trackSignUp } from '@/lib/analytics';
@@ -39,12 +40,12 @@ const ERROR_TEXT: Record<string, [string, string, string]> = {
 };
 
 export default function InvitePage(): React.ReactElement {
-    const { language } = useTranslation();
+    const { language, t } = useTranslation();
     const l = (ru: string, en: string, lv: string) =>
         language === 'ru' ? ru : language === 'lv' ? lv : en;
     const errText = (code: string) => {
-        const t = ERROR_TEXT[code] ?? ERROR_TEXT.server_error;
-        return l(t[0], t[1], t[2]);
+        const entry = ERROR_TEXT[code] ?? ERROR_TEXT.server_error;
+        return l(entry[0], entry[1], entry[2]);
     };
 
     const searchParams = useSearchParams();
@@ -59,6 +60,9 @@ export default function InvitePage(): React.ReactElement {
     const [password, setPassword] = useState('');
     const [password2, setPassword2] = useState('');
     const [loginFailed, setLoginFailed] = useState(false);
+    // Optional and unticked by default. Consent already given at registration is kept.
+    const [marketingConsent, setMarketingConsent] = useState(false);
+    const [alreadyConsented, setAlreadyConsented] = useState(false);
 
     useEffect(() => {
         if (!token) {
@@ -66,7 +70,7 @@ export default function InvitePage(): React.ReactElement {
         }
         fetch(`/api/auth/invite?token=${encodeURIComponent(token)}`)
             .then(async (res) => {
-                const json = await res.json() as { ok: boolean; error?: string; email?: string; name?: string; cardNumber?: string };
+                const json = await res.json() as { ok: boolean; error?: string; email?: string; name?: string; cardNumber?: string; marketingConsent?: boolean };
                 if (!json.ok) {
                     setError(errText(json.error ?? 'server_error'));
                     setStage('error');
@@ -75,6 +79,7 @@ export default function InvitePage(): React.ReactElement {
                 setEmail(json.email ?? '');
                 setName(json.name ?? '');
                 setCardNumber(json.cardNumber ?? '');
+                setAlreadyConsented(json.marketingConsent === true);
                 setStage('form');
             })
             .catch(() => {
@@ -97,7 +102,7 @@ export default function InvitePage(): React.ReactElement {
             const res = await fetch('/api/auth/invite', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ token, password, privacyAcknowledged: true }),
+                body: JSON.stringify({ token, password, privacyAcknowledged: true, marketingConsent: !alreadyConsented && marketingConsent }),
             });
             const json = await res.json() as { ok: boolean; error?: string; email?: string };
             if (!json.ok) {
@@ -233,6 +238,24 @@ export default function InvitePage(): React.ReactElement {
                         </label>
 
                         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+
+                        {alreadyConsented ? (
+                            <p className="invite__marketing-note text-xs text-muted-foreground">
+                                {l(
+                                    'Вы уже согласились получать новости и предложения по email. Отозвать согласие можно в личном кабинете или по ссылке в письме.',
+                                    'You have already agreed to receive news and offers by email. You can withdraw consent in your account or via the link in any email.',
+                                    'Jūs jau esat piekritis saņemt jaunumus un piedāvājumus e-pastā. Piekrišanu var atsaukt savā kontā vai ar saiti e-pastā.'
+                                )}
+                            </p>
+                        ) : (
+                            <Checkbox
+                                id="invite-marketing-consent"
+                                checked={marketingConsent}
+                                onCheckedChange={setMarketingConsent}
+                                label={t('auth.marketingConsent')}
+                                className="invite__marketing items-start"
+                            />
+                        )}
 
                         <p className="text-xs text-muted-foreground">
                             {l(

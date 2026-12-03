@@ -9,7 +9,7 @@ export interface CustomerRow extends Omit<ApiCustomerRow, 'segment'> {
     segment: Segment;
 }
 
-export type BroadcastResult = { sent: number; failed: number; failedEmails: string[] };
+export type BroadcastResult = { sent: number; failed: number; failedEmails: string[]; optedOut?: number; noConsent?: number };
 export type SegmentAnalytics = {
     previousCounts: Record<Segment, number>;
     revenue: Record<Segment, number>;

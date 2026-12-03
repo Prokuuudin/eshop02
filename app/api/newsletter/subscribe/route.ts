@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { logApiError } from '@/lib/observability'
-import { gcExpiredNewsletterSignups, requestNewsletterSignup } from '@/lib/newsletter-store'
+import { gcExpiredNewsletterSignups, newsletterSignupSource, requestNewsletterSignup } from '@/lib/newsletter-store'
 import { buildNewsletterConfirmEmail, newsletterConfirmUrl, newsletterLang } from '@/lib/newsletter-confirm-email'
 import { sendEmail } from '@/lib/mailer'
 import { getSiteUrl } from '@/lib/site-url'
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     const rl = await checkRateLimit(`newsletter:${ip}`)
     if (rl.limited) return rateLimited(rl.resetAt)
 
-    const body = (await req.json()) as { email?: string; consent?: boolean; lang?: unknown }
+    const body = (await req.json()) as { email?: string; consent?: boolean; lang?: unknown; source?: unknown }
     const email = body.email?.trim() ?? ''
 
     if (!EMAIL_RE.test(email) || email.length > EMAIL_MAX_LENGTH) {
@@ -60,7 +60,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     const perAddress = await checkRateLimit(`newsletter-confirm:${addressHash}`, ADDRESS_LIMIT)
     if (perAddress.limited) return NextResponse.json({ ok: true, status: 'confirmation_sent' })
 
-    const signup = await requestNewsletterSignup(address)
+    // Footer and blog forms share this endpoint and the same records: one sign-up per address.
+    const signup = await requestNewsletterSignup(address, new Date(), newsletterSignupSource(body.source))
     if (signup.status === 'confirmation_required') {
       const mail = buildNewsletterConfirmEmail(lang, newsletterConfirmUrl(getSiteUrl(), address, signup.token, lang))
       try {

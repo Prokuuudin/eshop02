@@ -69,9 +69,16 @@ export async function POST(request: NextRequest): Promise<Response> {
     const serverRecipients = body.audience
       ? await getCustomerRecipients(requestedSegment, MAX_RECIPIENTS + 1)
       : (Array.isArray(body.recipients) ? body.recipients : [])
-    const recipients = serverRecipients.filter(
-      (r) => r.email && EMAIL_RE.test(r.email)
-    )
+    // One email per address: several accounts or bases for the same address (consent and a
+    // newsletter sign-up, or the same address in different case) never mean two copies.
+    const seen = new Set<string>()
+    const recipients = serverRecipients.filter((r) => {
+      if (!r.email || !EMAIL_RE.test(r.email)) return false
+      const address = r.email.trim().toLowerCase()
+      if (seen.has(address)) return false
+      seen.add(address)
+      return true
+    })
     const subject = body.subject?.trim() ?? ''
     const bodyText = body.body?.trim() ?? ''
 

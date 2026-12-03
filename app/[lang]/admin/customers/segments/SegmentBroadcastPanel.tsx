@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import ConfirmActionDialog from '@/components/ConfirmActionDialog';
 import { renderPreview } from './segment-model';
+import { MarketingAudienceSummary } from './MarketingAudienceSummary';
 import type { useCustomerSegmentsPage } from './useCustomerSegmentsPage';
 
 type SegmentsState = ReturnType<typeof useCustomerSegmentsPage>;
@@ -54,6 +55,7 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
 
                                 {showBroadcast && (
                                     <div className="border-t border-primary/10 dark:border-primary/40 px-5 py-4 space-y-4">
+                                        <MarketingAudienceSummary />
                                         {/* Recipients info */}
                                         <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
                                             <span>

@@ -11,6 +11,7 @@ import RouteTransition from '@/components/RouteTransition'
 import { Providers } from './providers'
 import RouteUiEffects from '@/components/RouteUiEffects'
 import AuthHydrator from '@/components/auth/AuthHydrator'
+import MarketingOfferPrompt from '@/components/MarketingOfferPrompt'
 import AccountGuard from '@/components/account/AccountGuard'
 import { getMetadataBase, getSiteUrl } from '@/lib/site-url'
 import { LANGUAGES, resolveLanguage } from '@/lib/i18n-routing'
@@ -132,6 +133,7 @@ export default async function RootLayout({ children, params }: LayoutProps): Pro
               <RouteTransition>{children}</RouteTransition>
             </main>
             <Footer initialPromo={promo} />
+            <MarketingOfferPrompt />
           </AccountGuard>
         </Providers>
       </body>

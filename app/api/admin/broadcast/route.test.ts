@@ -136,6 +136,17 @@ describe('POST /api/admin/broadcast email lifecycle', () => {
     expect(sendEmail).not.toHaveBeenCalledWith('opted@test.com', expect.anything(), expect.anything(), expect.anything())
   })
 
+  it('sends one email per address, whatever the number of accounts or bases for it', async () => {
+    const res = await request([
+      { email: 'salon@test.com', firstName: 'A', lastName: 'One' },
+      { email: 'Salon@Test.com', firstName: 'B', lastName: 'Two' },
+      { email: 'other@test.com', firstName: 'C', lastName: 'Three' },
+    ])
+    expect((await res.json()).sent).toBe(2)
+    expect(sendEmail).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(sendEmail).mock.calls.map(([to]) => to.trim().toLowerCase()).sort()).toEqual(['other@test.com', 'salon@test.com'])
+  })
+
   it('resolves a segment audience on the server instead of trusting browser-supplied recipients', async () => {
     vi.mocked(getCustomerRecipients).mockResolvedValue([{ email: 'vip@test.com', firstName: 'V', lastName: 'IP' }])
     const res = await send({ audience: { segment: 'vip' }, recipients: [{ email: 'attacker@test.com', firstName: '', lastName: '' }], subject: 'Hi', body: 'Text' })

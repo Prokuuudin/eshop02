@@ -12,6 +12,7 @@ import {
   type MarketingSuppressionSource,
 } from '@/lib/marketing-suppression'
 import { appendServerAudit } from '@/lib/server-audit'
+import { declineMarketingOfferPrompts } from '@/lib/marketing-offer-record'
 import type { ServerUser } from '@/lib/server-auth'
 
 const keyFor = (email: string) => `${NEWSLETTER_SUBSCRIBER_PREFIX}${normalizeMarketingEmail(email)}`
@@ -25,12 +26,28 @@ export const NEWSLETTER_CONFIRM_TTL_MS = 48 * 60 * 60 * 1000
 const pendingKeyFor = (email: string) => `${NEWSLETTER_PENDING_PREFIX}${normalizeMarketingEmail(email)}`
 const hashSignupToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex')
 
-type PendingSignup = { email: string; tokenHash: string; requestedAt: string; expiresAt: string }
+/** Public sign-up forms that use the double opt-in (recorded as evidence with the sign-up). */
+export const NEWSLETTER_SIGNUP_SOURCES = ['footer', 'blog'] as const
+export type NewsletterSignupSource = typeof NEWSLETTER_SIGNUP_SOURCES[number]
+/** Version of the public sign-up form text (consent evidence stored with the sign-up). */
+export const NEWSLETTER_SIGNUP_TEXT_VERSION = '2026-12-03'
+
+export function newsletterSignupSource(value: unknown): NewsletterSignupSource {
+  return (NEWSLETTER_SIGNUP_SOURCES as readonly unknown[]).includes(value) ? value as NewsletterSignupSource : 'footer'
+}
+
+type PendingSignup = { email: string; tokenHash: string; requestedAt: string; expiresAt: string; source: NewsletterSignupSource; textVersion: string }
 
 function readPendingSignup(value: unknown): PendingSignup | null {
   const v = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  // Requests made before the source was recorded came from the footer form.
   return typeof v.email === 'string' && typeof v.tokenHash === 'string' && typeof v.requestedAt === 'string' && typeof v.expiresAt === 'string'
-    ? { email: v.email, tokenHash: v.tokenHash, requestedAt: v.requestedAt, expiresAt: v.expiresAt }
+    ? {
+      email: v.email, tokenHash: v.tokenHash, requestedAt: v.requestedAt, expiresAt: v.expiresAt,
+      source: newsletterSignupSource(v.source),
+      // The text the person saw when signing up (older requests: the version current then).
+      textVersion: typeof v.textVersion === 'string' ? v.textVersion : NEWSLETTER_SIGNUP_TEXT_VERSION,
+    }
     : null
 }
 
@@ -44,7 +61,11 @@ export type NewsletterSignupRequest =
  * one-time token. A new request replaces the previous one, so only the latest link works.
  * An address with an opt-out the client cannot lift (admin, erasure) gets no email.
  */
-export async function requestNewsletterSignup(email: string, now: Date = new Date()): Promise<NewsletterSignupRequest> {
+export async function requestNewsletterSignup(
+  email: string,
+  now: Date = new Date(),
+  source: NewsletterSignupSource = 'footer',
+): Promise<NewsletterSignupRequest> {
   const address = normalizeMarketingEmail(email)
   const [subscriber, suppressions] = await Promise.all([
     prisma.keyValueSetting.findUnique({ where: { key: keyFor(address) }, select: { key: true } }),
@@ -55,7 +76,7 @@ export async function requestNewsletterSignup(email: string, now: Date = new Dat
   if (subscriber && !optOut) return { status: 'already_subscribed' }
   const token = crypto.randomBytes(32).toString('hex')
   const expiresAt = new Date(now.getTime() + NEWSLETTER_CONFIRM_TTL_MS)
-  const value: PendingSignup = { email: address, tokenHash: hashSignupToken(token), requestedAt: now.toISOString(), expiresAt: expiresAt.toISOString() }
+  const value: PendingSignup = { email: address, tokenHash: hashSignupToken(token), requestedAt: now.toISOString(), expiresAt: expiresAt.toISOString(), source, textVersion: NEWSLETTER_SIGNUP_TEXT_VERSION }
   const key = pendingKeyFor(address)
   await prisma.keyValueSetting.upsert({
     where: { key },
@@ -114,7 +135,10 @@ export async function confirmNewsletterSignup(email: string, token: string, now:
     if (optOut && !clientCanLiftSuppression(optOut.source)) return 'opted_out'
     if (optOut) await removeMarketingSuppression(tx, address)
     const confirmedAt = now.toISOString()
-    const value = { email: address, consentAt: confirmedAt, confirmedAt, requestedAt: pending.requestedAt, method: 'double_opt_in' }
+    const value = {
+      email: address, consentAt: confirmedAt, confirmedAt, requestedAt: pending.requestedAt, method: 'double_opt_in',
+      source: pending.source, textVersion: pending.textVersion,
+    }
     await tx.keyValueSetting.upsert({
       where: { key: keyFor(address) },
       create: { key: keyFor(address), value: value as unknown as Prisma.InputJsonValue },
@@ -175,9 +199,12 @@ export async function getMarketingConsentedSet(emails: string[]): Promise<Set<st
   ])
 }
 
-/** Version of the optional consent text shown at activation and in the account (audit evidence). */
+/**
+ * Version of the consent texts (audit evidence): the optional checkbox at activation, the account
+ * switch, and the subscribe prompts (modal, banner). Together with the source it names the text.
+ */
 export const MARKETING_CONSENT_TEXT_VERSION = '2026-12-03'
-export type MarketingConsentSource = 'activation' | 'account'
+export type MarketingConsentSource = 'activation' | 'account' | 'modal' | 'banner'
 
 /**
  * Only the client's own earlier unsubscribe can be lifted by the client giving consent
@@ -246,6 +273,10 @@ export async function withdrawMarketingConsent(
     data: { marketingConsent: false, marketingConsentAt: null },
   })
   const { count } = await tx.keyValueSetting.deleteMany({ where: { key: keyFor(address) } })
+  // The client said no to marketing: the subscribe prompts must not come back, on any account
+  // with this address (consent was withdrawn on all of them).
+  const accounts = await tx.user.findMany({ where: { email: { equals: address, mode: 'insensitive' } }, select: { id: true } })
+  for (const id of new Set([user.id, ...accounts.map((a) => a.id)])) await declineMarketingOfferPrompts(tx, id, 'account')
   await appendServerAudit(tx, audit.request, audit.actor, {
     action: 'marketing_consent.withdrawn', entityType: 'user', entityId: user.id,
     after: { source: audit.source, otherAccountsWithdrawn: others.count, newsletterSignupRemoved: count > 0 },

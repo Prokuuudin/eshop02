@@ -1,12 +1,12 @@
 "use client";
-import React, { useState } from 'react'
+import React from 'react'
 import Link from '@/components/LocalizedLink'
 import { Button } from './ui/button'
-import { Checkbox } from './ui/checkbox'
 import { useTranslation } from '@/lib/use-translation'
 import { localizePath } from '@/lib/i18n-routing'
 import { useAuthStore } from '@/lib/auth-store'
 import { useNotificationsStore } from '@/lib/notifications-store'
+import NewsletterSignupForm from '@/components/NewsletterSignupForm'
 
 type NewsletterProps = {
   compact?: boolean
@@ -21,45 +21,6 @@ export default function Newsletter({ compact = false, embedded = false, registra
   const isSubscribedToStoreNotifications = useNotificationsStore((state) => state.isSubscribed)
   const subscribeToStoreNotifications = useNotificationsStore((state) => state.subscribe)
   const addStoreNotification = useNotificationsStore((state) => state.addNotification)
-  const [email, setEmail] = useState('')
-  const [consent, setConsent] = useState(false)
-  const [error, setError] = useState('')
-  const [success, setSuccess] = useState(false)
-
-  function validateEmail(value: string) {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
-  }
-
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault()
-    setError('')
-    setSuccess(false)
-    if (!validateEmail(email)) {
-      setError(t('newsletter.invalidEmail'))
-      return
-    }
-    if (!consent) {
-      setError(t('newsletter.consentRequired'))
-      return
-    }
-    try {
-      const res = await fetch('/api/newsletter/subscribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, consent, lang: language }),
-      })
-      if (!res.ok) {
-        setError(t(res.status === 429 ? 'newsletter.rateLimited' : 'newsletter.error'))
-        return
-      }
-      setSuccess(true)
-      setEmail('')
-      setConsent(false)
-    } catch {
-      setError(t('newsletter.networkError'))
-    }
-  }
-
   const inner = (
     <div
       className={
@@ -100,35 +61,9 @@ export default function Newsletter({ compact = false, embedded = false, registra
               <Link href={localizePath('/auth/register', language)}>{t('newsletter.subscribe')}</Link>
             )}
           </Button>
-        ) : <>
-        <form onSubmit={onSubmit} className={`newsletter__form flex flex-col ${compact ? 'gap-2' : 'gap-3'}`}>
-          <div className="flex flex-col md:flex-row gap-2">
-            <input
-              className="newsletter__input rounded-md border px-3 py-2 flex-1"
-              placeholder={t('newsletter.placeholder')}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              aria-label={t('newsletter.emailAria')}
-            />
-            <Button type="submit">{t('newsletter.subscribe')}</Button>
-          </div>
-
-          <div className="newsletter__consent flex items-start gap-2">
-            <Checkbox
-              id="newsletter-consent"
-              checked={consent}
-              onCheckedChange={setConsent}
-            />
-            <label htmlFor="newsletter-consent" className={`newsletter__consent-label text-gray-600 ${compact ? 'text-xs' : 'text-sm'}`}>
-              {t('newsletter.consentPrefix')}
-              <Link href="/terms" className="underline">{t('newsletter.consentLinkLabel')}</Link>
-            </label>
-          </div>
-        </form>
-
-        {error && <div className="newsletter__error text-red-600 text-sm mt-2">{error}</div>}
-        {success && <div className="newsletter__success text-green-600 text-sm mt-2">{t('newsletter.checkEmail')}</div>}
-        </>}
+        ) : (
+          <NewsletterSignupForm source="footer" />
+        )}
       </div>
     </div>
   )

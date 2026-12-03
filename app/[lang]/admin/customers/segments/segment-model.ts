@@ -10,6 +10,20 @@ export interface CustomerRow extends Omit<ApiCustomerRow, 'segment'> {
 }
 
 export type BroadcastResult = { sent: number; failed: number; failedEmails: string[]; optedOut?: number; noConsent?: number };
+/** Broadcast audience: the selected segment tab, or a list of everyone with a marketing basis. */
+export type BroadcastAudienceChoice = 'segment' | 'marketing_all' | 'subscribers_no_account';
+/** Addresses of an audience and how many the broadcast may send to (lib/admin/broadcast-audience.ts). */
+export type BroadcastAudienceCount = { candidates: number; noBasis: number; optedOut: number; undeliverable: number; eligible: number };
+export type MarketingAudienceSummaryData = {
+    reachableTotal: number;
+    accountsWithConsent: number;
+    subscribers: number;
+    subscribersWithoutAccount: number;
+    pendingConfirmations: number;
+    excludedByOptOut: number;
+    optOuts: { admin: number; selfService: number; erasure: number };
+    audiences: Record<FilterTab | Exclude<BroadcastAudienceChoice, 'segment'>, BroadcastAudienceCount>;
+};
 export type SegmentAnalytics = {
     previousCounts: Record<Segment, number>;
     revenue: Record<Segment, number>;

@@ -4,7 +4,8 @@ import { requireAdmin } from "@/lib/server-auth"
 import { sendMarketingEmail } from '@/lib/marketing-suppression'
 import { getSiteUrl } from '@/lib/site-url'
 import { getMarketingConsentedSet, getMarketingOptedOutSet, marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
-import { CUSTOMER_SEGMENTS, getCustomerRecipients, type CustomerSegment } from '@/lib/admin/customer-segments'
+import { CUSTOMER_SEGMENTS, type CustomerSegment } from '@/lib/admin/customer-segments'
+import { BROADCAST_LISTS, broadcastAudienceKey, getBroadcastAudienceCount, getBroadcastRecipients, type BroadcastAudience, type BroadcastList } from '@/lib/admin/broadcast-audience'
 import { invitationBatchId } from '@/lib/invitation-dispatch'
 import { prepareAuditedDelivery, recordAuditedDelivery } from '@/lib/audited-delivery'
 
@@ -49,7 +50,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   try {
     const body = (await request.json()) as {
       recipients?: Recipient[]
-      audience?: { segment?: CustomerSegment }
+      audience?: { segment?: CustomerSegment; list?: BroadcastList }
       subject?: string
       body?: string
     }
@@ -62,24 +63,44 @@ export async function POST(request: NextRequest): Promise<Response> {
       return NextResponse.json({ error: 'unsubscribe_unavailable' }, { status: 503 })
     }
 
-    const requestedSegment = body.audience?.segment
-    if (requestedSegment && !CUSTOMER_SEGMENTS.includes(requestedSegment)) {
-      return NextResponse.json({ error: 'invalid_segment' }, { status: 400 })
-    }
-    const serverRecipients = body.audience
-      ? await getCustomerRecipients(requestedSegment, MAX_RECIPIENTS + 1)
-      : (Array.isArray(body.recipients) ? body.recipients : [])
-    const recipients = serverRecipients.filter(
-      (r) => r.email && EMAIL_RE.test(r.email)
-    )
     const subject = body.subject?.trim() ?? ''
     const bodyText = body.body?.trim() ?? ''
-
     if (!subject)           return NextResponse.json({ error: 'subject_required' }, { status: 400 })
     if (!bodyText)          return NextResponse.json({ error: 'body_required' },    { status: 400 })
+
+    if (body.audience !== undefined && (typeof body.audience !== 'object' || body.audience === null || Array.isArray(body.audience))) {
+      return NextResponse.json({ error: 'invalid_audience' }, { status: 400 })
+    }
+    const requestedSegment = body.audience?.segment
+    if (requestedSegment !== undefined && !CUSTOMER_SEGMENTS.includes(requestedSegment)) {
+      return NextResponse.json({ error: 'invalid_segment' }, { status: 400 })
+    }
+    const requestedList = body.audience?.list
+    if (requestedList !== undefined && (!BROADCAST_LISTS.includes(requestedList) || requestedSegment)) {
+      return NextResponse.json({ error: 'invalid_audience' }, { status: 400 })
+    }
+    const audience: BroadcastAudience | null = body.audience
+      ? (requestedList ? { list: requestedList } : { segment: requestedSegment })
+      : null
+    // An audience is selected on the server (lib/admin/broadcast-audience.ts): segment, then a
+    // marketing basis, then no opt-out, one per address, and only then the limit. A segment with
+    // thousands of order addresses but few with consent can be sent to.
+    const [serverRecipients, audienceCount] = audience
+      ? await Promise.all([getBroadcastRecipients(audience, MAX_RECIPIENTS + 1), getBroadcastAudienceCount(audience)])
+      : [Array.isArray(body.recipients) ? body.recipients : [], null]
+    // One email per address: several accounts or bases for the same address (consent and a
+    // newsletter sign-up, or the same address in different case) never mean two copies.
+    const seen = new Set<string>()
+    const recipients = serverRecipients.filter((r) => {
+      if (!r.email || !EMAIL_RE.test(r.email)) return false
+      const address = r.email.trim().toLowerCase()
+      if (seen.has(address)) return false
+      seen.add(address)
+      return true
+    })
     if (recipients.length === 0) return NextResponse.json({ error: 'no_recipients' }, { status: 400 })
     if (recipients.length > MAX_RECIPIENTS)
-      return NextResponse.json({ error: 'too_many_recipients', max: MAX_RECIPIENTS }, { status: 400 })
+      return NextResponse.json({ error: 'too_many_recipients', max: MAX_RECIPIENTS, eligible: audienceCount?.eligible ?? recipients.length }, { status: 400 })
 
     let sent = 0
     let failed = 0
@@ -90,6 +111,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     const baseUrl = getSiteUrl()
 
     // Honour prior opt-outs — never mail an address that unsubscribed (GDPR Art. 7(3)).
+    // For an audience these re-check the selection (a change meanwhile still applies).
     const optedOut = await getMarketingOptedOutSet(recipients.map((r) => r.email))
     const optedOutCount = recipients.filter((r) => optedOut.has(r.email.toLowerCase())).length
     // A broadcast is a marketing email: only addresses with marketing consent (account
@@ -103,14 +125,27 @@ export async function POST(request: NextRequest): Promise<Response> {
     const target = { entityType: 'broadcast', entityId: batchId }
     const claim = await prepareAuditedDelivery({
       request, actor, batchId, actions: BROADCAST_EVENTS, target,
-      after: {
-        channel: 'email',
-        audience: body.audience ? 'segment' : 'manual',
-        segment: body.audience ? (requestedSegment ?? 'all') : null,
-        recipients: recipients.length,
-        optedOut: optedOutCount,
-        noConsent: noConsentCount,
-      },
+      after: audience && audienceCount
+        ? {
+            channel: 'email',
+            audience: 'list' in audience ? 'list' : 'segment',
+            segment: 'list' in audience ? null : broadcastAudienceKey(audience),
+            list: 'list' in audience ? audience.list : null,
+            // Addresses of the audience and why the rest were left out (counts only).
+            candidates: audienceCount.candidates,
+            recipients: recipients.length,
+            optedOut: audienceCount.optedOut + optedOutCount,
+            noConsent: audienceCount.noBasis + noConsentCount,
+            undeliverable: audienceCount.undeliverable,
+          }
+        : {
+            channel: 'email',
+            audience: 'manual',
+            segment: null,
+            recipients: recipients.length,
+            optedOut: optedOutCount,
+            noConsent: noConsentCount,
+          },
       retryable: (result) => (result as BroadcastResult | null)?.sent === 0,
     })
     if (claim.kind === 'in_progress') return NextResponse.json({ error: 'in_progress' }, { status: 409 })

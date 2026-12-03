@@ -5,6 +5,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { COMPANY_CONTACT_LINES } from '@/data/company'
 import { resolveLocaleText } from '@/lib/locale-text'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import NewsletterSignupForm from '@/components/NewsletterSignupForm'
 
 type FooterPromo = { title: string; link: string }
 
@@ -70,6 +71,13 @@ export default function Footer({ initialPromo = null }: { initialPromo?: FooterP
                 </button>
               </li>
             </ul>
+          </div>
+
+          <div className="footer__section footer__newsletter w-full min-w-[260px] break-words sm:flex-[1.6] lg:max-w-[440px]">
+            <h2 className="footer__title font-semibold mb-1 text-foreground">{t('newsletter.footerTitle')}</h2>
+            <p className="footer__newsletter-text mb-2 text-sm text-gray-700 dark:text-gray-300">{t('newsletter.footerSubtitle')}</p>
+            <NewsletterSignupForm source="footer" />
+            <p className="footer__newsletter-note mt-1 text-xs text-gray-600 dark:text-gray-400">{t('newsletter.footerNote')}</p>
           </div>
         </div>
 

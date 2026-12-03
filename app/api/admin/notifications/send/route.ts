@@ -94,7 +94,14 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (attachmentAssets.reduce((sum, entry) => sum + entry.asset.size, 0) > 20 * 1024 * 1024) return NextResponse.json({ error: 'attachments_too_large' }, { status: 400 })
 
     const appRecipients = planned.filter((entry) => entry.plan.app).map((entry) => entry.u)
-    const emailRecipients = planned.filter((entry) => entry.plan.email).map((entry) => entry.u)
+    // One email per address, even if several accounts share it (e.g. in different case).
+    const emailAddresses = new Set<string>()
+    const emailRecipients = planned.filter((entry) => entry.plan.email).map((entry) => entry.u).filter((u) => {
+      const address = u.email.trim().toLowerCase()
+      if (emailAddresses.has(address)) return false
+      emailAddresses.add(address)
+      return true
+    })
     const now = new Date()
     if (appRecipients.length) await prisma.userNotification.createMany({ data: appRecipients.map((u) => ({ userId: u.id, type, title, message, link, attachments, channel: u.notificationChannel, createdAt: now })) })
     let emailsSent = 0; let emailsFailed = 0; let stoppedOptedOut = 0; let stoppedNoConsent = 0
@@ -121,6 +128,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     const result = {
       selected: userIds.length, ineligibleSkipped, appDelivered: appRecipients.length,
       emailsPlanned: counts.email, emailsSent, emailsFailed,
+      // Planned accounts sharing an address with another planned account: one email per address.
+      emailsSharedAddress: counts.email - emailRecipients.length,
       appExcluded: counts.appExcluded, emailExcluded: counts.emailExcluded,
       // Changed between planning and SMTP (a block or a withdrawal during the send).
       emailsStoppedAtSend: { opted_out: stoppedOptedOut, no_consent: stoppedNoConsent },

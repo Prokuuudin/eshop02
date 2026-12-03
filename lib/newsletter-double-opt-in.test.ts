@@ -193,6 +193,26 @@ describe('footer newsletter double opt-in', () => {
     expect(h.kv.has(OPT_OUT)).toBe(true)
   })
 
+  it('footer and blog sign-ups for one address are one record; the confirmed form and text version are kept as evidence', async () => {
+    await requestNewsletterSignup(EMAIL, h.clock.now, 'footer')
+    const blog = await requestNewsletterSignup(EMAIL.toUpperCase(), h.clock.now, 'blog')
+    if (blog.status !== 'confirmation_required') throw new Error('unexpected')
+    expect([...h.kv.keys()].filter((key) => key.startsWith('newsletter:pending:'))).toEqual([PENDING])
+
+    expect(await confirmNewsletterSignup(EMAIL, blog.token, h.clock.now)).toBe('confirmed')
+    expect(h.kv.get(SUBSCRIBER)!.value).toMatchObject({ method: 'double_opt_in', source: 'blog', textVersion: '2026-12-03' })
+    // A second sign-up later does not duplicate the subscriber: the address is already subscribed.
+    expect((await requestNewsletterSignup(EMAIL, h.clock.now, 'footer')).status).toBe('already_subscribed')
+  })
+
+  it('a request stored before the form was recorded confirms as a footer sign-up', async () => {
+    const token = await requestToken()
+    const stored = h.kv.get(PENDING)!.value as Record<string, unknown>
+    delete stored.source
+    expect(await confirmNewsletterSignup(EMAIL, token, h.clock.now)).toBe('confirmed')
+    expect(h.kv.get(SUBSCRIBER)!.value).toMatchObject({ source: 'footer' })
+  })
+
   it('cleanup removes only unconfirmed requests older than the link lifetime', async () => {
     await requestToken('old@example.test')
     h.kv.set(SUBSCRIBER, { value: { email: EMAIL, consentAt: '2026-01-01T00:00:00.000Z' }, updatedAt: new Date('2026-01-01T00:00:00.000Z') })

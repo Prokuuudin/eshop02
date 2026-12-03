@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 
-vi.mock('@/lib/newsletter-store', () => ({ requestNewsletterSignup: vi.fn(), gcExpiredNewsletterSignups: vi.fn() }))
+vi.mock('@/lib/newsletter-store', () => ({
+  requestNewsletterSignup: vi.fn(),
+  gcExpiredNewsletterSignups: vi.fn(),
+  newsletterSignupSource: (value: unknown) => (value === 'blog' ? 'blog' : 'footer'),
+}))
 vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: vi.fn(), gcRateLimitStore: vi.fn() }))
 vi.mock('@/lib/mailer', () => ({ sendEmail: vi.fn() }))
 vi.mock('@/lib/site-url', () => ({ getSiteUrl: vi.fn(() => 'https://shop.example') }))
@@ -77,13 +81,21 @@ describe('POST /api/newsletter/subscribe', () => {
 
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ ok: true, status: 'confirmation_sent' })
-    expect(requestNewsletterSignup).toHaveBeenCalledWith('a@b.com')
+    expect(requestNewsletterSignup).toHaveBeenCalledWith('a@b.com', expect.any(Date), 'footer')
     expect(sendEmail).toHaveBeenCalledTimes(1)
     const [to, subject, html] = vi.mocked(sendEmail).mock.calls[0]
     expect(to).toBe('a@b.com')
     expect(subject).toBe('Подтвердите подписку на новости — Hairshop Pro')
     expect(html).toContain(`https://shop.example/api/newsletter/confirm?email=a%40b.com&amp;token=${TOKEN}&amp;lang=ru`)
   })
+
+  it.each([['blog', 'blog'], ['footer', 'footer'], ['admin', 'footer'], [undefined, 'footer']] as const)(
+    'footer and blog share one sign-up; the form is recorded (source %s -> %s)',
+    async (source, stored) => {
+      await POST(makePost({ email: 'a@b.com', consent: true, source }))
+      expect(requestNewsletterSignup).toHaveBeenCalledWith('a@b.com', expect.any(Date), stored)
+    },
+  )
 
   it.each(['lv', 'en'])('writes the email in %s', async (lang) => {
     await POST(makePost({ email: 'a@b.com', consent: true, lang }))

@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import {
     EMPTY_ANALYTICS, getSegmentDescription, getSegmentLabel,
-    type BroadcastResult, type CustomerRow, type CustomerSort, type FilterTab,
+    type BroadcastAudienceChoice, type BroadcastResult, type CustomerRow,
+    type MarketingAudienceSummaryData, type CustomerSort, type FilterTab,
     type Segment, type SegmentAnalytics,
 } from './segment-model';
 
@@ -49,6 +50,21 @@ function useCustomerSegmentsPageState() {
     const [bTab, setBTab] = useState<'edit' | 'preview'>('edit');
     const [bSending, setBSending] = useState(false);
     const [bResult, setBResult] = useState<BroadcastResult | null>(null);
+    const [bAudience, setBAudience] = useState<BroadcastAudienceChoice>('segment');
+    const [audienceSummary, setAudienceSummary] = useState<MarketingAudienceSummaryData | null>(null);
+    const [audienceVersion, setAudienceVersion] = useState(0);
+
+    // Who a broadcast can reach, counted on the server by the rules the send uses. Read when the
+    // panel opens and after each send; no polling.
+    useEffect(() => {
+        if (!showBroadcast) return;
+        let cancelled = false;
+        fetch('/api/admin/marketing-audience')
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data: MarketingAudienceSummaryData | null) => { if (!cancelled && data) setAudienceSummary(data); })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [showBroadcast, audienceVersion]);
 
     useEffect(() => {
         const timeout = window.setTimeout(() => {
@@ -116,11 +132,11 @@ function useCustomerSegmentsPageState() {
     const sortMark = (column: CustomerSort) =>
         sort === column ? (direction === 'asc' ? ' ↑' : ' ↓') : '';
 
-    // Recipients for broadcast = current filter, no search constraint
-    const broadcastRecipientCount =
-        activeTab === 'all'
-            ? Object.values(counts).reduce((sum, value) => sum + value, 0)
-            : counts[activeTab];
+    // Recipients for broadcast = the chosen audience (segment tab without the search, or a list),
+    // after basis, opt-out and one-per-address: the number the server will send to.
+    const broadcastAudienceKey = bAudience === 'segment' ? activeTab : bAudience;
+    const broadcastAudienceCount = audienceSummary?.audiences[broadcastAudienceKey] ?? null;
+    const broadcastRecipientCount = broadcastAudienceCount?.eligible ?? 0;
 
     const tabs: FilterTab[] = ['all', 'vip', 'regular', 'new', 'inactive'];
 
@@ -135,7 +151,9 @@ function useCustomerSegmentsPageState() {
                 // A key per click: a technical retry is replayed, not sent twice.
                 headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
                 body: JSON.stringify({
-                    audience: { segment: activeTab === 'all' ? undefined : activeTab },
+                    audience: bAudience === 'segment'
+                        ? { segment: activeTab === 'all' ? undefined : activeTab }
+                        : { list: bAudience },
                     subject: bSubject,
                     body: bBody,
                 }),
@@ -147,6 +165,7 @@ function useCustomerSegmentsPageState() {
             setBResult({ sent: 0, failed: broadcastRecipientCount, failedEmails: [] });
         } finally {
             setBSending(false);
+            setAudienceVersion((v) => v + 1);
         }
     };
 
@@ -166,6 +185,7 @@ function useCustomerSegmentsPageState() {
         !bSending &&
         !!bSubject.trim() &&
         !!bBody.trim() &&
+        broadcastAudienceCount !== null &&
         broadcastRecipientCount > 0 &&
         broadcastRecipientCount <= 500;
 
@@ -218,6 +238,10 @@ function useCustomerSegmentsPageState() {
         changeSort,
         sortMark,
         broadcastRecipientCount,
+        broadcastAudienceCount,
+        bAudience,
+        setBAudience,
+        audienceSummary,
         tabs,
         sendBroadcast,
         sendButtonLabel,

@@ -3,8 +3,10 @@
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import ConfirmActionDialog from '@/components/ConfirmActionDialog';
-import { renderPreview } from './segment-model';
+import { renderPreview, type BroadcastAudienceChoice } from './segment-model';
+import { MarketingAudienceSummary } from './MarketingAudienceSummary';
 import type { useCustomerSegmentsPage } from './useCustomerSegmentsPage';
 
 type SegmentsState = ReturnType<typeof useCustomerSegmentsPage>;
@@ -14,7 +16,23 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
         l, segmentLabel, sampleVars, unsubscribeText, counts, activeTab, showBroadcast,
         setShowBroadcast, bSubject, setBSubject, bBody, setBBody, bTab, setBTab, bResult,
         setBResult, broadcastRecipientCount, sendBroadcast, sendButtonLabel, canSend,
+        bAudience, setBAudience, audienceSummary, broadcastAudienceCount,
     } = state;
+
+    const audienceLabel = (choice: BroadcastAudienceChoice): string => {
+        if (choice === 'marketing_all') {
+            return l('Все доступные подписчики рекламных писем', 'All available promotional email subscribers', 'Visi pieejamie reklāmas e-pastu abonenti');
+        }
+        if (choice === 'subscribers_no_account') {
+            return l('Подписчики без аккаунта', 'Subscribers without an account', 'Abonenti bez konta');
+        }
+        return activeTab === 'all'
+            ? l('Сегмент «Все клиенты»', 'Segment “All customers”', 'Segments “Visi klienti”')
+            : `${l('Сегмент', 'Segment', 'Segments')} «${segmentLabel(activeTab)}»`;
+    };
+    const audienceChoices: BroadcastAudienceChoice[] = ['segment', 'marketing_all', 'subscribers_no_account'];
+    const choiceCount = (choice: BroadcastAudienceChoice) =>
+        audienceSummary?.audiences[choice === 'segment' ? activeTab : choice] ?? null;
 
     if (!Object.values(counts).some(Boolean)) return null;
 
@@ -40,9 +58,9 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                             )}
                                         </span>
                                         <span className="rounded-full bg-primary/10 dark:bg-primary/40 px-2.5 py-0.5 text-xs font-medium text-primary dark:text-primary">
-                                            {broadcastRecipientCount}{' '}
+                                            {broadcastAudienceCount ? broadcastRecipientCount : '…'}{' '}
                                             {l('получателей', 'recipients', 'saņēmēji')}
-                                            {activeTab !== 'all' && ` · ${segmentLabel(activeTab)}`}
+                                            {` · ${audienceLabel(bAudience)}`}
                                         </span>
                                     </div>
                                     <span className="text-muted-foreground text-xs">
@@ -54,21 +72,60 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
 
                                 {showBroadcast && (
                                     <div className="border-t border-primary/10 dark:border-primary/40 px-5 py-4 space-y-4">
+                                        <MarketingAudienceSummary summary={audienceSummary} />
+                                        {/* Audience */}
+                                        <fieldset className="broadcast-audience space-y-2">
+                                            <legend className="mb-1 text-xs font-medium text-muted-foreground">
+                                                {l('Кому отправить', 'Send to', 'Kam sūtīt')}
+                                            </legend>
+                                            <RadioGroup
+                                                value={bAudience}
+                                                onValueChange={(value) => setBAudience(value as BroadcastAudienceChoice)}
+                                                className="grid gap-2"
+                                            >
+                                                {audienceChoices.map((choice) => {
+                                                    const count = choiceCount(choice);
+                                                    return (
+                                                        <label
+                                                            key={choice}
+                                                            htmlFor={`broadcast-audience-${choice}`}
+                                                            className="broadcast-audience__option flex cursor-pointer items-start gap-2 text-sm"
+                                                        >
+                                                            <RadioGroupItem id={`broadcast-audience-${choice}`} value={choice} className="mt-0.5" />
+                                                            <span>
+                                                                {audienceLabel(choice)}
+                                                                <span className="ml-1 text-xs text-muted-foreground">
+                                                                    {count
+                                                                        ? l(
+                                                                              `— получат ${count.eligible} из ${count.candidates}`,
+                                                                              `— ${count.eligible} of ${count.candidates} will get it`,
+                                                                              `— saņems ${count.eligible} no ${count.candidates}`
+                                                                          )
+                                                                        : '…'}
+                                                                </span>
+                                                            </span>
+                                                        </label>
+                                                    );
+                                                })}
+                                            </RadioGroup>
+                                            {bAudience === 'segment' && (
+                                                <p className="text-[11px] text-muted-foreground">
+                                                    {l(
+                                                        'Сегмент выбирается вкладкой выше.',
+                                                        'The segment is the tab selected above.',
+                                                        'Segmentu izvēlas ar cilni augstāk.'
+                                                    )}
+                                                </p>
+                                            )}
+                                        </fieldset>
                                         {/* Recipients info */}
                                         <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
                                             <span>
                                                 {l('Получатели:', 'Recipients:', 'Saņēmēji:')}{' '}
                                                 <strong className="text-foreground">
-                                                    {broadcastRecipientCount}
+                                                    {broadcastAudienceCount ? broadcastRecipientCount : '…'}
                                                 </strong>
-                                                {activeTab !== 'all' &&
-                                                    ` · ${segmentLabel(activeTab)}`}
-                                                {activeTab === 'all' &&
-                                                    l(
-                                                        ' (все клиенты)',
-                                                        ' (all customers)',
-                                                        ' (visi klienti)'
-                                                    )}
+                                                {` · ${audienceLabel(bAudience)}`}
                                             </span>
                                             <span className="text-muted-foreground">·</span>
                                             <span>
@@ -201,9 +258,9 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                                     'Apstipriniet izsūtni'
                                                 )}
                                                 description={l(
-                                                    `Отправить письмо клиентам сегмента (${broadcastRecipientCount})? Получат только клиенты с согласием на рекламу и без отписки. Это действие нельзя отменить.`,
-                                                    `Send the email to the segment (${broadcastRecipientCount})? Only clients with marketing consent and no opt-out receive it. This cannot be undone.`,
-                                                    `Nosūtīt e-pastu segmenta klientiem (${broadcastRecipientCount})? To saņems tikai klienti ar piekrišanu reklāmai un bez atteikuma. Šo darbību nevar atsaukt.`
+                                                    `Отправить письмо: ${audienceLabel(bAudience)} (${broadcastRecipientCount})? Получат только адреса с согласием на рекламу или подтверждённой подпиской и без отписки. Это действие нельзя отменить.`,
+                                                    `Send the email: ${audienceLabel(bAudience)} (${broadcastRecipientCount})? Only addresses with marketing consent or a confirmed sign-up and no opt-out receive it. This cannot be undone.`,
+                                                    `Nosūtīt e-pastu: ${audienceLabel(bAudience)} (${broadcastRecipientCount})? To saņems tikai adreses ar piekrišanu reklāmai vai apstiprinātu abonementu un bez atteikuma. Šo darbību nevar atsaukt.`
                                                 )}
                                                 confirmLabel={l('Отправить', 'Send', 'Nosūtīt')}
                                                 cancelLabel={l('Отмена', 'Cancel', 'Atcelt')}
@@ -228,17 +285,17 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                             ) : null}
                                             <span className="text-xs text-muted-foreground">
                                                 {l(
-                                                    'Письмо получат только клиенты с согласием на рекламу (или подпиской на новости) и без отписки; остальные будут пропущены.',
-                                                    'Only clients with marketing consent (or a newsletter sign-up) and no opt-out receive it; the rest are skipped.',
-                                                    'E-pastu saņems tikai klienti ar piekrišanu reklāmai (vai jaunumu abonementu) un bez atteikuma; pārējie tiks izlaisti.'
+                                                    'Письмо получат только адреса с согласием на рекламу (или подтверждённой подпиской) и без отписки, по одному письму на адрес.',
+                                                    'Only addresses with marketing consent (or a confirmed sign-up) and no opt-out receive it, one email per address.',
+                                                    'E-pastu saņems tikai adreses ar piekrišanu reklāmai (vai apstiprinātu abonementu) un bez atteikuma, viena vēstule katrai adresei.'
                                                 )}
                                             </span>
                                             {broadcastRecipientCount > 500 && (
                                                 <span className="text-xs text-amber-700 dark:text-amber-400">
                                                     {l(
-                                                        'В одной рассылке допустимо не более 500 получателей. Выберите более узкий сегмент.',
-                                                        'A broadcast can have at most 500 recipients. Select a narrower segment.',
-                                                        'Vienā izsūtnē drīkst būt ne vairāk kā 500 saņēmēju. Izvēlieties šaurāku segmentu.'
+                                                        'В одной рассылке допустимо не более 500 получателей. Выберите более узкую аудиторию.',
+                                                        'A broadcast can have at most 500 recipients. Select a narrower audience.',
+                                                        'Vienā izsūtnē drīkst būt ne vairāk kā 500 saņēmēju. Izvēlieties šaurāku auditoriju.'
                                                     )}
                                                 </span>
                                             )}

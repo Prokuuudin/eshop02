@@ -76,7 +76,8 @@ def _inside(child: str, parent: str) -> bool:
 
 def load_config(path: str) -> Config:
     try:
-        with open(path, encoding='utf-8') as fh:
+        # utf-8-sig: Windows PowerShell 5.1 (Set-Content -Encoding utf8) and old Notepad write a BOM.
+        with open(path, encoding='utf-8-sig') as fh:
             raw = json.load(fh)
     except (OSError, ValueError) as e:
         raise ConfigError('cannot read config %s: %s' % (path, e))

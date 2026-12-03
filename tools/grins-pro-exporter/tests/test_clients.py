@@ -8,7 +8,7 @@ from datetime import date
 
 from grins_pro_exporter import __main__ as cli
 from grins_pro_exporter import clients, runner
-from grins_pro_exporter.config import ConfigError, parse_config
+from grins_pro_exporter.config import ConfigError, load_config, parse_config
 from grins_pro_exporter.credentials import Credential
 from grins_pro_exporter.paradox import ParadoxError
 from grins_pro_exporter.preflight import parse_xml_no_dtd
@@ -132,6 +132,12 @@ class ConfigTests(ClientsBase):
     def test_clients_job_requires_run_files_layout(self):
         with self.assertRaises(ConfigError):
             self.cfg(publish={'host': 'h', 'remoteDir': '/c', 'credentialTarget': 't', 'layout': 'fixed'})
+
+    def test_config_file_with_bom_loads(self):
+        path = os.path.join(self.tmp.name, 'bom.json')
+        with open(path, 'w', encoding='utf-8-sig') as fh:
+            json.dump(self.raw, fh)
+        self.assertEqual(load_config(path).job, 'clients')
 
     def test_client_thresholds_validated(self):
         with self.assertRaises(ConfigError):

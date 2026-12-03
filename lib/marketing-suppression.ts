@@ -56,6 +56,16 @@ function str(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 
+/**
+ * Read-only: normalized e-mails whose suppression comes from a GDPR erasure. The GrinS client sync
+ * uses it so it never recreates an account for an erased person; it cannot change the list.
+ */
+export async function erasureSuppressedEmails(query: <T>(sql: string, params?: unknown[]) => Promise<T[]>): Promise<Set<string>> {
+  const rows = await query<{ key: string; source: string | null }>(
+    `SELECT key, value->>'source' AS source FROM "KeyValueSetting" WHERE starts_with(key, $1)`, [MARKETING_SUPPRESSION_PREFIX])
+  return new Set(rows.filter(r => r.source === 'erasure').map(r => normalizeMarketingEmail(r.key.slice(MARKETING_SUPPRESSION_PREFIX.length))))
+}
+
 /** Tolerant read: any stored row means "suppressed", even a malformed one (fail-safe direction). */
 export function parseMarketingSuppression(key: string, value: unknown): MarketingSuppression {
   const v = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>

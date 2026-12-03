@@ -1,0 +1,36 @@
+{
+  "job": "clients",
+  "mode": "shadow",
+  "source": { "dbPath": "C:\Grins\Sklad\DB" },
+  "paths": {
+    "workDir": "C:\GrinsProExporter\clients\work",
+    "outputDir": "C:\GrinsProExporter\clients\out",
+    "logDir": "C:\GrinsProExporter\clients\logs",
+    "stateDir": "C:\GrinsProExporter\clients\state"
+  },
+  "snapshot": {
+    "maxAttempts": 3,
+    "pauseBetweenCopiesSeconds": 5,
+    "retryDelaySeconds": 60,
+    "keepRuns": 1
+  },
+  "keepOutputs": 3,
+  "clientsPreflight": {
+    "minClients": 10000,
+    "maxDropRatio": 0.05,
+    "maxGrowthRatio": 0.10
+  },
+  "publish": {
+    "label": "clients",
+    "host": "ftps.example.invalid",
+    "port": 21,
+    "remoteDir": "/hairshop-pro-clients",
+    "layout": "run-files",
+    "keepRemoteRuns": 3,
+    "credentialTarget": "GrinsProExporter/ftps",
+    "caFile": null,
+    "timeoutSeconds": 60,
+    "requireRemoteSize": true
+  },
+  "alerts": { "type": "none" }
+}

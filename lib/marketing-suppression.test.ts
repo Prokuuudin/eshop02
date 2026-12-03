@@ -67,6 +67,7 @@ import { prisma } from '@/lib/prisma'
 import {
   addMarketingSuppression,
   carryMarketingSuppression,
+  erasureSuppressedEmails,
   getMarketingSuppressions,
   isMarketingSuppressed,
   marketingSuppressionKey,
@@ -213,6 +214,13 @@ describe('suppressedUserIds on real SQL (PGlite)', () => {
     expect((await suppressedUserIds(sqlDb)).sort()).toEqual(['u1', 'u2'])
     expect(await suppressedUserIds(sqlDb, ['u2', 'u3'])).toEqual(['u2'])
     expect(await suppressedUserIds(sqlDb, [])).toEqual([])
+  })
+
+  it('erasureSuppressedEmails lists only erasure-sourced addresses, normalized', async () => {
+    await pg.query(`INSERT INTO "KeyValueSetting" VALUES ($1, '{"source":"erasure"}'), ($2, '{"source":"unsubscribe"}')`,
+      [marketingSuppressionKey('Gone@Example.lv'), marketingSuppressionKey('left@example.lv')])
+    const query = <T,>(sql: string, params?: unknown[]) => pg.query(sql, params).then(r => r.rows as T[])
+    expect([...(await erasureSuppressedEmails(query))]).toEqual(['gone@example.lv'])
   })
 
   it('a re-imported (deleted and recreated) client with the same address is still blocked', async () => {

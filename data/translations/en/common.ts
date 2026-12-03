@@ -623,7 +623,7 @@ const enCommon: Record<string, string> = {
   'marketingOffer.region': 'Subscription offer',
   'marketingOffer.success': 'Done! You are subscribed to Hairshop Pro offers.',
   'marketingOffer.error': 'Could not subscribe. Please try again.',
-  'marketingOffer.blocked': 'You can\'t subscribe here right now. Mailing settings are in your account.',
+  'marketingOffer.blocked': 'You can\'t subscribe here right now. You can manage your email preferences in your account.',
 }
 
 export default enCommon

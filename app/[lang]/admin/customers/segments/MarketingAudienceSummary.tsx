@@ -2,50 +2,28 @@
 
 import React from 'react';
 import { useAdminLocale } from '@/lib/use-admin-locale';
-
-type Summary = {
-    reachableTotal: number;
-    accountsWithConsent: number;
-    broadcastAll: number;
-    broadcastSegmentSize: number;
-    subscribers: number;
-    subscribersWithoutAccount: number;
-    subscribersUnreached: number;
-    pendingConfirmations: number;
-    excludedByOptOut: number;
-    optOuts: { admin: number; selfService: number; erasure: number };
-};
+import type { MarketingAudienceSummaryData } from './segment-model';
 
 /**
  * Promotional email audience at a glance (unique addresses, counted by the same rules as the
- * sends: lib/admin/marketing-audience.ts). Read-only: consent is never set from here.
+ * sends: lib/admin/marketing-audience.ts, lib/admin/broadcast-audience.ts). Read-only: consent
+ * is never set from here.
  */
-export function MarketingAudienceSummary(): React.ReactElement | null {
+export function MarketingAudienceSummary({ summary }: { summary: MarketingAudienceSummaryData | null }): React.ReactElement | null {
     const { l } = useAdminLocale();
-    const [summary, setSummary] = React.useState<Summary | null>(null);
-
-    React.useEffect(() => {
-        let cancelled = false;
-        fetch('/api/admin/marketing-audience')
-            .then((res) => (res.ok ? res.json() : null))
-            .then((data: Summary | null) => { if (!cancelled && data) setSummary(data); })
-            .catch(() => {});
-        return () => { cancelled = true; };
-    }, []);
 
     if (!summary) return null;
 
+    const all = summary.audiences.all;
     const items: Array<{ label: string; value: number; hint?: string }> = [
         { label: l('Есть основание для рекламных писем', 'Valid basis for promotional email', 'Ir pamats reklāmas e-pastiem'), value: summary.reachableTotal, hint: l('уникальные адреса', 'unique addresses', 'unikālas adreses') },
         { label: l('Клиенты с согласием', 'Customers with consent', 'Klienti ar piekrišanu'), value: summary.accountsWithConsent, hint: l('promo-уведомления', 'promo notifications', 'promo paziņojumi') },
         {
-            label: l('С согласием в «Все клиенты»', 'With consent in “All customers”', 'Ar piekrišanu “Visi klienti”'),
-            value: summary.broadcastAll,
-            hint: summary.broadcastSegmentSize > 500
-                ? l(`в сегменте ${summary.broadcastSegmentSize} адресов > 500: рассылка на «Все клиенты» недоступна`, `segment has ${summary.broadcastSegmentSize} addresses > 500: “All customers” broadcast unavailable`, `segmentā ${summary.broadcastSegmentSize} adreses > 500: izsūtne “Visi klienti” nav pieejama`)
-                : l('получат письмо', 'will get the email', 'saņems e-pastu'),
+            label: l('Получат письмо из «Все клиенты»', 'Will get it from “All customers”', 'Saņems no “Visi klienti”'),
+            value: all.eligible,
+            hint: l(`из ${all.candidates} адресов сегмента`, `of ${all.candidates} segment addresses`, `no ${all.candidates} segmenta adresēm`),
         },
-        { label: l('Подписчики без аккаунта', 'Subscribers without account', 'Abonenti bez konta'), value: summary.subscribersWithoutAccount, hint: summary.subscribersUnreached > 0 ? l(`не охвачены рассылками: ${summary.subscribersUnreached}`, `not reached by any send: ${summary.subscribersUnreached}`, `neaptver neviena izsūtne: ${summary.subscribersUnreached}`) : undefined },
+        { label: l('Подписчики без аккаунта', 'Subscribers without account', 'Abonenti bez konta'), value: summary.subscribersWithoutAccount, hint: l(`всего подписчиков ${summary.subscribers}`, `${summary.subscribers} subscribers in total`, `kopā abonentu: ${summary.subscribers}`) },
         { label: l('Ждут подтверждения', 'Awaiting confirmation', 'Gaida apstiprinājumu'), value: summary.pendingConfirmations, hint: l('не в аудитории', 'not in the audience', 'nav auditorijā') },
         { label: l('Исключены opt-out', 'Excluded by opt-out', 'Izslēgti (opt-out)'), value: summary.excludedByOptOut, hint: l(`список: админ ${summary.optOuts.admin}, сами ${summary.optOuts.selfService}, удаление ${summary.optOuts.erasure}`, `list: admin ${summary.optOuts.admin}, self ${summary.optOuts.selfService}, erasure ${summary.optOuts.erasure}`, `saraksts: admin ${summary.optOuts.admin}, paši ${summary.optOuts.selfService}, dzēšana ${summary.optOuts.erasure}`) },
     ];

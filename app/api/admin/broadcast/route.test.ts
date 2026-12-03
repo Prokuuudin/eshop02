@@ -28,7 +28,13 @@ vi.mock('@/lib/newsletter-store', () => ({
 }))
 vi.mock('@/lib/admin/customer-segments', () => ({
   CUSTOMER_SEGMENTS: ['vip', 'regular', 'new', 'inactive'],
-  getCustomerRecipients: vi.fn(),
+}))
+// The SQL of the audience is covered on a real database (tests/integration/broadcast-audience-postgres).
+vi.mock('@/lib/admin/broadcast-audience', () => ({
+  BROADCAST_LISTS: ['marketing_all', 'subscribers_no_account'],
+  broadcastAudienceKey: (a: { segment?: string; list?: string }) => a.list ?? a.segment ?? 'all',
+  getBroadcastRecipients: vi.fn(),
+  getBroadcastAudienceCount: vi.fn(),
 }))
 vi.mock('@/lib/prisma', () => ({
   prisma: {
@@ -61,7 +67,7 @@ import { sendEmail } from '@/lib/mailer'
 import { getMarketingConsentedSet, getMarketingOptedOutSet, marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
 import { requireAdmin } from '@/lib/server-auth'
 import { POST } from './route'
-import { getCustomerRecipients } from '@/lib/admin/customer-segments'
+import { getBroadcastAudienceCount, getBroadcastRecipients } from '@/lib/admin/broadcast-audience'
 
 type Recipient = { email: string; firstName: string; lastName: string }
 
@@ -95,7 +101,8 @@ beforeEach(() => {
   // Everyone consented unless a test says otherwise.
   vi.mocked(getMarketingConsentedSet).mockImplementation(async (emails: string[]) => new Set(emails.map((e) => e.trim().toLowerCase())))
   vi.mocked(sendEmail).mockResolvedValue(undefined)
-  vi.mocked(getCustomerRecipients).mockResolvedValue([])
+  vi.mocked(getBroadcastRecipients).mockResolvedValue([])
+  vi.mocked(getBroadcastAudienceCount).mockResolvedValue({ candidates: 0, noBasis: 0, optedOut: 0, undeliverable: 0, eligible: 0 })
   vi.mocked(marketingUnsubAvailable).mockReturnValue(true)
 })
 
@@ -148,10 +155,10 @@ describe('POST /api/admin/broadcast email lifecycle', () => {
   })
 
   it('resolves a segment audience on the server instead of trusting browser-supplied recipients', async () => {
-    vi.mocked(getCustomerRecipients).mockResolvedValue([{ email: 'vip@test.com', firstName: 'V', lastName: 'IP' }])
+    vi.mocked(getBroadcastRecipients).mockResolvedValue([{ email: 'vip@test.com', firstName: 'V', lastName: 'IP' }])
     const res = await send({ audience: { segment: 'vip' }, recipients: [{ email: 'attacker@test.com', firstName: '', lastName: '' }], subject: 'Hi', body: 'Text' })
     expect(res.status).toBe(200)
-    expect(getCustomerRecipients).toHaveBeenCalledWith('vip', 501)
+    expect(getBroadcastRecipients).toHaveBeenCalledWith({ segment: 'vip' }, 501)
     expect(sendEmail).toHaveBeenCalledWith('vip@test.com', expect.anything(), expect.anything(), expect.anything())
     expect(sendEmail).not.toHaveBeenCalledWith('attacker@test.com', expect.anything(), expect.anything(), expect.anything())
   })
@@ -208,9 +215,67 @@ describe('POST /api/admin/broadcast — audit', () => {
   })
 
   it('records the segment name for a server-resolved audience', async () => {
-    vi.mocked(getCustomerRecipients).mockResolvedValue([{ email: 'vip@test.com', firstName: 'V', lastName: 'IP' }])
+    vi.mocked(getBroadcastRecipients).mockResolvedValue([{ email: 'vip@test.com', firstName: 'V', lastName: 'IP' }])
+    vi.mocked(getBroadcastAudienceCount).mockResolvedValue({ candidates: 2034, noBasis: 2030, optedOut: 3, undeliverable: 0, eligible: 1 })
     await send({ audience: {}, subject: 'Hi', body: 'Text' })
-    expect(h.audits[0].after).toMatchObject({ audience: 'segment', segment: 'all', recipients: 1 })
+    expect(getBroadcastRecipients).toHaveBeenCalledWith({ segment: undefined }, 501)
+    expect(h.audits[0].after).toEqual({
+      channel: 'email', audience: 'segment', segment: 'all', list: null,
+      candidates: 2034, recipients: 1, optedOut: 3, noConsent: 2030, undeliverable: 0,
+    })
+  })
+
+  it('sends to a subscriber list selected on the server', async () => {
+    vi.mocked(getBroadcastRecipients).mockResolvedValue([{ email: 'guest@test.com', firstName: '', lastName: '' }])
+    vi.mocked(getBroadcastAudienceCount).mockResolvedValue({ candidates: 1, noBasis: 0, optedOut: 0, undeliverable: 0, eligible: 1 })
+    const res = await send({ audience: { list: 'subscribers_no_account' }, subject: 'Hi', body: 'Text' })
+    expect(res.status).toBe(200)
+    expect(getBroadcastRecipients).toHaveBeenCalledWith({ list: 'subscribers_no_account' }, 501)
+    expect(sendEmail).toHaveBeenCalledWith('guest@test.com', expect.anything(), expect.anything(), expect.anything())
+    expect(h.audits[0].after).toMatchObject({ audience: 'list', segment: null, list: 'subscribers_no_account', recipients: 1 })
+  })
+
+  it.each([
+    ['unknown list', { list: 'everyone' }],
+    ['list and segment together', { list: 'marketing_all', segment: 'vip' }],
+    ['not an object', 'everyone'],
+    ['an array', []],
+  ])('rejects an invalid audience (%s) before reading recipients', async (_name, audience) => {
+    const res = await send({ audience, subject: 'Hi', body: 'Text' })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('invalid_audience')
+    expect(getBroadcastRecipients).not.toHaveBeenCalled()
+  })
+
+  it.each([['empty', ''], ['number', 0], ['boolean', false]])('rejects a %s segment', async (_name, segment) => {
+    const res = await send({ audience: { segment }, subject: 'Hi', body: 'Text' })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('invalid_segment')
+    expect(getBroadcastRecipients).not.toHaveBeenCalled()
+  })
+
+  it('refuses more than 500 eligible recipients of an audience without sending', async () => {
+    vi.mocked(getBroadcastRecipients).mockResolvedValue(Array.from({ length: 501 }, (_, i) => ({ email: `s${i}@test.com`, firstName: '', lastName: '' })))
+    vi.mocked(getBroadcastAudienceCount).mockResolvedValue({ candidates: 700, noBasis: 150, optedOut: 0, undeliverable: 0, eligible: 550 })
+    const res = await send({ audience: { list: 'marketing_all' }, subject: 'Hi', body: 'Text' })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'too_many_recipients', max: 500, eligible: 550 })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(h.audits).toHaveLength(0)
+  })
+
+  it('still re-checks consent and opt-out right before sending to a server-selected audience', async () => {
+    vi.mocked(getBroadcastRecipients).mockResolvedValue([
+      { email: 'kept@test.com', firstName: '', lastName: '' },
+      { email: 'unsubscribed-meanwhile@test.com', firstName: '', lastName: '' },
+      { email: 'withdrew-meanwhile@test.com', firstName: '', lastName: '' },
+    ])
+    vi.mocked(getMarketingOptedOutSet).mockResolvedValue(new Set(['unsubscribed-meanwhile@test.com']))
+    vi.mocked(getMarketingConsentedSet).mockResolvedValue(new Set(['kept@test.com', 'unsubscribed-meanwhile@test.com']))
+    const res = await send({ audience: { list: 'marketing_all' }, subject: 'Hi', body: 'Text' })
+    expect(await res.json()).toMatchObject({ sent: 1, skipped: 2, optedOut: 1, noConsent: 1 })
+    expect(sendEmail).toHaveBeenCalledTimes(1)
+    expect(sendEmail).toHaveBeenCalledWith('kept@test.com', expect.anything(), expect.anything(), expect.anything())
   })
 
   it('refuses with 503 before claiming the send when NEWSLETTER_UNSUB_SECRET is missing', async () => {

@@ -67,8 +67,9 @@ export interface CustomerQuery {
   direction: SortDirection
 }
 
-const aggregation = Prisma.sql`
-  WITH aggregated AS (
+/** Order addresses with their segment (CTEs `aggregated`, `customers`); also used by broadcast-audience. */
+export const customerSegmentCtes = Prisma.sql`
+  aggregated AS (
     SELECT lower(trim(o.email)) AS "normalizedEmail",
       (array_agg(trim(o.email) ORDER BY o."createdAt" DESC))[1] AS email,
       (array_agg(o."firstName" ORDER BY o."createdAt" DESC))[1] AS "orderFirstName",
@@ -90,6 +91,8 @@ const aggregation = Prisma.sql`
     FROM aggregated a
     LEFT JOIN "User" u ON lower(trim(u.email)) = a."normalizedEmail"
   )`
+
+const aggregation = Prisma.sql`WITH ${customerSegmentCtes}`
 
 const orderBySql = (sort: CustomerSort, direction: SortDirection): Prisma.Sql => {
   const dir = direction === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`
@@ -176,9 +179,4 @@ export async function getCustomerPage(query: CustomerQuery): Promise<CustomerPag
       becameVip: Number(analytics.becameVip), becameInactive: Number(analytics.becameInactive), comparisonDays: 30,
     },
   }
-}
-
-export async function getCustomerRecipients(segment?: CustomerSegment, limit = 501) {
-  const page = await getCustomerPage({ page: 1, pageSize: limit, segment, sort: 'email', direction: 'asc' })
-  return page.customers.map(({ email, firstName, lastName }) => ({ email, firstName, lastName }))
 }

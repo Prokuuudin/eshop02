@@ -606,7 +606,7 @@ const ruCommon: Record<string, string> = {
   'stores.jelgava.phone': '+37120125353',
   'newsletter.footerTitle': 'Будьте в курсе выгодных предложений',
   'newsletter.footerSubtitle': 'Подпишитесь и получайте информацию об акциях, новинках и специальных предложениях Hairshop Pro.',
-  'newsletter.footerNote': 'Подписка не даёт профессиональной карты, доступа к профессиональным ценам и права оформлять заказы.',
+  'newsletter.footerNote': 'Подписка не даёт профессиональной карты, доступа к профессиональным ценам или права оформлять заказы.',
   'newsletter.submit': 'Подписаться',
   'marketingOffer.modalTitle': 'Не пропускайте выгодные предложения!',
   'marketingOffer.modalText': 'Получайте информацию о специальных ценах для мастеров, акциях, новинках и эксклюзивных предложениях Hairshop Pro.',
@@ -623,7 +623,7 @@ const ruCommon: Record<string, string> = {
   'marketingOffer.region': 'Предложение подписки',
   'marketingOffer.success': 'Готово! Вы подписаны на предложения Hairshop Pro.',
   'marketingOffer.error': 'Не удалось оформить подписку. Попробуйте ещё раз.',
-  'marketingOffer.blocked': 'Здесь подписку сейчас оформить нельзя. Настройки рассылок — в личном кабинете.',
+  'marketingOffer.blocked': 'Сейчас здесь подписку оформить нельзя. Управлять рассылками можно в личном кабинете.',
 }
 
 export default ruCommon

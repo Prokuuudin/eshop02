@@ -22,7 +22,7 @@
 
 ```powershell
 $Root     = '<папка установленного экспортёра>'          # например C:\GrinsProExporter
-$Src      = '<папка с tools\grins-pro-exporter из ветки>' # копия из репозитория (feat/grins-client-sync)
+$Src      = '<папка tools\grins-pro-exporter из main>'    # main e00b0103 или новее (версия 1.2.0)
 $GrinsDb  = '<папка таблиц GrinS>'                         # та же, что source.dbPath товарного конфига
 $Python   = 'C:\Program Files\Python313\python.exe'
 function Save-Json($obj, $path) { [IO.File]::WriteAllText($path, ($obj | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false)) }

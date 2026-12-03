@@ -1,7 +1,8 @@
 // Daily GrinS -> Hairshop Pro client sync (Plesk Scheduled Task). See docs/tasks/grins-client-sync.md.
 //
-//   npx tsx scripts/sync-grins-clients.ts --scheduled   writes only when GRINS_CLIENTS_SYNC_ENABLED=true
-//   npx tsx scripts/sync-grins-clients.ts --dry-run     READ ONLY transaction: prints counts, writes nothing
+//   npm run sync:clients:scheduled   writes only when GRINS_CLIENTS_SYNC_ENABLED=true
+//   npm run sync:clients:dry-run     READ ONLY transaction: prints counts, writes nothing
+// (node --conditions=react-server --import tsx: the marketing suppression module is server-only)
 //
 // Exit codes: 0 completed / skipped / disabled / dry run ok; 1 halted or failed (operator e-mailed).
 // Output is aggregate only: no names, e-mails or phones are printed.
@@ -9,6 +10,7 @@ import { config } from 'dotenv'
 import { randomBytes, randomUUID } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { readFtpsRunFilesSnapshot } from '@/lib/sync/ftps-client'
+import { erasureSuppressedEmails } from '@/lib/marketing-suppression'
 import { sendClientSyncAlert } from '@/lib/sync/grins-clients/alert'
 import { prismaClientSyncTransaction } from '@/lib/sync/grins-clients/prisma-transaction'
 import { runGrinsClientSync } from '@/lib/sync/grins-clients/run'
@@ -30,6 +32,7 @@ async function main(): Promise<number> {
         onRetry: (retry) => console.log(JSON.stringify({ event: 'grins_client_ftps_retry', ...retry })),
       }),
       transaction: prismaClientSyncTransaction(prisma),
+      loadErasureEmails: (tx) => erasureSuppressedEmails(tx.query),
       hashPassword: () => bcrypt.hash(randomBytes(32).toString('hex'), 12),
       newId: () => randomUUID(),
       sendAlert: (alert) => sendClientSyncAlert(alert),

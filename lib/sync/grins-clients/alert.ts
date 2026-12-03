@@ -30,7 +30,7 @@ export async function sendClientSyncAlert(
     `Client export: ${alert.sourceRunId ?? '(not read)'}`,
     `Reason: ${alert.reason}`,
     '',
-    'Nothing from this run was written: Hairshop Pro client accounts are unchanged.',
+    'The run is rolled back as a whole, so it should have written nothing; the status in the admin panel confirms it.',
     'Details: admin panel -> Import -> GrinS client sync. The next scheduled run retries automatically.',
   ]
   const html = `<pre style="font-family:monospace;white-space:pre-wrap">${escapeHtml(lines.join('\n'))}</pre>`

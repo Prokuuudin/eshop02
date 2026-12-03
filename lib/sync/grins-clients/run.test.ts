@@ -34,6 +34,7 @@ function deps(over: Partial<ClientSyncDeps> = {}): ClientSyncDeps {
       const sql: SqlTx = { query: async <T,>(text: string, params: unknown[] = []) => (await tx.query<T>(text, params)).rows }
       return fn(sql)
     }),
+    loadErasureEmails: async () => new Set(['erased-person@example.invalid']),
     hashPassword: async () => 'bcrypt-test-hash',
     newId: () => `new-${++ids}`,
     sendAlert: async (alert) => { alerts.push(alert); return 'sent' },
@@ -177,6 +178,17 @@ describe('runGrinsClientSync', () => {
     expect((await users()).length).toBe(2)
     expect(await kv(STATE_KEY)).toBeUndefined()
     expect(alerts).toEqual([])
+  })
+
+  it('reads the erased e-mails in the run transaction and accepts an inactive revocation registry without cards', async () => {
+    await db.exec(`INSERT INTO "KeyValueSetting" (key, value, "updatedAt") VALUES ('revoked-client-cards:v1', '{"active":false}', now())`)
+    source = snapshot([...baseRows(), row('30', { email: 'erased-person@example.invalid' })], T0)
+    const seen: SqlTx[] = []
+    const out = await runGrinsClientSync(deps({ loadErasureEmails: async (tx) => { seen.push(tx); return new Set(['erased-person@example.invalid']) } }))
+    expect(out).toMatchObject({ status: 'completed', exitCode: 0 })
+    expect(seen).toHaveLength(1)
+    expect(out.run?.counts).toMatchObject({ created: 10, skipped: { 'new: e-mail erased (GDPR) in Pro': 1 } })
+    expect((await users()).some(u => u.email === 'erased-person@example.invalid')).toBe(false)
   })
 
   it('skips without writing while another run holds the lock', async () => {

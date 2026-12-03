@@ -67,6 +67,8 @@ export interface ClientSyncDeps {
   readRunFiles: () => Promise<RunFilesSnapshot>
   /** Runs fn in one database transaction; readOnly = SET TRANSACTION READ ONLY first. */
   transaction: <T>(fn: (tx: SqlTx) => Promise<T>, options: { readOnly: boolean }) => Promise<T>
+  /** Normalized e-mails erased under GDPR (marketing suppression module, read-only), same transaction. */
+  loadErasureEmails: (tx: SqlTx) => Promise<ReadonlySet<string>>
   /** bcrypt hash of a random, never disclosed secret (created accounts activate via e-mail). */
   hashPassword: () => Promise<string>
   newId: () => string
@@ -145,7 +147,7 @@ export async function runGrinsClientSync(deps: ClientSyncDeps, options: { dryRun
       if (last?.grinsRows && rows.length < last.grinsRows * (1 - limits.maxRowDropRatio)) {
         throw new ClientSyncHalt(`GrinS clients dropped from ${last.grinsRows} to ${rows.length} (limit ${limits.maxRowDropRatio * 100}%)`)
       }
-      const plan = buildClientPlan(rows, await loadProState(tx))
+      const plan = buildClientPlan(rows, await loadProState(tx, await deps.loadErasureEmails(tx)))
       const over = [
         plan.creates.length > limits.maxCreates && `${plan.creates.length} new accounts (limit ${limits.maxCreates})`,
         plan.phoneFills.length > limits.maxPhoneFills && `${plan.phoneFills.length} phone fills (limit ${limits.maxPhoneFills})`,

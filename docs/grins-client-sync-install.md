@@ -132,12 +132,20 @@ schtasks /Create /TN "GrinsProClientExporter" /SC DAILY /ST 19:30 /RU <DOMAIN\у
 
 ## 3. Включение (после разрешения владельца по итогам dry-run)
 
+0. Рекомендуется до включения (отдельное разрешение владельца): проверить пишущий путь на
+   **временной ветке Neon** от production (TTL 7 дней): локально `DATABASE_URL` = строка ветки,
+   `GRINS_CLIENTS_SYNC_ENABLED=true`, `GRINS_CLIENTS_ALERT_EMAIL`/`SYNC_ALERT_EMAIL` и `SMTP_*` не
+   задавать (письма не уходят), FTPS — те же учётные данные только на чтение. Ожидается
+   `status: completed` со счётчиками как в dry-run, повтор — `skipped`. Это единственная проверка
+   advisory lock / `LOCK TABLE` / `SET LOCAL` через Neon-адаптер Prisma (локально проверено
+   на PostgreSQL 17, но не на Neon). После проверки ветку удалить.
 1. В `.env.local`: `GRINS_CLIENTS_SYNC_ENABLED=true`.
 2. Первый запуск вручную: `cmd /c "cd /d <APP_ROOT> && npm run sync:clients:scheduled"` →
    `status: completed`. Админка → «База клиентов» → панель «Синхронизация клиентов GrinS».
 3. Задача Plesk (Scheduled Tasks → Run a command): ежедневно в 20:30 по Риге (час после
    экспортёра; проверить часовой пояс cron сервера), таймаут 30 минут,
-   `cmd /c "cd /d <APP_ROOT> && npx tsx scripts/sync-grins-clients.ts --scheduled"`.
+   `cmd /c "cd /d <APP_ROOT> && npm run sync:clients:scheduled"` (не `npx tsx …` напрямую: скрипту
+   нужен `node --conditions=react-server`, это зашито в npm-скрипт).
    Коды выхода: `0` — выполнено / пропущено / выключено; `1` — остановлено или ошибка
    (письмо на `GRINS_CLIENTS_ALERT_EMAIL`).
 

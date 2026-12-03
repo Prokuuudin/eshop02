@@ -36,6 +36,9 @@ export interface ProUser {
   teamRole: string | null
   companyId: string | null
   mustChangePassword: boolean
+  /** Set by GDPR erasure (lib/user-erasure.ts); either one marks the row as erased. */
+  cardRecoveryEmailHash?: string | null
+  cardRecoveryPhoneHash?: string | null
   sessions: number
   inviteAccepted: boolean
   inviteActive: boolean
@@ -124,7 +127,8 @@ export function nameRelation(a: string | null, b: string | null): 'n/a' | 'same'
   return inter ? 'partial' : 'different'
 }
 
-const isErased = (u: ProUser) => lowerTrim(u.email).endsWith('@deleted.invalid')
+// Same test as the account merge (lib/admin-account-merge.ts): the anonymized e-mail or a recovery hash.
+const isErased = (u: ProUser) => lowerTrim(u.email).endsWith('@deleted.invalid') || Boolean(u.cardRecoveryEmailHash) || Boolean(u.cardRecoveryPhoneHash)
 const isActivated = (u: ProUser) => !u.mustChangePassword || u.inviteAccepted || u.sessions > 0
 export const isDormant = (u: ProUser): boolean => u.platformRole === 'customer' && !u.superAdmin && !u.teamRole && !u.companyId
   && !isErased(u) && !isActivated(u)
@@ -240,7 +244,8 @@ export function buildClientPlan(rows: readonly GrinsClientRow[], pro: ProState):
   }
   const grinsCards = new Set(cardCount.keys())
   for (const [card, u] of byCard) {
-    if (!grinsCards.has(card) && !isErased(u)) rv('PRO_CARD_NOT_IN_GRINS', card, u, pro.revokedCards.has(card) ? 'revoked' : '')
+    // A revoked card is already decided; listing it would keep it in the conflicts forever.
+    if (!grinsCards.has(card) && !isErased(u) && !pro.revokedCards.has(card)) rv('PRO_CARD_NOT_IN_GRINS', card, u)
   }
 
   const ops = { creates: creates.sort(byCardNumber), phoneFills: phoneFills.sort(byCardNumber), nameFixes: nameFixes.sort(byCardNumber) }

@@ -63,6 +63,7 @@ describe('marketing email goes through the suppression check', () => {
       'app/api/notifications/send-email/route.ts', // a signed-in user mails themselves
       'lib/order-admin-notification.ts', // staff order notification (outbox)
       'lib/sync/sync-alert.ts', // staff sync alert
+      'lib/sync/grins-clients/alert.ts', // staff alert: GrinS client sync halted/failed
     ])
     // A new sender must be classified here: marketing → sendMarketingEmail, service → this list.
     expect(callers.filter((file) => !known.has(file))).toEqual([])

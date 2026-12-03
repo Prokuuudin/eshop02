@@ -62,6 +62,11 @@ describe('buildClientPlan: new cards', () => {
     ])
   })
 
+  it('does not list a revoked Pro card as missing from GrinS (already decided, would never resolve)', () => {
+    const p = buildClientPlan([row('1')], pro([user('u-old', { cardNumber: '998' }), user('u-gone', { cardNumber: '997' })], { revokedCards: new Set(['998']) }))
+    expect(categories(p)).toEqual(['PRO_CARD_NOT_IN_GRINS:997'])
+  })
+
   it('reports duplicate GrinS cards and creates nothing for them', () => {
     const p = buildClientPlan([row('7'), row('007', { npp: '2', email: 'other@example.invalid' })], pro())
     expect(p.creates).toEqual([])
@@ -94,8 +99,9 @@ describe('buildClientPlan: existing cards', () => {
 
   it('never refills an erased (GDPR) account, staff or company members', () => {
     const rows = [row('21', { name: 'Anna Bērziņa', phone: '29000001' })]
-    expect(buildClientPlan(rows, pro([dormant({ email: 'anon-u1@deleted.invalid', name: null })])).skipped)
-      .toEqual({ 'pro: erased account (GDPR) - never refilled': 1 })
+    for (const over of [{ email: 'anon-u1@deleted.invalid', name: null }, { cardRecoveryEmailHash: 'h' }, { cardRecoveryPhoneHash: 'h' }]) {
+      expect(buildClientPlan(rows, pro([dormant(over)])).skipped).toEqual({ 'pro: erased account (GDPR) - never refilled': 1 })
+    }
     for (const over of [{ superAdmin: true }, { teamRole: 'owner' }, { companyId: 'c1' }, { platformRole: 'admin' }]) {
       const p = buildClientPlan(rows, pro([dormant(over)]))
       expect([p.phoneFills, p.nameFixes]).toEqual([[], []])

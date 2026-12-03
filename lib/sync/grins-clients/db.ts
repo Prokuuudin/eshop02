@@ -41,9 +41,13 @@ export async function writeKv(tx: SqlTx, key: string, value: unknown): Promise<v
   )
 }
 
-export async function loadProState(tx: SqlTx): Promise<ProState> {
+/**
+ * Current Pro state for the planner. erasureEmails: normalized e-mails erased under GDPR, read by
+ * the marketing suppression module (the only code allowed to touch that list; read-only here).
+ */
+export async function loadProState(tx: SqlTx, erasureEmails: ReadonlySet<string>): Promise<ProState> {
   const users = await tx.query<ProUser>(`SELECT u.id, u.email, u.name, u.phone, u."cardNumber", u."platformRole", u."superAdmin",
-      u."teamRole", u."companyId", u."mustChangePassword",
+      u."teamRole", u."companyId", u."mustChangePassword", u."cardRecoveryEmailHash", u."cardRecoveryPhoneHash",
       (SELECT count(*) FROM "Session" s WHERE s."userId" = u.id)::int AS sessions,
       coalesce((SELECT bool_or(t."acceptedAt" IS NOT NULL) FROM "InvitationToken" t WHERE t."userId" = u.id), false) AS "inviteAccepted",
       coalesce((SELECT bool_or(t.status = 'sent' AND t."acceptedAt" IS NULL AND t."expiresAt" > now())
@@ -53,17 +57,16 @@ export async function loadProState(tx: SqlTx): Promise<ProState> {
   const revokedCards = new Set<string>()
   for (const row of await tx.query<{ key: string; value: unknown }>('SELECT key, value FROM "KeyValueSetting" WHERE key = ANY($1::text[])', [REVOKED_KEYS])) {
     const v = parseJson(row.value) as { active?: unknown; cards?: unknown } | null
+    // An inactive batch registry may have no cards at all (lib/revoked-card-policy.ts accepts that).
+    if (row.key === 'revoked-client-cards:v1' && v && typeof v === 'object' && v.active === false) continue
     if (!v || typeof v !== 'object' || !v.cards || typeof v.cards !== 'object') throw new Error(`unreadable registry ${row.key}`)
-    if (row.key === 'revoked-client-cards:v1' && v.active === false) continue
     for (const card of Object.keys(v.cards)) revokedCards.add(normalizeCardNumber(card))
   }
-  const erasure = await tx.query<{ email: string }>(`SELECT substr(key, length('marketing:optout:') + 1) AS email FROM "KeyValueSetting"
-    WHERE key LIKE 'marketing:optout:%' AND value->>'source' = 'erasure'`)
   return {
     users,
     companyCards: companies.map(c => c.cardNumber!).filter(Boolean),
     revokedCards,
-    erasureEmails: new Set(erasure.map(r => r.email.trim().toLowerCase())),
+    erasureEmails,
   }
 }
 

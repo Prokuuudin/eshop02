@@ -198,6 +198,28 @@ describe('createServerOrder — server-side id generation', () => {
     })
   })
 
+  it('rejects a staff manual sale when a marked variant child has no valid live parent link', async () => {
+    queryRawMock.mockResolvedValue([{ max: 1042n }])
+    const tx = makeTx()
+    tx.product.findMany
+      .mockResolvedValueOnce([{
+        id: 'p1', stock: 10, externalId: null, grinsStock: null,
+        technicalSpecs: { __variantParentId: 'parent-1' },
+      }])
+      .mockResolvedValueOnce([{
+        id: 'parent-1', isActive: false, isDeleted: false,
+        technicalSpecs: { __variantGroupsJson: JSON.stringify([{
+          name: 'Shade', required: true, options: [{ value: 'One', productId: 'p1' }],
+        }]) },
+      }])
+    transactionMock.mockImplementation(async (fn) => fn(tx))
+
+    await expect(createServerOrder(ORDER, undefined, { staffPricedSale: true }))
+      .rejects.toMatchObject({ name: 'InsufficientStockError', items: ['p1'] })
+    expect(tx.product.updateMany).not.toHaveBeenCalled()
+    expect(tx.orderNotificationOutbox.create).not.toHaveBeenCalled()
+  })
+
   it.each(['checkout', 'admin', 'api_v1'] as const)(
     'enqueues the admin notification with source %s in the order transaction',
     async (source) => {

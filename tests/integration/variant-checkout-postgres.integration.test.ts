@@ -181,6 +181,19 @@ suite('variant-linked checkout on isolated PostgreSQL', () => {
     expect(await stockOf(ids.c2)).toEqual({ stock: 8, grinsStock: 10 })
   })
 
+  it('rejects a staff manual sale when the child link is no longer valid', async () => {
+    const ids = await seed()
+    const ordersBefore = await prisma.order.count()
+    await prisma.product.update({ where: { id: ids.parent }, data: { isActive: false } })
+
+    await expect(staffSale([{ id: ids.c1, quantity: 1 }]))
+      .rejects.toMatchObject({ name: 'InsufficientStockError', items: [ids.c1] })
+
+    expect(await prisma.order.count()).toBe(ordersBefore)
+    expect(await allocationsOf([ids.parent, ids.c1, ids.c2])).toEqual([])
+    expect(await stockOf(ids.c1)).toEqual({ stock: 10, grinsStock: 10 })
+  })
+
   const heldOn = async (ids: string[]) => {
     const rows = await prisma.stockAllocation.findMany({ where: { productId: { in: ids }, status: { in: ['reserved', 'committed'] } }, select: { productId: true, quantity: true } })
     return rows.reduce<Record<string, number>>((sum, row) => ({ ...sum, [row.productId]: (sum[row.productId] ?? 0) + row.quantity }), {})
@@ -204,17 +217,21 @@ suite('variant-linked checkout on isolated PostgreSQL', () => {
     expect(await stockOf(ids.parent)).toEqual({ stock: 10, grinsStock: 10 })
   })
 
-  it('keeps an ordered shade editable by staff after it was unlinked from its parent', async () => {
+  it('rejects increasing an unlinked shade during a staff edit but still permits releasing its existing hold', async () => {
     const ids = await seed()
     const order = await checkout([{ id: ids.c1, quantity: 2 }])
-    // Unlink (what a parent save without this option writes): the parent drops it, the child loses its mark.
+    // Break the forward half of the link while retaining the marker. The accepted unlink race
+    // does not change the rule for a later reservation attempt through the manager path.
     await prisma.product.update({ where: { id: ids.parent }, data: { technicalSpecs: { __variantGroupsJson: JSON.stringify([{
       name: 'Shade', required: true, options: [{ value: 'Shade 2', productId: ids.c2 }],
     }]) } } })
-    await prisma.product.update({ where: { id: ids.c1 }, data: { technicalSpecs: {} } })
 
-    await editQuantity(order.id, ids.c1, 4)
-    expect(await heldOn([ids.parent, ids.c1, ids.c2])).toEqual({ [ids.c1]: 4 })
+    await expect(editQuantity(order.id, ids.c1, 4))
+      .rejects.toMatchObject({ name: 'AdminOrderUpdateError', code: 'insufficient_stock' })
+    expect(await heldOn([ids.parent, ids.c1, ids.c2])).toEqual({ [ids.c1]: 2 })
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: order.id }, select: { items: true } })).items)
+      .toEqual([expect.objectContaining({ id: ids.c1, quantity: 2 })])
+
     await editQuantity(order.id, ids.c1, 1)
     expect(await heldOn([ids.parent, ids.c1, ids.c2])).toEqual({ [ids.c1]: 1 })
     expect(await stockOf(ids.c1)).toEqual({ stock: 9, grinsStock: 10 })

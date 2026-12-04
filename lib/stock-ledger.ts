@@ -4,7 +4,7 @@ import type { ExtendedTransactionClient } from '@/lib/prisma'
 import type { ServerOrderItem } from '@/lib/orders-data-types'
 import { PURCHASABLE_PRODUCT_WHERE } from '@/lib/product-sellability'
 import { stockLedgerFlags } from './stock-ledger-config'
-import { asSpecs, isVariantParent } from '@/lib/product-variants'
+import { asSpecs, getVariantParentId, isValidVariantLink, isVariantParent } from '@/lib/product-variants'
 
 export const ACTIVE_ALLOCATION_STATUSES = ['reserved', 'committed', 'awaiting_grins_sync'] as const
 export const MUTABLE_ALLOCATION_STATUSES = ['reserved', 'committed'] as const
@@ -103,10 +103,26 @@ export async function tryHoldOrderStock(tx: Tx, input: HoldOrderStockInput): Pro
     where: { id: { in: ids }, ...sellability },
     select: { id: true, stock: true, externalId: true, grinsStock: true, technicalSpecs: true },
   })
-  // A variant parent (its group links stock products) is never held on any path (checkout,
-  // staff sale, order edit, reopen, late payment): it is reported like an unavailable product.
+  const parentIds = [...new Set(available.flatMap((row) =>
+    getVariantParentId({ technicalSpecs: asSpecs(row.technicalSpecs) }) ?? []))]
+  const parents = parentIds.length === 0 ? [] : await tx.product.findMany({
+    where: { id: { in: parentIds } },
+    select: { id: true, isActive: true, isDeleted: true, technicalSpecs: true },
+  })
+  const parentById = new Map(parents.map((parent) => [parent.id, parent]))
+  // A variant parent is never held, and a marked child must still have a valid live link.
+  // This is the common reservation boundary for checkout, staff sales, order edits, reopen
+  // and late payment. The parent is deliberately not locked: unlink-vs-checkout remains the
+  // accepted residual race, while every successful hold still targets the real child row.
   const byId = new Map(available
-    .filter((row) => !isVariantParent({ technicalSpecs: asSpecs(row.technicalSpecs) }))
+    .filter((row) => {
+      const specs = asSpecs(row.technicalSpecs)
+      if (isVariantParent({ technicalSpecs: specs })) return false
+      const parentId = getVariantParentId({ technicalSpecs: specs })
+      if (parentId === undefined) return true
+      const parent = parentById.get(parentId)
+      return !!parent && isValidVariantLink(parent, row)
+    })
     .map((row) => [row.id, row]))
   const insufficient = ids.filter((id) => (byId.get(id)?.stock ?? -1) < quantities.get(id)!)
   if (insufficient.length > 0) return { held: false, insufficientProductIds: insufficient }

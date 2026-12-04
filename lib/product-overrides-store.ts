@@ -29,6 +29,7 @@ import {
     type StorefrontCardRow,
     type StorefrontFilterIndexRow,
 } from '@/lib/product-storefront-rows';
+import { asSpecs, getLinkedChildIds, getVariantGroups, isValidVariantLink } from '@/lib/product-variants';
 
 export type ProductOverride = Partial<Omit<Product, 'id'>>;
 
@@ -75,23 +76,121 @@ async function normalizeMergedRows(
     return attachCampaignOffersFromDb(prisma, merged, campaigns);
 }
 
+type VariantSummaryOptions = { withOffers: boolean; summarize?: boolean };
+
 async function normalizeStorefrontRows(
     rows: StorefrontProductRow[],
     overrides?: Record<string, ProductOverride>,
+    options: VariantSummaryOptions = { withOffers: false },
 ): Promise<Product[]> {
-    return toStorefrontProducts(await normalizeMergedRows(rows, overrides));
+    const merged = await normalizeMergedRows(rows, overrides);
+    return toStorefrontProducts(options.summarize === false ? merged : await attachVariantSummary(merged, rows, options, overrides));
 }
 
 async function normalizeStorefrontCardRows(
     rows: StorefrontCardRow[],
     existingOverrides?: Record<string, ProductOverride>,
+    options: VariantSummaryOptions = { withOffers: false },
 ): Promise<Product[]> {
     const [overrides, campaigns] = await Promise.all([
         existingOverrides ?? getProductOverrides().catch(() => ({})),
         readPromoCampaigns(prisma),
     ]);
-    const products = rows.map(mapStorefrontCardRow);
-    return toStorefrontProducts(await attachCampaignOffersFromDb(prisma, mergeProductsWithOverrides(products, overrides), campaigns));
+    const products = await attachCampaignOffersFromDb(prisma, mergeProductsWithOverrides(rows.map(mapStorefrontCardRow), overrides), campaigns);
+    return toStorefrontProducts(options.summarize === false ? products : await attachVariantSummary(products, rows, options, overrides));
+}
+
+/**
+ * Ids of every linked variant child (a product carrying its parent's mark). Children are
+ * sold and shown only through their parent, so storefront lists, search and the sitemap
+ * leave them out — by the mark alone: a switched-off or archived parent keeps them hidden.
+ */
+export const getVariantChildIds = cache(async (): Promise<string[]> => {
+    const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM "Product" WHERE "isDeleted" = false AND jsonb_exists("technicalSpecs", '__variantParentId')`;
+    return rows.map((row) => row.id);
+});
+
+/** STOREFRONT_WHERE for lists: linked variant children are never listed on their own. */
+export async function getStorefrontListWhere(): Promise<Prisma.ProductWhereInput> {
+    const childIds = await getVariantChildIds();
+    return childIds.length ? { ...STOREFRONT_WHERE, NOT: { id: { in: childIds } } } : STOREFRONT_WHERE;
+}
+
+/** A DB row the product was read from; parent rows lacking a state were read under STOREFRONT_WHERE. */
+export type VariantLinkRow = { id: string; technicalSpecs: unknown; isActive?: boolean; isDeleted?: boolean };
+
+/**
+ * Storefront summary of variant parents (link rules: lowest price and summed stock of the
+ * sellable children; no own old price, tiers, codes or campaign badges of the parent).
+ * `products` are merged but not yet storefront-normalized; links are read from `rows`, the
+ * DB rows they came from, never from a CMS override. Children are normalized exactly like
+ * any storefront product, so campaign offers and priceUnavailable follow the same rules.
+ * Child rows are read only when the page holds a parent. `withOffers` also returns the
+ * children (option order) as `variantOffers`, for the product page.
+ */
+export async function attachVariantSummary(
+    products: Product[],
+    rows: readonly VariantLinkRow[],
+    options: { withOffers: boolean },
+    overrides?: Record<string, ProductOverride>,
+): Promise<Product[]> {
+    const parents = new Map<string, { link: VariantLinkRow & { isActive: boolean; isDeleted: boolean }; childIds: string[] }>();
+    for (const row of rows) {
+        const childIds = getLinkedChildIds(getVariantGroups({ technicalSpecs: asSpecs(row.technicalSpecs) }));
+        if (!childIds.length || parents.has(row.id)) continue;
+        parents.set(row.id, {
+            link: { id: row.id, technicalSpecs: row.technicalSpecs, isActive: row.isActive ?? true, isDeleted: row.isDeleted ?? false },
+            childIds,
+        });
+    }
+    if (!parents.size) return products;
+
+    const childIds = [...new Set([...parents.values()].flatMap((parent) => parent.childIds))];
+    const where = { id: { in: childIds }, ...STOREFRONT_WHERE };
+    const childRows: VariantLinkRow[] = [];
+    const normalizedChildren = options.withOffers
+        ? await prisma.product.findMany({ where, select: STOREFRONT_PRODUCT_SELECT }).then((found) => {
+            childRows.push(...found);
+            return normalizeStorefrontRows(found, overrides, { withOffers: false, summarize: false });
+        })
+        : await prisma.product.findMany({ where, select: STOREFRONT_CARD_SELECT }).then((found) => {
+            childRows.push(...found);
+            return normalizeStorefrontCardRows(found, overrides, { withOffers: false, summarize: false });
+        });
+    const childRowById = new Map(childRows.map((row) => [row.id, row]));
+    const childById = new Map(normalizedChildren.map((child) => [child.id, child]));
+
+    return products.map((product) => {
+        const parent = parents.get(product.id);
+        if (!parent) return product;
+        const offers = parent.childIds.flatMap((id) => {
+            const row = childRowById.get(id);
+            const child = childById.get(id);
+            return row && child && isValidVariantLink(parent.link, row) ? [child] : [];
+        });
+        return summarizeVariantParent(product, offers, options.withOffers);
+    });
+}
+
+function summarizeVariantParent(parent: Product, offers: Product[], withOffers: boolean): Product {
+    const {
+        sku: _sku, barcode: _barcode, oldPrice: _oldPrice, bulkPricingTiers: _tiers, priceUnavailable: _unavailable,
+        campaignOffers: _campaignOffers, secondItemOffers: _secondItemOffers, variantOffers: _offers, ...rest
+    } = parent;
+    const sellable = offers.filter((offer) => !offer.priceUnavailable);
+    // The parent shows the cheapest sellable shade, with that shade's campaign offers.
+    const cheapest = sellable.reduce<Product | undefined>((min, offer) => (!min || offer.price < min.price ? offer : min), undefined);
+    const summary: Product = cheapest
+        ? {
+            ...rest,
+            price: cheapest.price,
+            stock: sellable.reduce((sum, offer) => sum + offer.stock, 0),
+            ...(cheapest.campaignOffers ? { campaignOffers: cheapest.campaignOffers } : {}),
+            ...(cheapest.secondItemOffers ? { secondItemOffers: cheapest.secondItemOffers } : {}),
+        }
+        : { ...rest, priceUnavailable: true, stock: 0 };
+    return withOffers ? { ...summary, variantOffers: offers } : summary;
 }
 
 function normalizeStorefrontFilterIndexRows(
@@ -157,7 +256,13 @@ export async function getDbProductsPaginated(opts: {
             ],
         } : {}),
     };
-    const overrides = await getProductOverrides().catch(() => ({}));
+    // The cart refresh (`ids`) must still resolve linked variant children; lists never show them.
+    const [overrides, childIds] = await Promise.all([
+        getProductOverrides().catch(() => ({})),
+        opts.ids ? Promise.resolve([]) : getVariantChildIds(),
+    ]);
+    if (childIds.length) where.NOT = { id: { in: childIds } };
+    const hiddenChildIds = new Set(childIds);
     const relevantOverrideFields = new Set<string>();
     if (opts.category) relevantOverrideFields.add('category');
     if (opts.brandNames) relevantOverrideFields.add('brand');
@@ -184,6 +289,7 @@ export async function getDbProductsPaginated(opts: {
         const query = search?.toLocaleLowerCase();
         const filtered = normalizeStorefrontFilterIndexRows(indexRows, overrides).filter((product) => {
             if (opts.ids && !opts.ids.includes(product.id)) return false;
+            if (hiddenChildIds.has(product.id)) return false;
             if (opts.category && product.category !== opts.category) return false;
             if (opts.brandNames && !opts.brandNames.includes(product.brand)) return false;
             if (opts.minPrice !== undefined && !(product.price >= opts.minPrice)) return false;
@@ -254,7 +360,7 @@ export const getMergedProductById = cache(async (productId: string): Promise<Pro
         select: STOREFRONT_PRODUCT_SELECT,
     });
     if (!row) return null;
-    return (await normalizeStorefrontRows([row]))[0] ?? null;
+    return (await normalizeStorefrontRows([row], undefined, { withOffers: true }))[0] ?? null;
 });
 
 /** Bounded batch lookup. Result order follows `ids`, not database order. */
@@ -262,7 +368,7 @@ export async function getMergedProductsByIds(ids: string[]): Promise<Product[]> 
     const boundedIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))].slice(0, 100);
     if (!boundedIds.length) return [];
     const rows = await prisma.product.findMany({
-        where: { id: { in: boundedIds }, ...STOREFRONT_WHERE },
+        where: { id: { in: boundedIds }, ...await getStorefrontListWhere() },
         select: STOREFRONT_CARD_SELECT,
     });
     const products = await normalizeStorefrontCardRows(rows);
@@ -274,17 +380,18 @@ export async function getRelatedStorefrontProducts(product: Product, take = 4): 
     const explicit = await getMergedProductsByIds(product.relatedProductIds ?? []);
     if (explicit.length) return explicit.filter((candidate) => candidate.id !== product.id).slice(0, take);
 
+    const listWhere = await getStorefrontListWhere();
     const groups = await Promise.all([
         prisma.product.findMany({
-            where: { ...STOREFRONT_WHERE, id: { not: product.id }, brand: product.brand, category: product.category },
+            where: { ...listWhere, id: { not: product.id }, brand: product.brand, category: product.category },
             orderBy: { createdAt: 'desc' }, take, select: STOREFRONT_CARD_SELECT,
         }),
         prisma.product.findMany({
-            where: { ...STOREFRONT_WHERE, id: { not: product.id }, brand: product.brand, category: { not: product.category } },
+            where: { ...listWhere, id: { not: product.id }, brand: product.brand, category: { not: product.category } },
             orderBy: { createdAt: 'desc' }, take, select: STOREFRONT_CARD_SELECT,
         }),
         prisma.product.findMany({
-            where: { ...STOREFRONT_WHERE, id: { not: product.id }, category: product.category, brand: { not: product.brand } },
+            where: { ...listWhere, id: { not: product.id }, category: product.category, brand: { not: product.brand } },
             orderBy: { createdAt: 'desc' }, take, select: STOREFRONT_CARD_SELECT,
         }),
     ]);
@@ -305,7 +412,7 @@ export async function getBoughtTogetherStorefrontProducts(
 /** Whole-catalog row count is intentional: facets need it, but heavy columns never leave Neon. */
 export const getStorefrontFacetProducts = cache(async (): Promise<Product[]> => {
     const [rows, overrides, campaigns] = await Promise.all([
-        prisma.product.findMany({ where: STOREFRONT_WHERE, orderBy: { createdAt: 'desc' }, select: STOREFRONT_FACET_SELECT }),
+        getStorefrontListWhere().then((where) => prisma.product.findMany({ where, orderBy: { createdAt: 'desc' }, select: STOREFRONT_FACET_SELECT })),
         getProductOverrides().catch(() => ({})),
         readPromoCampaigns(prisma),
     ]);
@@ -329,7 +436,7 @@ export async function getStorefrontBrandNames(): Promise<string[]> {
 
 export async function getPublicProductSitemapRows(): Promise<Array<{ id: string; updatedAt: Date }>> {
     return prisma.product.findMany({
-        where: STOREFRONT_WHERE,
+        where: await getStorefrontListWhere(),
         orderBy: { id: 'asc' },
         select: { id: true, updatedAt: true },
     });

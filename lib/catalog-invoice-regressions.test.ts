@@ -7,6 +7,8 @@ const db = vi.hoisted(() => ({ findMany: vi.fn(), count: vi.fn(), settings: vi.f
 vi.mock('@/lib/prisma', () => ({ prisma: {
   product: { findMany: db.findMany, count: db.count },
   keyValueSetting: { findUnique: db.settings },
+  // Linked variant child ids (getVariantChildIds): none in these fixtures.
+  $queryRaw: async () => [],
 } }))
 import { getCatalogFacets, getInitialCatalogProducts } from './initial-catalog-products'
 import { getInvoiceProductTitlesByIds, type ProductOverride } from './product-overrides-store'

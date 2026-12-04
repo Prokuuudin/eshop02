@@ -8,7 +8,7 @@ import { getBrandsConfigFromStore } from '@/lib/brands-server-store'
 import { brandSlug } from '@/lib/brand-slug'
 import { readBannersData, type Banner } from '@/lib/banners-server-store'
 import { sanitizeStoredLink } from '@/lib/safe-link'
-import { getProductOverrides, mapDbToProduct, mergeProductsWithOverrides } from '@/lib/product-overrides-store'
+import { attachVariantSummary, getProductOverrides, getVariantChildIds, mapDbToProduct, mergeProductsWithOverrides } from '@/lib/product-overrides-store'
 import { mapStorefrontCardRow, STOREFRONT_CARD_SELECT } from '@/lib/product-storefront-rows'
 import { getProductSubcategory } from '@/lib/product-overrides-mapping'
 import type { Product } from '@/data/products'
@@ -84,15 +84,18 @@ const loadBestsellers = unstable_cache(async (campaigns: PromoCampaign[]): Promi
   `
   const ids = rows.map((row) => row.product_id)
   if (!ids.length) return []
+  // Linked variant children sell through their parent and are never listed on their own.
+  const childIds = await getVariantChildIds()
   const products = await prisma.product.findMany({
-    where: { id: { in: ids }, isActive: true, image: { not: null } },
+    where: { id: { in: ids }, isActive: true, image: { not: null }, ...(childIds.length ? { NOT: { id: { in: childIds } } } : {}) },
   })
   const byId = new Map(products.map((product) => [product.id, product]))
-  const mapped = ids.flatMap((id) => {
+  const picked = ids.flatMap((id) => {
     const product = byId.get(id)
-    return product ? [mapDbToProduct(product)] : []
+    return product ? [product] : []
   }).slice(0, 16)
-  return toStorefrontProducts(await attachCampaignOffersFromDb(prisma, mapped, campaigns))
+  const withOffers = await attachCampaignOffersFromDb(prisma, picked.map(mapDbToProduct), campaigns)
+  return toStorefrontProducts(await attachVariantSummary(withOffers, picked, { withOffers: false }))
 }, ['storefront-bestsellers-v4'], { revalidate: 600, tags: [STOREFRONT_CACHE_TAGS.bestsellers] })
 
 export async function getCachedBestsellers(): Promise<Product[]> {
@@ -102,16 +105,18 @@ export async function getCachedBestsellers(): Promise<Product[]> {
 const loadSaleProducts = unstable_cache(async (campaigns: PromoCampaign[]): Promise<Product[]> => {
   // Apply the same overrides as the catalog before checking discounts and stock.
   // SQL price/stock/campaign filters would miss products changed by an override.
+  const childIds = await getVariantChildIds()
   const [rows, overrides] = await Promise.all([
     prisma.product.findMany({
-      where: { isActive: true, isDeleted: false },
+      where: { isActive: true, isDeleted: false, ...(childIds.length ? { NOT: { id: { in: childIds } } } : {}) },
       orderBy: { id: 'asc' },
       select: STOREFRONT_CARD_SELECT,
     }),
     getProductOverrides(),
   ])
   const products = mergeProductsWithOverrides(rows.map(mapStorefrontCardRow), overrides)
-  return toStorefrontProducts(await attachCampaignOffersFromDb(prisma, products, campaigns))
+  const withOffers = await attachCampaignOffersFromDb(prisma, products, campaigns)
+  return toStorefrontProducts(await attachVariantSummary(withOffers, rows, { withOffers: false }, overrides))
     .filter((product) => !product.priceUnavailable && product.stock > 0 && (
       product.campaignOffers?.length || product.badges?.includes('sale')
       || getValidOldPrice(product.price, product.oldPrice) !== undefined

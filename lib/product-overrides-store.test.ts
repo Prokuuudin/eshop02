@@ -22,6 +22,8 @@ vi.mock('@/lib/prisma', () => {
       upsert: vi.fn(),
     },
     $executeRaw: vi.fn(),
+    // Linked variant child ids (getVariantChildIds); none unless a test says otherwise.
+    $queryRaw: vi.fn(async () => []),
     // Tests don't exercise real transactional isolation - the callback just
     // gets the same mocked client, so `tx.foo` and `prisma.foo` hit the same
     // mock either way.

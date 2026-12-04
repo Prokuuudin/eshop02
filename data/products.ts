@@ -7,6 +7,7 @@ export interface VariantOption {
   priceAdjustment?: number // gross € (×1.21), тот же базис НДС, что и Product.price
   image?: string           // URL картинки опции (свотч ImageSquares или фото товара в этом варианте)
   preselected?: boolean    // IsPreSelected из nopCommerce — выбирается по умолчанию
+  productId?: string       // id складского товара-«ребёнка», продаваемого под этой опцией (связанная группа)
 }
 
 export interface VariantGroup {
@@ -72,6 +73,8 @@ export interface Product {
   packagingSize?: number // Units per package
   compatibleEquipment?: string[] // Equipment compatibility
   bulkPricingTiers?: Array<{ quantity: number; pricePerUnit: number }> // Volume discounts
+  /** Складские товары-дети привязанных опций варианта (только для карточки родителя). */
+  variantOffers?: Product[]
   /**
    * URL к демонстрационному видео (mp4, webm и т.д.)
    * demoVideo: { src: string; poster?: string }[]

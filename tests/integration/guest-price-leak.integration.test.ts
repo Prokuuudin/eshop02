@@ -18,8 +18,8 @@ vi.mock('next/headers', () => ({
   cookies: async () => ({ get: (name: string) => (name === 'eshop_session' && jar.session ? { value: jar.session } : undefined) }),
 }))
 
-const AMOUNTS = ['7.74', '8,15', '9.20', '10.40', '46.04', '42.5', '31.99', '39.99', '25.5', '12.75']
-const PRICE_WORDS = ['priceAdjustment', 'bulkPricingTiers', 'pricePerUnit', 'oldPrice']
+const AMOUNTS = ['7.74', '8,15', '9.20', '10.40', '46.04', '42.5', '31.99', '39.99', '25.5', '12.75', '18.65', '17.95', '16.45', '13.3']
+const PRICE_WORDS = ['priceAdjustment', 'bulkPricingTiers', 'pricePerUnit', 'oldPrice', 'campaignOffers', 'bonusRate']
 
 let pg: PGlite
 let socket: PGLiteSocketServer
@@ -50,6 +50,7 @@ const guestResponses = async (): Promise<Array<[string, string]>> => [
   ['GET /api/products/sale', await (await saleRoute()).text()],
   ['GET /api/products/bestsellers', await (await bestsellersRoute()).text()],
   ['GET /api/search', await (await searchRoute(get('/api/search?q=Igora&take=5'))).text()],
+  ['GET /api/products/leak-parent', await (await productRoute(get('/api/products/leak-parent'), { params: Promise.resolve({ id: 'leak-parent' }) })).text()],
 ]
 
 beforeAll(async () => {
@@ -90,6 +91,25 @@ beforeAll(async () => {
     },
   })
   await db.product.create({ data: { ...base, id: 'hidden-1', title: 'Hidden 30 EUR', price: 30, isActive: false } })
+  // A parent whose shades are stock products: the child offers carry prices for clients only.
+  const shades = { ...base, brand: 'Leakshade', bonusRate: 2, bulkPricingTiers: [{ quantity: 6, pricePerUnit: 13.3 }] }
+  await db.product.create({
+    data: {
+      ...shades, id: 'leak-parent', title: 'Leakshade color', price: 16.45,
+      technicalSpecs: { __variantGroupsJson: JSON.stringify([{ name: 'Tonis', required: true, options: [{ value: '5/0', productId: 'leak-shade-1' }, { value: '6/0', productId: 'leak-shade-2' }] }]) },
+    },
+  })
+  await db.product.create({ data: { ...shades, id: 'leak-shade-1', title: 'Leakshade 5/0', price: 18.65, oldPrice: 17.95, technicalSpecs: { __variantParentId: 'leak-parent' } } })
+  await db.product.create({ data: { ...shades, id: 'leak-shade-2', title: 'Leakshade 6/0', price: 16.45, technicalSpecs: { __variantParentId: 'leak-parent' } } })
+  await db.keyValueSetting.create({
+    data: {
+      key: 'promo-campaigns',
+      value: [{
+        id: 'leak-campaign', name: 'Synthetic', description: '', type: 'discount', discountPercent: 10, startDate: '2020-01-01', endDate: '', active: true,
+        targetCategories: [], targetSubcategories: [], targetBrands: ['Leakshade'], minOrderAmount: 0, createdAt: '2020-01-01', updatedAt: '2020-01-01',
+      }],
+    },
+  })
   // Bestsellers are computed from orders: without one the list is empty and proves nothing.
   await db.order.create({
     data: {
@@ -118,6 +138,17 @@ describe('a guest', () => {
     expect(responses[5][1]).toContain('leak-1')
     expect(responses[4][1]).toContain('leak-2')
     expect(responses[6][1]).toContain('Igora')
+  })
+
+  it('gets the shade offers of a variant parent without any price, in the parent or in its offers', async () => {
+    const res = await productRoute(get('/api/products/leak-parent'), { params: Promise.resolve({ id: 'leak-parent' }) })
+    const { product } = await res.json() as { product: Record<string, unknown> & { variantOffers: Array<Record<string, unknown>> } }
+    expect(product.variantOffers.map((offer) => offer.id)).toEqual(['leak-shade-1', 'leak-shade-2'])
+    for (const item of [product, ...product.variantOffers]) {
+      for (const field of ['price', 'oldPrice', 'bulkPricingTiers', 'campaignOffers', 'bonusRate']) {
+        expect(item, `${String(item.id)} has ${field}`).not.toHaveProperty(field)
+      }
+    }
   })
 
   it('still gets variant names and images, so the choice is shown without prices', async () => {
@@ -154,6 +185,16 @@ describe('a signed-in client', () => {
     expect(product.description).toBe('Стойкая краска. Всего за 8,15 €. Объём 60 мл.')
     expect(product.metaDescription).toContain('7.74 €')
     expect(product.technicalSpecs.__descriptionEn).toContain('€9.20')
+  })
+
+  it('sees the shade offers of a variant parent with their prices', async () => {
+    const res = await productRoute(get('/api/products/leak-parent'), { params: Promise.resolve({ id: 'leak-parent' }) })
+    const { product } = await res.json() as { product: { price: number; variantOffers: Array<{ id: string; price: number; oldPrice?: number; bonusRate?: number; campaignOffers?: unknown[] }> } }
+    expect(product.price).toBe(16.45)
+    expect(product.variantOffers.map((offer) => [offer.id, offer.price])).toEqual([['leak-shade-1', 18.65], ['leak-shade-2', 16.45]])
+    expect(product.variantOffers[0].oldPrice).toBe(17.95)
+    expect(product.variantOffers[0].bonusRate).toBe(2)
+    expect(product.variantOffers[0].campaignOffers).toHaveLength(1)
   })
 
   it('still sees variant adjustments', async () => {

@@ -50,6 +50,7 @@ const lvCatalog: Record<string, string> = {
   'product.loginToSeePrice': 'Piesakieties, lai redzētu cenu',
   'product.selectVariant': 'Izvēlēties variantu',
   'product.selectVariantRequired': 'Izvēlieties',
+  'product.variantUnavailable': 'Nav pieejams',
   'product.bulkProgressLabel': 'Vēl {remaining} gab. → {price}',
   'product.bulkProgressUnlocked': 'Vairumtirdzniecības cena aktīva!',
   'product.addToWishlist': 'Pievienot favorītiem',

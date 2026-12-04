@@ -25,6 +25,7 @@ vi.mock('@/lib/bonus-config-server-store', () => ({ getBonusProgramConfig: vi.fn
 vi.mock('@/lib/product-overrides-store', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/product-overrides-store')>(),
   getProductOverrides: vi.fn(async () => ({})),
+  getVariantChildIds: vi.fn(async () => []),
 }))
 vi.mock('@/lib/promo-campaigns', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/promo-campaigns')>(),

@@ -6,13 +6,17 @@ import { E2E_CUSTOMER } from './helpers'
 // JSON-LD, the Next.js flight data inline in the document, and the same data requested as RSC.
 const TEXT_AMOUNTS = ['7.74', '8,15', '9.20', '10.40']
 const ADJUSTMENTS = ['46.04', '46,04', '42.5', '42,50']
+// Prices of the stock products behind a linked shade card (and the parent's own stored price).
+const SHADE_AMOUNTS = ['13.57', '13,57', '11.24', '11,24', '24.68', '24,68']
 const PRODUCT = 'e2e-price-text'
 const VARIANT = 'e2e-price-variant'
+const SHADE_PARENT = 'e2e-price-shades'
+const SHADES = ['e2e-price-shade-1', 'e2e-price-shade-2']
 const ORDER = 'e2e-price-order'
 const BRAND = 'E2E Price Brand'
 
 const expectNoLeak = (body: string, label: string): void => {
-  for (const amount of [...TEXT_AMOUNTS, ...ADJUSTMENTS]) expect(body, `${label}: ${amount}`).not.toContain(amount)
+  for (const amount of [...TEXT_AMOUNTS, ...ADJUSTMENTS, ...SHADE_AMOUNTS]) expect(body, `${label}: ${amount}`).not.toContain(amount)
   for (const field of ['priceAdjustment', 'bulkPricingTiers', 'pricePerUnit', 'campaignOffers']) expect(body, `${label}: ${field}`).not.toContain(field)
   expect(body, `${label}: price field`).not.toMatch(/\\?"(?:price|oldPrice)\\?":\s*\\?"?\d/)
 }
@@ -33,6 +37,13 @@ test.beforeAll(async () => {
     await client.query(insert, [VARIANT, 'E2E набор', 'E2E set', 'E2E komplekts', 781, 900, null, null, null, null,
       JSON.stringify({ __variantGroupsJson: JSON.stringify([{ name: 'Bāze', required: true, displayType: 'imageSquares', options: [{ value: 'XT', priceAdjustment: -42.5, image: '/placeholder.png' }, { value: 'XM', priceAdjustment: 46.04, image: '/placeholder.png' }] }]) }),
       null])
+    await client.query(insert, [SHADE_PARENT, 'E2E тон', 'E2E shade', 'E2E tonis', 24.68, null, null, null, null, null,
+      JSON.stringify({ __variantGroupsJson: JSON.stringify([{ name: 'Tonis', required: true, options: [{ value: 'T-1', productId: SHADES[0] }, { value: 'T-2', productId: SHADES[1] }] }]) }),
+      null])
+    for (const [index, id] of SHADES.entries()) {
+      await client.query(insert, [id, `E2E тон T-${index + 1}`, `E2E shade T-${index + 1}`, `E2E tonis T-${index + 1}`, [13.57, 11.24][index], null, null, null, null, null,
+        JSON.stringify({ __variantParentId: SHADE_PARENT }), JSON.stringify([{ quantity: 10, pricePerUnit: 10.5 }])])
+    }
     // Bestsellers are computed from orders, and the home page shows them: without an order the home
     // page would not carry this product, and its check would prove nothing.
     await client.query(`INSERT INTO "Order" (id, "createdAt", items, subtotal, tax, delivery, total, "deliveryMethod", "paymentMethod", "firstName", "lastName", email, phone, address, city)
@@ -56,7 +67,7 @@ test.afterAll(async () => {
   try {
     await client.query(`DELETE FROM "KeyValueSetting" WHERE key = 'promo-campaigns'`)
     await client.query('DELETE FROM "Order" WHERE id = $1', [ORDER])
-    await client.query('DELETE FROM "Product" WHERE id = ANY($1)', [[PRODUCT, VARIANT]])
+    await client.query('DELETE FROM "Product" WHERE id = ANY($1)', [[PRODUCT, VARIANT, SHADE_PARENT, ...SHADES]])
   } finally {
     await client.end()
   }
@@ -98,6 +109,22 @@ for (const [lang, prefix, description] of [['ru', '', 'Объём 60 мл.'], ['
       }
     })
 
+    test('linked shade card: shades stay, no shade price in HTML, JSON-LD or payload', async () => {
+      for (const headers of [{}, { RSC: '1' }] as Array<Record<string, string>>) {
+        const response = await guest.get(`${prefix}/product/${SHADE_PARENT}`, { headers })
+        expect(response.status()).toBe(200)
+        const body = await response.text()
+        expectNoLeak(body, `${lang} shade card${headers.RSC ? ' RSC' : ''}`)
+        expect(body).toContain('T-2')
+        expect(body).toContain(SHADES[1])
+        if (!headers.RSC) {
+          const jsonLd = [...body.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/gu)].map((match) => match[1]).join('\n')
+          expect(jsonLd).toContain('"@type":"Product"')
+          expect(jsonLd).not.toContain('"offers"')
+        }
+      }
+    })
+
     test('home and catalog carry the products without any price', async () => {
       const home = await (await guest.get(prefix || '/')).text()
       expectNoLeak(home, `${lang} home`)
@@ -135,6 +162,11 @@ test.describe('signed-in client', () => {
     const product = await (await page.request.get(`/lv/product/${PRODUCT}`)).text()
     expect(product).toContain('31.99')
     expect(product).toContain('8,15 €')
+
+    // The shade card carries each shade's own price for a client (and none for a guest, above).
+    const shades = await (await page.request.get(`/lv/product/${SHADE_PARENT}`)).text()
+    expect(shades).toContain('13.57')
+    expect(shades).toContain('11.24')
 
     const variant = await (await page.request.get(`/lv/product/${VARIANT}`)).text()
     expect(variant).toContain('781')

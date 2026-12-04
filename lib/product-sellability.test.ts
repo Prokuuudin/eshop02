@@ -119,4 +119,13 @@ describe('stale browser cart', () => {
     expect(findUnsellableCartIds(['a', 'b', 'c'], [{ id: 'a' }, { id: 'b', priceUnavailable: true }])).toEqual(['b', 'c'])
     expect(findUnsellableCartIds(['a'], [{ id: 'a' }])).toEqual([])
   })
+
+  it('flags a linked variant parent: only its shades are sold', () => {
+    const groups = (productId?: string) => JSON.stringify([{ name: 'Shade', required: true, options: [{ value: 'S1', ...(productId ? { productId } : {}) }] }])
+    expect(findUnsellableCartIds(['parent', 'legacy', 'shade'], [
+      { id: 'parent', technicalSpecs: { __variantGroupsJson: groups('shade') } },
+      { id: 'legacy', technicalSpecs: { __variantGroupsJson: groups() } },
+      { id: 'shade', technicalSpecs: { __variantParentId: 'parent' } },
+    ])).toEqual(['parent'])
+  })
 })

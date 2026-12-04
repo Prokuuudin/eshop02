@@ -14,6 +14,7 @@ import { evaluatePromoCampaigns, type CampaignLineDiscount } from '@/lib/promo-c
 import { getValidOldPrice } from '@/lib/product-campaign-price'
 import { isPurchasable, PURCHASABLE_PRODUCT_WHERE } from '@/lib/product-sellability'
 import { loadEffectiveBrandLines, selectionMatches } from '@/lib/brand-lines/brand-line-membership'
+import { asSpecs, getVariantParentId, isValidVariantLink, isVariantParent } from '@/lib/product-variants'
 
 const SUBCATEGORY_BY_PRODUCT_ID = productSubcategories as Record<string, string>
 
@@ -85,11 +86,30 @@ export async function getCatalogPrices(ids: string[], db: PricingDb = prisma): P
     select: {
       id: true, price: true, oldPrice: true, brand: true, category: true, bulkPricingTiers: true, bonusRate: true,
       isActive: true, isDeleted: true, externalId: true, erpPriceMissing: true, manualPriceApproved: true, manualApprovedPrice: true,
+      technicalSpecs: true,
     },
   })
 
+  // Variant links come from the DB rows only (never CMS overrides). A parent with a linked
+  // group is never sold itself; a child is sold only through a valid link to a live parent.
+  const links = rows.map((row) => {
+    const specs = asSpecs(row.technicalSpecs)
+    return { row, isParent: isVariantParent({ technicalSpecs: specs }), parentId: getVariantParentId({ technicalSpecs: specs }) }
+  })
+  const parentIds = [...new Set(links.flatMap((link) => link.parentId ?? []))]
+  const parents = parentIds.length === 0 ? [] : await db.product.findMany({
+    where: { id: { in: parentIds } },
+    select: { id: true, isActive: true, isDeleted: true, technicalSpecs: true },
+  })
+  const parentById = new Map(parents.map((parent) => [parent.id, parent]))
+
   const map = new Map<string, CatalogPrice>()
-  for (const row of rows) {
+  for (const { row, isParent, parentId } of links) {
+    if (isParent) continue
+    if (parentId !== undefined) {
+      const parent = parentById.get(parentId)
+      if (!parent || !isValidVariantLink(parent, row)) continue
+    }
     // Authoritative per-row check (the where clause cannot compare price with the
     // approved price): a manual approval only covers the exact approved Product.price.
     if (!isPurchasable({

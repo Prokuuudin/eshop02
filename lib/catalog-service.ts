@@ -145,6 +145,7 @@ export async function searchCatalog(query: string, items?: CatalogItem[]): Promi
      FROM "Product"
      WHERE "isDeleted" = false
        AND "isActive" = true
+       AND NOT COALESCE(jsonb_exists("technicalSpecs", '__variantParentId'), false)
        AND similarity(
              COALESCE(title,'') || ' ' || COALESCE(brand,'') || ' ' || COALESCE(description,'') || ' ' || COALESCE(sku,''),
              $1

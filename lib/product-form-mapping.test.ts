@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mapProductToFormValues, mapFormValuesToProductPatch, mapChangedFormValuesToProductPatch } from './product-form-mapping'
 import type { Product, VariantGroup } from '@/data/products'
 import { updateProductRequestSchema } from './product-mutation-schema'
+import { createAddProductSchema } from '@/components/admin/products/productFormSchema'
 
 const baseProduct: Product = {
   id: 'p1',
@@ -79,6 +80,30 @@ describe('variantGroups round-trip through technicalSpecs', () => {
     const patch = mapFormValuesToProductPatch(values)
     expect(patch.technicalSpecs).toEqual({ 'Тип': 'крем' })
     expect(patch.technicalSpecs).not.toHaveProperty('__variantGroupsJson')
+  })
+
+  it('keeps the linked productId through form -> DB -> form, including form validation', () => {
+    const groups: VariantGroup[] = [
+      { name: 'Shade', required: true, options: [{ value: 'Light blond', productId: 'child-1' }, { value: 'Dark blond', productId: 'child-2' }] },
+    ]
+    const product: Product = { ...baseProduct, technicalSpecs: { __variantGroupsJson: JSON.stringify(groups) } }
+    const formValues = createAddProductSchema((ru) => ru).parse(mapProductToFormValues(product))
+    expect(formValues.variantGroups).toEqual(groups)
+    const patch = mapFormValuesToProductPatch(formValues)
+    expect(patch.technicalSpecs).toEqual({ __variantGroupsJson: JSON.stringify(groups) })
+    expect(mapProductToFormValues({ ...baseProduct, technicalSpecs: patch.technicalSpecs }).variantGroups).toEqual(groups)
+  })
+
+  it('drops empty image, unset default flags and hidden price adjustments from linked groups only, and makes them required', () => {
+    const values = mapProductToFormValues(baseProduct)
+    values.variantGroups = [
+      { name: 'Shade', required: false, options: [{ value: 'A', productId: 'child-1', image: '', preselected: false, priceAdjustment: 2 }] },
+    ]
+    expect(mapFormValuesToProductPatch(values).technicalSpecs?.__variantGroupsJson)
+      .toBe(JSON.stringify([{ name: 'Shade', required: true, options: [{ value: 'A', productId: 'child-1' }] }]))
+    values.variantGroups = [{ name: 'Size', required: false, options: [{ value: 'M', image: '', preselected: false, priceAdjustment: 2 }] }]
+    expect(mapFormValuesToProductPatch(values).technicalSpecs?.__variantGroupsJson)
+      .toBe(JSON.stringify(values.variantGroups))
   })
 
   it('omits technicalSpecs entirely when there are neither specs nor variant groups', () => {

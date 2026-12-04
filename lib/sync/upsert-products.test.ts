@@ -11,6 +11,10 @@ describe('safe linked-product update SQL', () => {
     expect(sql).not.toMatch(/\bINSERT\b|ON CONFLICT/i)
   })
 
+  it('never writes technicalSpecs, so variant links and parent marks survive every ERP import', () => {
+    expect(buildUpsertQuery(5)).not.toMatch(/technicalSpecs/)
+  })
+
   it('matches only exact externalId and excludes soft-deleted Products', () => {
     const sql = buildUpsertQuery(1)
     expect(sql).toContain('product."externalId" = incoming."externalId"')

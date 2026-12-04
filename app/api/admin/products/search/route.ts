@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { logApiError } from '@/lib/observability'
-import { requireAdmin } from '@/lib/server-auth'
+import { requireAdmin, requireAdminPermission } from '@/lib/server-auth'
 import { errorResponse, successResponse } from '@/lib/api-helpers'
 import { prisma } from '@/lib/prisma'
 import { toNum } from '@/lib/decimal'
 import { Prisma } from '@/generated/prisma/client'
+import { getVariantParentId } from '@/lib/product-variants'
 
 export const runtime = 'nodejs'
 
@@ -50,17 +51,41 @@ const selectFields = {
   stock: true,
 } as const
 
+export type AdminProductSkuMatch = {
+  id: string
+  title: string
+  sku: string | null
+  isActive: boolean
+  stock: number
+  variantParentId: string | null
+}
+
 // Лёгкий поиск товаров для пикеров админки:
 //   ?q=<текст>   — поиск по названию/бренду/ID (до 20 результатов)
 //   ?ids=1,2,3   — резолв конкретных ID в название/картинку (для чипов уже выбранных)
+//   ?skus=A,B    — точные SKU (без учёта регистра, до 100) для привязки опций вариантов к складским товарам
 export async function GET(req: NextRequest): Promise<Response> {
-  const __gate = await requireAdmin()
+  const { searchParams } = new URL(req.url)
+  const skusParam = searchParams.get('skus')?.trim()
+  const __gate = skusParam ? await requireAdminPermission('catalog.update') : await requireAdmin()
   if (__gate instanceof NextResponse) return __gate
 
   try {
-    const { searchParams } = new URL(req.url)
     const q = searchParams.get('q')?.trim()
     const idsParam = searchParams.get('ids')?.trim()
+
+    if (skusParam) {
+      const skus = [...new Set(skusParam.split(',').map((s) => s.trim()).filter(Boolean))].slice(0, 100)
+      const rows = await prisma.product.findMany({
+        where: { isDeleted: false, OR: skus.map((sku) => ({ sku: { equals: sku, mode: 'insensitive' as const } })) },
+        select: { id: true, title: true, sku: true, isActive: true, stock: true, technicalSpecs: true },
+      })
+      const products: AdminProductSkuMatch[] = rows.map(({ technicalSpecs, ...row }) => ({
+        ...row,
+        variantParentId: getVariantParentId({ technicalSpecs: technicalSpecs as Record<string, string> | null }) ?? null,
+      }))
+      return successResponse({ products })
+    }
 
     if (idsParam) {
       const ids = idsParam.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 100)

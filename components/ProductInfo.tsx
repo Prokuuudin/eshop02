@@ -8,7 +8,8 @@ import { ProductPrices } from '@/components/ProductPrices';
 import { ProductActions } from '@/components/ProductActions';
 import { ProductVariantSelector } from '@/components/ProductVariantSelector';
 import { Product, SelectedVariant } from '@/data/products';
-import { getVariantGroups, getPreselectedVariants, sumPriceAdjustment } from '@/lib/product-variants';
+import { getVariantGroups, getInitialVariantSelection, getLinkedVariantGroup, pickVariantOffer, sumPriceAdjustment } from '@/lib/product-variants';
+import { getDisplayPrice, getMinimumOrderQuantity } from '@/lib/customer-segmentation';
 import { stripBrandPrefix } from '@/lib/product-title';
 import ProductCampaignOffers from './ProductCampaignOffers';
 import { getProductCampaignPrice } from '@/lib/product-campaign-price';
@@ -21,6 +22,10 @@ interface ProductInfoProps {
     displayOldPrice?: number;
     priceLocale: string;
     minOrderQuantity: number;
+    /** Linked shade (child id) to start with. */
+    initialShadeId?: string;
+    /** Reports the chosen linked shade (undefined = none), for page parts outside this block. */
+    onShadeChange?: (offer: Product | undefined) => void;
 }
 
 export const ProductInfo: React.FC<ProductInfoProps> = ({
@@ -31,45 +36,66 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
     displayOldPrice,
     priceLocale,
     minOrderQuantity,
+    initialShadeId,
+    onShadeChange,
 }) => {
     const variantGroups = useMemo(() => getVariantGroups(product), [product]);
+    const linkedGroup = useMemo(() => getLinkedVariantGroup(variantGroups), [variantGroups]);
     const [selectedVariants, setSelectedVariants] = useState<SelectedVariant[]>(
-        () => getPreselectedVariants(getVariantGroups(product))
+        () => getInitialVariantSelection(getVariantGroups(product), product.variantOffers, initialShadeId)
     );
+    // A linked shade is a stock product of its own: once chosen it replaces the parent in the codes,
+    // price, stock and cart line (added by its own id, without a variant selection).
+    const offer = linkedGroup ? pickVariantOffer(product.variantOffers, variantGroups, selectedVariants) : undefined;
+    const effectiveProduct = useMemo<Product>(() => offer ? {
+        ...offer,
+        images: offer.images?.length ? offer.images : product.images,
+        image: offer.image || product.image,
+        description: product.description,
+    } : product, [offer, product]);
+    const handleVariantsChange = (next: SelectedVariant[]): void => {
+        setSelectedVariants(next);
+        if (linkedGroup) onShadeChange?.(pickVariantOffer(product.variantOffers, variantGroups, next));
+    };
     const priceAdjustment = useMemo(() => sumPriceAdjustment(selectedVariants), [selectedVariants]);
-    const adjustedPrice = displayPrice + priceAdjustment;
-    const adjustedOldPrice = displayOldPrice !== undefined ? displayOldPrice + priceAdjustment : undefined;
-    const campaignPrice = getProductCampaignPrice({ ...product, price: adjustedPrice, oldPrice: adjustedOldPrice });
+    const basePrice = offer ? getDisplayPrice(offer.price) : displayPrice;
+    const baseOldPrice = offer ? (offer.oldPrice ? getDisplayPrice(offer.oldPrice) : undefined) : displayOldPrice;
+    const adjustedPrice = basePrice + priceAdjustment;
+    const adjustedOldPrice = baseOldPrice !== undefined ? baseOldPrice + priceAdjustment : undefined;
+    const campaignPrice = getProductCampaignPrice({ ...effectiveProduct, price: adjustedPrice, oldPrice: adjustedOldPrice });
 
     return (
         <div className="product-detail__info">
             <ProductBrand brand={product.brand} />
             <ProductTitle title={stripBrandPrefix(localizedTitle, product.brand)} />
-            <ProductCodes sku={product.sku} barcode={product.barcode} />
+            <ProductCodes sku={effectiveProduct.sku} barcode={effectiveProduct.barcode} />
             <ProductBadges badges={product.badges} />
-            <ProductCampaignOffers product={product} />
+            <ProductCampaignOffers product={effectiveProduct} />
             {ratingCount > 0 && <ProductRating rating={product.rating} count={ratingCount} />}
             {variantGroups && variantGroups.length > 0 && (
                 <ProductVariantSelector
                     groups={variantGroups}
                     selected={selectedVariants}
-                    onChange={setSelectedVariants}
+                    onChange={handleVariantsChange}
+                    offers={linkedGroup ? product.variantOffers ?? [] : undefined}
                 />
             )}
             <ProductPrices
                 price={campaignPrice.price}
                 oldPrice={campaignPrice.oldPrice}
                 priceLocale={priceLocale}
-                stock={product.stock}
-                notForSale={product.priceUnavailable === true}
-                productId={product.id}
+                stock={effectiveProduct.stock}
+                notForSale={effectiveProduct.priceUnavailable === true}
+                productId={effectiveProduct.id}
                 productTitle={localizedTitle}
             />
             <ProductActions
-                product={product}
-                minOrderQuantity={minOrderQuantity}
+                key={effectiveProduct.id}
+                product={effectiveProduct}
+                pageProduct={product}
+                minOrderQuantity={offer ? getMinimumOrderQuantity(offer) : minOrderQuantity}
                 displayPrice={adjustedPrice}
-                selectedVariants={selectedVariants}
+                selectedVariants={offer ? [] : selectedVariants}
             />
         </div>
     );

@@ -708,3 +708,85 @@ describe('recomputeOrderPricing — second_item_discount campaigns', () => {
     expect(r.total).toBe(19.99)
   })
 })
+
+describe('getCatalogPrices — variant-linked products', () => {
+  type Row = { id: string; price: number; isActive: boolean; isDeleted: boolean; technicalSpecs: Record<string, string> | null; [key: string]: unknown }
+  const base = { oldPrice: null, brand: 'Synthetic', category: 'hair', bulkPricingTiers: null, bonusRate: null, externalId: null, erpPriceMissing: false, manualPriceApproved: false, manualApprovedPrice: null }
+  const linkedGroups = (childIds: string[]) => JSON.stringify([{
+    name: 'Shade', required: true, options: childIds.map((productId, index) => ({ value: `Shade ${index + 1}`, productId })),
+  }])
+  const parent = (over: Partial<Row> = {}): Row => ({ ...base, id: 'vp-parent', price: 50, isActive: true, isDeleted: false, technicalSpecs: { __variantGroupsJson: linkedGroups(['vp-c1', 'vp-c2']) }, ...over })
+  const child = (id: string, price: number, over: Partial<Row> = {}): Row => ({ ...base, id, price, isActive: true, isDeleted: false, technicalSpecs: { __variantParentId: 'vp-parent' }, ...over })
+
+  /** A tiny Product table: honours `id in` and the purchasable flags of the where clause. */
+  function table(rows: Row[]) {
+    productFindManyMock.mockImplementation(async ({ where }: { where: { id: { in: string[] }; isActive?: boolean; isDeleted?: boolean } }) =>
+      rows.filter((row) => where.id.in.includes(row.id)
+        && (where.isActive === undefined || row.isActive === where.isActive)
+        && (where.isDeleted === undefined || row.isDeleted === where.isDeleted)))
+  }
+  const order = (id: string) => recomputeOrderPricing({ items: [{ id, quantity: 1 }], deliveryMethod: 'pickup', userBonusBalance: null })
+
+  it('never sells a parent with a linked group itself', async () => {
+    table([parent(), child('vp-c1', 7.3), child('vp-c2', 8.4)])
+    await expect(order('vp-parent')).rejects.toMatchObject({ name: 'ProductUnavailableError', items: ['vp-parent'] })
+  })
+
+  it('sells a validly linked child at its own price, reading the parents in one query', async () => {
+    table([parent(), child('vp-c1', 7.3), child('vp-c2', 8.4)])
+    const r = await recomputeOrderPricing({ items: [{ id: 'vp-c1', quantity: 2, price: 0.01 }, { id: 'vp-c2', quantity: 1 }], deliveryMethod: 'pickup', userBonusBalance: null })
+    expect(r.items.map((item) => [item.id, item.price])).toEqual([['vp-c1', 7.3], ['vp-c2', 8.4]])
+    expect(r.subtotal).toBeCloseTo(23, 10)
+    expect(productFindManyMock).toHaveBeenCalledTimes(2)
+    expect(productFindManyMock).toHaveBeenLastCalledWith({
+      where: { id: { in: ['vp-parent'] } },
+      select: { id: true, isActive: true, isDeleted: true, technicalSpecs: true },
+    })
+  })
+
+  it.each([
+    ['the parent is inactive', [parent({ isActive: false })]],
+    ['the parent is deleted', [parent({ isDeleted: true })]],
+    ['the parent row is missing', []],
+    ['the parent no longer lists the child', [parent({ technicalSpecs: { __variantGroupsJson: linkedGroups(['vp-c2']) } })]],
+    ['the parent has malformed variant JSON', [parent({ technicalSpecs: { __variantGroupsJson: '{not json' } })]],
+  ])('rejects a marked child when %s', async (_case, parents) => {
+    table([...parents, child('vp-c1', 7.3)])
+    await expect(order('vp-c1')).rejects.toMatchObject({ name: 'ProductUnavailableError', items: ['vp-c1'] })
+  })
+
+  it('rejects a child that carries the mark of another parent', async () => {
+    table([parent(), parent({ id: 'vp-other', technicalSpecs: { __variantGroupsJson: linkedGroups(['vp-c9']) } }), child('vp-c1', 7.3, { technicalSpecs: { __variantParentId: 'vp-other' } })])
+    await expect(order('vp-c1')).rejects.toMatchObject({ name: 'ProductUnavailableError', items: ['vp-c1'] })
+  })
+
+  it('treats a product listed by a parent but without its own mark as an ordinary product', async () => {
+    // Children are recognised by their own mark only; without it nothing hides or blocks the product.
+    table([parent(), child('vp-c1', 7.3, { technicalSpecs: { 'Объём': '60 мл' } })])
+    const r = await order('vp-c1')
+    expect(r.items[0]).toMatchObject({ id: 'vp-c1', price: 7.3 })
+    expect(productFindManyMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the existing purchasability checks for a validly linked child', async () => {
+    table([parent(), child('vp-c1', 7.3, { isActive: false })])
+    await expect(order('vp-c1')).rejects.toBeInstanceOf(ProductUnavailableError)
+    table([parent(), child('vp-c1', 7.3, { externalId: 'SYN-1', erpPriceMissing: true })])
+    await expect(order('vp-c1')).rejects.toBeInstanceOf(ProductUnavailableError)
+  })
+
+  it('prices a legacy product with text options exactly as before, with no parent lookup', async () => {
+    table([{ ...base, id: 'legacy', price: 25, isActive: true, isDeleted: false, technicalSpecs: {
+      __variantGroupsJson: JSON.stringify([{ name: 'Size', required: false, options: [{ value: '500ml', priceAdjustment: -5 }, { value: '1000ml' }] }]),
+    } }])
+    const r = await order('legacy')
+    expect(r.items[0]).toMatchObject({ id: 'legacy', price: 25, fromCatalog: true })
+    expect(productFindManyMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('tolerates non-object technicalSpecs from the DB', async () => {
+    table([{ ...base, id: 'odd', price: 4, isActive: true, isDeleted: false, technicalSpecs: ['x'] as never }])
+    const r = await order('odd')
+    expect(r.items[0]).toMatchObject({ id: 'odd', price: 4 })
+  })
+})

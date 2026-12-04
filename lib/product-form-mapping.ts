@@ -109,6 +109,24 @@ export function mapProductToFormValues(product: Product): AddProductFormValues {
     };
 }
 
+type FormVariantGroup = AddProductFormValues['variantGroups'][number];
+
+// A linked group is always required and has no price adjustments (the editor hides that field).
+// Its options also drop an empty image and an unset default flag, so dozens of them fit the
+// 10 000-character technicalSpecs value. Legacy groups stay byte-identical.
+const compactLinkedGroup = (group: FormVariantGroup): FormVariantGroup => {
+    if (!group.options.some((option) => option.productId)) return group;
+    return {
+        ...group,
+        required: true,
+        options: group.options.map(({ image, preselected, priceAdjustment: _hidden, ...option }) => ({
+            ...option,
+            ...(image ? { image } : {}),
+            ...(preselected ? { preselected } : {}),
+        })),
+    };
+};
+
 const isEmptyMultilang = (obj: { ru: string; en: string; lv: string }): boolean =>
     !obj.ru && !obj.en && !obj.lv;
 
@@ -123,7 +141,7 @@ export function mapFormValuesToProductPatch(
         }, {});
     Object.assign(techSpecs, values.reservedTechSpecs ?? {});
     if (values.variantGroups.length > 0) {
-        techSpecs['__variantGroupsJson'] = JSON.stringify(values.variantGroups);
+        techSpecs['__variantGroupsJson'] = JSON.stringify(values.variantGroups.map(compactLinkedGroup));
     }
     if (values.descriptionEn?.trim()) {
         techSpecs['__descriptionEn'] = values.descriptionEn;

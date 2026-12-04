@@ -1,5 +1,6 @@
 import type { Product } from '@/data/products'
 import { redactProductPrices } from '@/lib/product-price-visibility'
+import { isVariantParent } from '@/lib/product-variants'
 
 /**
  * Single source of truth for "may this product be sold at its Product.price?".
@@ -110,10 +111,14 @@ export const ERP_PRICE_LOCKED_OVERRIDE_FIELDS = ['price', 'oldPrice', 'bulkPrici
 
 /**
  * Which cart product ids are no longer sold, given the storefront answer for those ids.
- * Missing from the answer = inactive/deleted; `priceUnavailable` = no valid ERP B2B price.
- * Checkout rejects both server-side; this only keeps stale browser prices off the cart.
+ * Missing from the answer = inactive/deleted; `priceUnavailable` = no valid ERP B2B price;
+ * a linked variant parent is never sold itself (only its shades are).
+ * Checkout rejects all of them server-side; this only keeps stale browser prices off the cart.
  */
-export function findUnsellableCartIds(requestedIds: string[], products: Array<{ id: string; priceUnavailable?: boolean }>): string[] {
-  const sellable = new Set(products.filter((product) => !product.priceUnavailable).map((product) => product.id))
+export function findUnsellableCartIds(
+  requestedIds: string[],
+  products: Array<{ id: string; priceUnavailable?: boolean; technicalSpecs?: Record<string, string> | null }>,
+): string[] {
+  const sellable = new Set(products.filter((product) => !product.priceUnavailable && !isVariantParent(product)).map((product) => product.id))
   return requestedIds.filter((id) => !sellable.has(id))
 }

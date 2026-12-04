@@ -270,6 +270,7 @@ const ruCatalog: Record<string, string> = {
   'product.loginToSeePrice': 'Войдите, чтобы увидеть цену',
   'product.selectVariant': 'Выбрать вариант',
   'product.selectVariantRequired': 'Выберите',
+  'product.variantUnavailable': 'Нет в наличии',
   'product.bulkProgressLabel': 'Ещё {remaining} шт. → {price}',
   'product.bulkProgressUnlocked': 'Оптовая цена активна!',
   'product.addToWishlist': 'В избранное',

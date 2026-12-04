@@ -50,6 +50,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/merge_it
       ALLOW_ACCOUNT_MERGE_DB_TESTS: isolated-postgres
+      ALLOW_VARIANT_DB_TESTS: isolated-postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -59,7 +60,7 @@ jobs:
       - run: npm ci
       - run: npx prisma generate
       - run: npx prisma db push --url "$DATABASE_URL"
-      - run: npx vitest run --config vitest.integration.config.ts tests/integration/account-merge-postgres.integration.test.ts tests/integration/account-merge-undo-postgres.integration.test.ts
+      - run: npx vitest run --config vitest.integration.config.ts tests/integration/account-merge-postgres.integration.test.ts tests/integration/account-merge-undo-postgres.integration.test.ts tests/integration/variant-links-postgres.integration.test.ts tests/integration/variant-checkout-postgres.integration.test.ts
 
   accessibility-webkit:
     runs-on: ubuntu-24.04

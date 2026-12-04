@@ -4,6 +4,7 @@ import {
   buildHairshopProductCreateData,
   mapLegacyCategory,
   planHairshopNewProducts,
+  summarizeHairshopSync,
   type ExistingProductIdentity,
   type HairshopNewProductCandidate,
 } from './hairshop-new-product-sync'
@@ -46,6 +47,16 @@ describe('planHairshopNewProducts', () => {
     })])
     expect(rerun.decisions[0]).toMatchObject({ status: 'already_exists', reasons: ['EXACT_LEGACY_PRODUCT_ALREADY_IMPORTED'] })
     expect(rerun.insertable).toHaveLength(0)
+  })
+
+  it('skips an existing product that already became a linked variant parent', () => {
+    const source = candidate({ legacyProductId: 9100, sku: 'PARENT-9100', ean: null })
+    const parent = existing({ id: 'nop390-9100', externalId: null, sku: 'PARENT-9100', barcode: null })
+    const withLinkedGroup = { ...parent, technicalSpecs: { __variantGroupsJson: '[{"name":"Shade","required":true,"options":[{"value":"A","productId":"c1"}]}]' } }
+    const plan = planHairshopNewProducts([source], [withLinkedGroup])
+    expect(plan.decisions[0]).toMatchObject({ status: 'already_exists', targetProductId: 'nop390-9100' })
+    expect(plan.insertable).toHaveLength(0)
+    expect(summarizeHairshopSync(plan.decisions)).toMatchObject({ alreadyExists: 1, wouldCreate: 0 })
   })
 
   it('does not create when SKU or EAN already belongs to an existing product', () => {

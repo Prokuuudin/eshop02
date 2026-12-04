@@ -116,13 +116,14 @@ async function main() {
     const result = await pool.query(
       `UPDATE "Product"
        SET "technicalSpecs" = COALESCE("technicalSpecs", '{}'::jsonb) || jsonb_build_object('__variantGroupsJson', $1::text)
-       WHERE id = $2`,
+       WHERE id = $2
+         AND COALESCE("technicalSpecs"->>'__variantGroupsJson', '') NOT LIKE '%"productId"%'`,
       [JSON.stringify(variantGroups), productId]
     )
     if (result.rowCount && result.rowCount > 0) updated++
     else notFound++
   }
-  console.log(`✓ updated ${updated}, not found in Neon ${notFound}`)
+  console.log(`✓ updated ${updated}, not found in Neon or skipped as linked ${notFound}`)
 }
 
 main().finally(() => pool.end())

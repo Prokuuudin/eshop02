@@ -11,7 +11,8 @@ import { prisma } from '@/lib/prisma'
 import { appendServerAudit } from '@/lib/server-audit'
 import { notifyPriceChange, notifyRestock } from '@/lib/product-news-notify'
 import { toNum } from '@/lib/decimal'
-import { ProductMutationError, applyProductChanges, assertReferences, assertUniqueSku } from '@/lib/product-mutation'
+import { ProductMutationError, applyProductChanges, assertReferences, assertUniqueSku, syncVariantChildLinks, withStoredVariantParent } from '@/lib/product-mutation'
+import { getVariantGroups } from '@/lib/product-variants'
 
 export const runtime = 'nodejs'
 
@@ -96,11 +97,13 @@ export async function POST(req: NextRequest): Promise<Response> {
   try {
     const parsed = createProductRequestSchema.safeParse(await req.json())
     if (!parsed.success) return NextResponse.json({ error: 'invalid_product', issues: parsed.error.flatten() }, { status: 400 })
-    const product = { rating: 0, image: '', ...parsed.data.product }
+    // A new product is never a variant child: an incoming parent mark is dropped.
+    const product = { rating: 0, image: '', ...parsed.data.product, technicalSpecs: withStoredVariantParent(parsed.data.product.technicalSpecs, null) }
     const created = await prisma.$transaction(async (tx) => {
       await assertReferences(tx, product.id, product.relatedProductIds, product.oftenBoughtTogether)
       await assertUniqueSku(tx, product.id, product.sku)
       const row = await tx.product.create({ data: mapProductToDbCreate(product, true) })
+      await syncVariantChildLinks(tx, row.id, [], getVariantGroups(product) ?? [])
       await appendServerAudit(tx, req, actor, { action: 'product.create', entityType: 'product', entityId: row.id, entityTitle: row.title, after: mapDbToProduct(row) })
       return row
     })

@@ -109,6 +109,22 @@ export function mapProductToFormValues(product: Product): AddProductFormValues {
     };
 }
 
+type FormVariantGroup = AddProductFormValues['variantGroups'][number];
+
+// Linked groups can hold dozens of options within the 10 000-character technicalSpecs value:
+// their options drop an empty image and an unset default flag. Legacy groups stay byte-identical.
+const compactLinkedGroup = (group: FormVariantGroup): FormVariantGroup => {
+    if (!group.options.some((option) => option.productId)) return group;
+    return {
+        ...group,
+        options: group.options.map(({ image, preselected, ...option }) => ({
+            ...option,
+            ...(image ? { image } : {}),
+            ...(preselected ? { preselected } : {}),
+        })),
+    };
+};
+
 const isEmptyMultilang = (obj: { ru: string; en: string; lv: string }): boolean =>
     !obj.ru && !obj.en && !obj.lv;
 
@@ -123,7 +139,7 @@ export function mapFormValuesToProductPatch(
         }, {});
     Object.assign(techSpecs, values.reservedTechSpecs ?? {});
     if (values.variantGroups.length > 0) {
-        techSpecs['__variantGroupsJson'] = JSON.stringify(values.variantGroups);
+        techSpecs['__variantGroupsJson'] = JSON.stringify(values.variantGroups.map(compactLinkedGroup));
     }
     if (values.descriptionEn?.trim()) {
         techSpecs['__descriptionEn'] = values.descriptionEn;

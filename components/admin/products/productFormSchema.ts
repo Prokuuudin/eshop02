@@ -81,6 +81,8 @@ export const createAddProductSchema = (l: Localize) => z.object({
       priceAdjustment: z.number().optional().catch(undefined),
       image: z.string().optional(),
       preselected: z.boolean().optional(),
+      // id складского товара-«ребёнка» (привязанная группа, привязка по SKU в редакторе вариантов)
+      productId: z.string().optional(),
     })),
   })),
 

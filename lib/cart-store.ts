@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Product, SelectedVariant } from '@/data/products'
-import { resolveSelectedVariants, sumPriceAdjustment } from '@/lib/product-variants'
+import { isVariantParent, resolveSelectedVariants, sumPriceAdjustment } from '@/lib/product-variants'
 import { getCurrentUser } from '@/lib/auth'
 
 export type { SelectedVariant }
@@ -233,7 +233,8 @@ export async function restoreCartForUser(userId: string): Promise<number> {
     const nextLines = (state.linesByUser[userId] ?? []).filter((line) => {
       if (!requestedIds.has(line.id)) return true // добавлено во время запроса, детали уже свежие
       const product = byId.get(line.id)
-      const variants = product && !product.priceUnavailable && Number.isFinite(product.price)
+      // A linked variant parent is never sold itself: only its shades (own ids) are.
+      const variants = product && !product.priceUnavailable && Number.isFinite(product.price) && !isVariantParent(product)
         && Number.isInteger(line.quantity) && line.quantity > 0
         ? resolveSelectedVariants(product.technicalSpecs, line.selectedVariants)
         : null

@@ -1,6 +1,6 @@
 import React from 'react';
 import type { Metadata } from 'next';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import ProductPageContent from '@/components/ProductPageContent';
 import { getSiteUrl } from '@/lib/site-url';
 import { localizePath, resolveLanguage } from '@/lib/i18n-routing';
@@ -8,6 +8,7 @@ import {
     getBoughtTogetherStorefrontProducts,
     getMergedProductById,
     getRelatedStorefrontProducts,
+    getVariantChildRoute,
 } from '@/lib/product-overrides-store';
 import { getBrandsConfigFromStore } from '@/lib/brands-server-store';
 import { brandSlug } from '@/lib/brand-slug';
@@ -17,7 +18,7 @@ import { getServerUser } from '@/lib/server-auth';
 import { redactProductPrices } from '@/lib/product-price-visibility';
 import { getProductPublicReviews } from '@/lib/reviews-data-store';
 import { buildPublicPageMetadata } from '@/lib/page-metadata';
-import { translations } from '@/data/translations';
+import { translations, type Language } from '@/data/translations';
 
 const COPURCHASE = copurchaseData as Record<string, string[]>;
 
@@ -26,7 +27,20 @@ type PageProps = {
         lang: string;
         id: string;
     }>;
+    searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
+
+/**
+ * A linked shade has no page of its own (link rule "URL ребёнка"): its URL opens the parent with
+ * the shade chosen, and a child without a valid link is not found. Read from DB rows only.
+ */
+async function redirectVariantChild(productId: string, language: Language): Promise<void> {
+    const route = await getVariantChildRoute(productId);
+    if (route.kind === 'not_found') notFound();
+    if (route.kind === 'shade') {
+        redirect(localizePath(`/product/${encodeURIComponent(route.parentId)}?shade=${encodeURIComponent(productId)}`, language));
+    }
+}
 
 const localizedProductText = (product: NonNullable<Awaited<ReturnType<typeof getMergedProductById>>>, language: string) => ({
     title: language === 'en'
@@ -47,6 +61,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     const product = await getMergedProductById(id);
 
     if (!product) notFound();
+    await redirectVariantChild(product.id, language);
 
     const productPath = `/product/${product.id}`;
     // Search engines and link previews read these tags, so prices never reach them, for anyone.
@@ -71,12 +86,14 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     });
 }
 
-export default async function ProductPage({ params }: PageProps): Promise<React.ReactElement> {
+export default async function ProductPage({ params, searchParams }: PageProps): Promise<React.ReactElement> {
     const { id, lang } = await params;
     const language = resolveLanguage(lang);
     const t = translations[language];
     const product = await getMergedProductById(id);
     if (!product) notFound();
+    await redirectVariantChild(product.id, language);
+    const { shade } = await searchParams;
 
     const [serverUser, approvedReviews, brandsConfig, relatedProducts, oftenBoughtTogether] = await Promise.all([
         getServerUser(),
@@ -183,6 +200,7 @@ export default async function ProductPage({ params }: PageProps): Promise<React.
                 oftenBoughtTogether={visibleBoughtTogether}
                 manufacturer={manufacturer}
                 distributor={distributor}
+                initialShadeId={typeof shade === 'string' ? shade : undefined}
             />
         </>
     );

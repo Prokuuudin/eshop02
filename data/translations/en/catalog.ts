@@ -50,6 +50,7 @@ const enCatalog: Record<string, string> = {
   'product.loginToSeePrice': 'Log in to see the price',
   'product.selectVariant': 'Select option',
   'product.selectVariantRequired': 'Please select',
+  'product.variantUnavailable': 'Unavailable',
   'product.bulkProgressLabel': '{remaining} more pcs → {price}',
   'product.bulkProgressUnlocked': 'Wholesale price active!',
   'product.addToWishlist': 'Add to Wishlist',

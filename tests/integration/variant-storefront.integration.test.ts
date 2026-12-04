@@ -31,7 +31,7 @@ let catalogService: typeof import('@/lib/catalog-service')
 let productsRoute: typeof import('@/app/api/products/route').GET
 let initialCatalog: typeof import('@/lib/initial-catalog-products')
 
-const CHILD_IDS = ['vs-child-1', 'vs-child-2', 'vs-child-3', 'vs-child-5', 'vs-child-4', 'vs-child-6', 'vs-child-7', 'vs-child-off', 'vs-child-arch']
+const CHILD_IDS = ['vs-child-1', 'vs-child-2', 'vs-child-3', 'vs-child-5', 'vs-child-4', 'vs-child-6', 'vs-child-7', 'vs-child-off', 'vs-child-arch', 'vs-child-stale']
 const freePort = (): Promise<number> => new Promise((resolve) => {
   const probe = createServer()
   probe.listen(0, '127.0.0.1', () => { const p = (probe.address() as { port: number }).port; probe.close(() => resolve(p)) })
@@ -123,6 +123,8 @@ beforeAll(async () => {
     data: { ...base, id: 'vs-parent-arch', title: 'Vartest shade archived', price: 3, isDeleted: true, technicalSpecs: { __variantGroupsJson: groups('vs-child-arch') } },
   })
   await child('vs-child-arch', 'vs-parent-arch', { price: 6.2 })
+  // Marked for vs-parent, but vs-parent does not list it: a stale link.
+  await child('vs-child-stale', 'vs-parent', { price: 6.3 })
 
   await db.product.create({
     data: {
@@ -262,6 +264,48 @@ describe('the parent summary', () => {
     expect(parent.variantOffers?.map((offer) => offer.id)).toEqual(['vs-child-1', 'vs-child-2', 'vs-child-3', 'vs-child-5'])
     expect(parent.price).toBe(12.15)
     expect(parent.stock).toBe(12)
+    // The shade list served to the page is the DB one as well.
+    expect(parent.technicalSpecs?.__variantGroupsJson).toBe(groups('vs-child-1', 'vs-child-2', 'vs-child-3', 'vs-child-5'))
+  })
+
+  it('keeps the DB shade list when an override drops the parent technical specs', async () => {
+    await db.keyValueSetting.create({
+      data: { key: 'product-overrides', value: { 'vs-parent': { technicalSpecs: { Volume: '60 ml' } } } },
+    })
+    const parent = (await store.getMergedProductById('vs-parent'))!
+    expect(parent.technicalSpecs).toEqual({ Volume: '60 ml', __variantGroupsJson: groups('vs-child-1', 'vs-child-2', 'vs-child-3', 'vs-child-5') })
+    const refreshed = (await store.getDbProductsPaginated({ ids: ['vs-parent'] })).products[0]
+    expect(refreshed.technicalSpecs?.__variantGroupsJson).toBe(groups('vs-child-1', 'vs-child-2', 'vs-child-3', 'vs-child-5'))
+  })
+})
+
+describe("a product's own URL", () => {
+  it('leads a validly linked child to its parent', async () => {
+    expect(await store.getVariantChildRoute('vs-child-1')).toEqual({ kind: 'shade', parentId: 'vs-parent' })
+    expect(await store.getVariantChildRoute('vs-child-3')).toEqual({ kind: 'shade', parentId: 'vs-parent' })
+  })
+
+  it('is not found for a child whose link is not valid', async () => {
+    for (const id of ['vs-child-off', 'vs-child-arch', 'vs-child-stale']) {
+      expect(await store.getVariantChildRoute(id), id).toEqual({ kind: 'not_found' })
+    }
+  })
+
+  it('is the product itself for parents, legacy and plain products', async () => {
+    for (const id of ['vs-parent', 'vs-legacy', 'vs-plain', 'vs-missing']) {
+      expect(await store.getVariantChildRoute(id), id).toEqual({ kind: 'product' })
+    }
+  })
+
+  it('follows DB rows only, not CMS overrides', async () => {
+    await db.keyValueSetting.create({
+      data: { key: 'product-overrides', value: {
+        'vs-child-1': { technicalSpecs: {} },
+        'vs-plain': { technicalSpecs: { __variantParentId: 'vs-parent' } },
+      } },
+    })
+    expect(await store.getVariantChildRoute('vs-child-1')).toEqual({ kind: 'shade', parentId: 'vs-parent' })
+    expect(await store.getVariantChildRoute('vs-plain')).toEqual({ kind: 'product' })
   })
 })
 

@@ -205,6 +205,23 @@ describe('per-user cart', () => {
     expect(useCart.getState().linesByUser.u1.map((line) => line.lineKey)).toEqual(['pv::Krāsu numurs=A-11'])
   })
 
+  it('drops a linked variant parent line, with or without a shade choice, and keeps its shade line', async () => {
+    const parentSpecs = { __variantGroupsJson: JSON.stringify([{ name: 'Shade', required: true, options: [{ value: 'S1', productId: 'shade-1' }] }]) }
+    useCart.setState({ linesByUser: { u1: [
+      { id: 'parent', lineKey: 'parent', quantity: 1 },
+      { id: 'parent', lineKey: 'parent::Shade=S1', quantity: 1, selectedVariants: [{ groupName: 'Shade', value: 'S1' }] },
+      { id: 'shade-1', lineKey: 'shade-1', quantity: 3 },
+    ] } })
+    serveCatalog([
+      product('parent', 10, { technicalSpecs: parentSpecs }),
+      product('shade-1', 12, { technicalSpecs: { __variantParentId: 'parent' } }),
+    ])
+
+    expect(await loginAs('u1')).toBe(2)
+    expect(useCart.getState().linesByUser.u1.map((line) => line.lineKey)).toEqual(['shade-1'])
+    expect(useCart.getState().items).toEqual([expect.objectContaining({ id: 'shade-1', price: 12, quantity: 3, selectedVariants: undefined })])
+  })
+
   it('discards a restore that finishes after the user has already logged out', async () => {
     useCart.setState({ linesByUser: { u1: [{ id: 'p1', lineKey: 'p1', quantity: 1 }] } })
     let respond: (value: Response) => void = () => {}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getVariantGroups, getMissingRequiredGroups, getPreselectedVariants, isSelectedVariantsInput, resolveSelectedVariants, sumPriceAdjustment, VARIANT_PARENT_KEY, getLinkedVariantGroup, isVariantParent, getVariantParentId, getLinkedChildIds, validateLinkedVariantGroups, isValidVariantLink, pickVariantOffer } from './product-variants'
+import { getVariantGroups, getMissingRequiredGroups, getPreselectedVariants, isSelectedVariantsInput, resolveSelectedVariants, sumPriceAdjustment, VARIANT_PARENT_KEY, getLinkedVariantGroup, isVariantParent, getVariantParentId, getLinkedChildIds, validateLinkedVariantGroups, isValidVariantLink, pickVariantOffer, isVariantOptionAvailable, getInitialVariantSelection } from './product-variants'
 import type { VariantGroup, SelectedVariant, Product } from '@/data/products'
 
 describe('getVariantGroups', () => {
@@ -287,5 +287,49 @@ describe('malformed stored options', () => {
   it('empty productId counts as unlinked', () => {
     expect(getLinkedVariantGroup([{ name: 'a', required: true, options: [{ value: 'x', productId: '' }] }])).toBeUndefined()
     expect(validateLinkedVariantGroups([linkedGroup({ options: [{ value: 'S1', productId: 'child-1' }, { value: 'S2', productId: '' }] })], 'parent')).toEqual(['partial_links'])
+  })
+})
+
+describe('shade availability and initial selection', () => {
+  const offers = [
+    { id: 'child-1', stock: 4 },
+    { id: 'child-2', stock: 0 },
+    { id: 'child-3', stock: 9, priceUnavailable: true },
+  ] as Product[]
+  const group = linkedGroup({ options: [
+    { value: 'S1', productId: 'child-1' }, { value: 'S2', productId: 'child-2' },
+    { value: 'S3', productId: 'child-3' }, { value: 'S4', productId: 'child-4' },
+  ] })
+
+  it('a shade is available only with an offered, purchasable child in stock', () => {
+    expect(group.options.map((option) => isVariantOptionAvailable(option, offers))).toEqual([true, false, false, false])
+    expect(isVariantOptionAvailable({ value: 'S1', productId: 'child-1' }, undefined)).toBe(false)
+    expect(isVariantOptionAvailable({ value: 'legacy' }, offers)).toBe(false)
+  })
+
+  it('preselects the requested shade only when it is available', () => {
+    expect(getInitialVariantSelection([group], offers, 'child-1')).toEqual([{ groupName: 'Shade', value: 'S1' }])
+    expect(getInitialVariantSelection([group], offers, 'child-2')).toEqual([])
+    expect(getInitialVariantSelection([group], offers, 'child-4')).toEqual([])
+    expect(getInitialVariantSelection([group], offers, 'unknown')).toEqual([])
+    expect(getInitialVariantSelection([group], offers)).toEqual([])
+  })
+
+  it('a preselected linked option counts only when available; an available shade wins over it', () => {
+    const preselected = linkedGroup({ options: [{ value: 'S1', productId: 'child-1' }, { value: 'S2', productId: 'child-2', preselected: true }] })
+    expect(getInitialVariantSelection([preselected], offers)).toEqual([])
+    const inStock = [...offers, { id: 'child-5', stock: 1 }] as Product[]
+    const available = linkedGroup({ options: [
+      { value: 'S1', productId: 'child-1', preselected: true }, { value: 'S2', productId: 'child-2' }, { value: 'S5', productId: 'child-5' },
+    ] })
+    expect(getInitialVariantSelection([available], inStock)).toEqual([{ groupName: 'Shade', value: 'S1' }])
+    expect(getInitialVariantSelection([available], inStock, 'child-5')).toEqual([{ groupName: 'Shade', value: 'S5' }])
+    expect(getInitialVariantSelection([available], inStock, 'child-2')).toEqual([{ groupName: 'Shade', value: 'S1' }])
+  })
+
+  it('legacy groups keep their preselection exactly as before', () => {
+    const legacy: VariantGroup[] = [{ name: 'Size', required: true, options: [{ value: 'M' }, { value: 'L', priceAdjustment: 2.5, preselected: true }] }]
+    expect(getInitialVariantSelection(legacy, undefined, 'child-1')).toEqual(getPreselectedVariants(legacy))
+    expect(getInitialVariantSelection(undefined, offers, 'child-1')).toEqual([])
   })
 })

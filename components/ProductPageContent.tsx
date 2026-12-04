@@ -27,9 +27,11 @@ type Props = {
     oftenBoughtTogether: Product[];
     manufacturer?: BrandManufacturerInfo;
     distributor?: BrandManufacturerInfo;
+    /** Shade (linked child id) to start with, from `?shade=`. */
+    initialShadeId?: string;
 };
 
-export default function ProductPageContent({ product, relatedProducts, oftenBoughtTogether, manufacturer, distributor }: Props): JSX.Element {
+export default function ProductPageContent({ product, relatedProducts, oftenBoughtTogether, manufacturer, distributor, initialShadeId }: Props): JSX.Element {
     const {
         t,
         language,
@@ -129,7 +131,9 @@ export default function ProductPageContent({ product, relatedProducts, oftenBoug
                     <div className="contents md:flex md:flex-col md:gap-4">
                         <div className="order-2 md:order-none">
                             <ProductInfo
+                                key={`${product.id}:${initialShadeId ?? ''}`}
                                 product={product}
+                                initialShadeId={initialShadeId}
                                 localizedTitle={localizedTitle}
                                 ratingCount={ratingCount}
                                 displayPrice={displayPrice}

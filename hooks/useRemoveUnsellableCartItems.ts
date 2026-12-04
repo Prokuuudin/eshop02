@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { findUnsellableCartIds } from '@/lib/product-sellability';
 
-type ProductsResponse = { data?: { products?: Array<{ id: string; priceUnavailable?: boolean }> } };
+type ProductsResponse = { data?: { products?: Array<{ id: string; priceUnavailable?: boolean; technicalSpecs?: Record<string, string> | null }> } };
 
 /** Removes cart lines whose product is no longer for sale (checked once per id set). */
 export function useRemoveUnsellableCartItems(

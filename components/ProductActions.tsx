@@ -11,6 +11,8 @@ interface ProductActionsProps {
     minOrderQuantity: number;
     displayPrice: number;
     selectedVariants?: SelectedVariant[];
+    /** The product the page shows (wishlist, news); differs from `product` when a linked shade is sold. */
+    pageProduct?: Product;
 }
 
 export const ProductActions: React.FC<ProductActionsProps> = ({
@@ -18,6 +20,7 @@ export const ProductActions: React.FC<ProductActionsProps> = ({
     minOrderQuantity,
     displayPrice,
     selectedVariants,
+    pageProduct = product,
 }) => {
     const { t } = useTranslation();
     const [quantity, setQuantity] = useState(minOrderQuantity);
@@ -32,14 +35,14 @@ export const ProductActions: React.FC<ProductActionsProps> = ({
                         onQuantityChange={setQuantity}
                     />
                 </div>
-                <WishlistButton product={product} asButton />
+                <WishlistButton product={pageProduct} asButton />
             </div>
             {minOrderQuantity > 1 && (
                 <p className="text-xs text-muted-foreground mt-2">
                     {t('product.minimumOrder')}: {minOrderQuantity} {t('product.pcs')}
                 </p>
             )}
-            <ProductNewsWidget product={product} />
+            <ProductNewsWidget product={pageProduct} />
         </div>
     );
 };

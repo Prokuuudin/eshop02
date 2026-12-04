@@ -29,7 +29,7 @@ import {
     type StorefrontCardRow,
     type StorefrontFilterIndexRow,
 } from '@/lib/product-storefront-rows';
-import { asSpecs, getLinkedChildIds, getVariantGroups, isValidVariantLink } from '@/lib/product-variants';
+import { VARIANT_GROUPS_KEY, asSpecs, getLinkedChildIds, getVariantGroups, getVariantParentId, isValidVariantLink } from '@/lib/product-variants';
 
 export type ProductOverride = Partial<Omit<Product, 'id'>>;
 
@@ -189,11 +189,11 @@ export async function attachVariantSummary(
             const child = childById.get(id);
             return row && child && isValidVariantLink(parent.link, row) ? [child] : [];
         });
-        return summarizeVariantParent(product, offers, options.withOffers);
+        return summarizeVariantParent(product, offers, options.withOffers, asSpecs(parent.link.technicalSpecs)?.[VARIANT_GROUPS_KEY]);
     });
 }
 
-function summarizeVariantParent(parent: Product, offers: Product[], withOffers: boolean): Product {
+function summarizeVariantParent(parent: Product, offers: Product[], withOffers: boolean, dbGroupsJson: string | undefined): Product {
     const {
         sku: _sku, barcode: _barcode, oldPrice: _oldPrice, bulkPricingTiers: _tiers, priceUnavailable: _unavailable,
         campaignOffers: _campaignOffers, secondItemOffers: _secondItemOffers, variantOffers: _offers, ...rest
@@ -213,6 +213,8 @@ function summarizeVariantParent(parent: Product, offers: Product[], withOffers: 
             ...(cheapest.secondItemOffers ? { secondItemOffers: cheapest.secondItemOffers } : {}),
         }
         : { ...rest, priceUnavailable: true, stock: 0 };
+    // The shade list is the DB one too: a CMS override of technicalSpecs cannot hide, add or relabel shades.
+    if (dbGroupsJson) summary.technicalSpecs = { ...summary.technicalSpecs, [VARIANT_GROUPS_KEY]: dbGroupsJson };
     return withOffers ? { ...summary, variantOffers: offers } : summary;
 }
 
@@ -384,6 +386,23 @@ export const getMergedProductById = cache(async (productId: string): Promise<Pro
     });
     if (!row) return null;
     return (await normalizeStorefrontRows([row], undefined, { withOffers: true }))[0] ?? null;
+});
+
+/**
+ * Where a product's own URL leads (link rule "URL ребёнка"), read from DB rows only, never from a
+ * CMS override: a linked child goes to its parent when the link is valid and is not found otherwise.
+ */
+export type VariantChildRoute = { kind: 'product' } | { kind: 'shade'; parentId: string } | { kind: 'not_found' };
+
+export const getVariantChildRoute = cache(async (productId: string): Promise<VariantChildRoute> => {
+    const child = await prisma.product.findUnique({ where: { id: productId }, select: { id: true, technicalSpecs: true } });
+    const parentId = child ? getVariantParentId({ technicalSpecs: asSpecs(child.technicalSpecs) }) : undefined;
+    if (!child || !parentId) return { kind: 'product' };
+    const parent = await prisma.product.findUnique({
+        where: { id: parentId },
+        select: { id: true, isActive: true, isDeleted: true, technicalSpecs: true },
+    });
+    return parent && isValidVariantLink(parent, child) ? { kind: 'shade', parentId } : { kind: 'not_found' };
 });
 
 /** Bounded batch lookup. Result order follows `ids`, not database order. */

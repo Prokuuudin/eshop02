@@ -1,6 +1,6 @@
-import type { VariantGroup, SelectedVariant, Product } from '@/data/products'
+import type { VariantGroup, VariantOption, SelectedVariant, Product } from '@/data/products'
 
-const VARIANT_GROUPS_KEY = '__variantGroupsJson'
+export const VARIANT_GROUPS_KEY = '__variantGroupsJson'
 
 export function getVariantGroups(product: { technicalSpecs?: Record<string, string> | null }): VariantGroup[] | undefined {
   const raw = product.technicalSpecs?.[VARIANT_GROUPS_KEY]
@@ -166,4 +166,30 @@ export function pickVariantOffer(
   if (!choice) return undefined
   const productId = group.options.find((option) => option?.value === choice.value)?.productId
   return productId ? offers.find((offer) => offer.id === productId) : undefined
+}
+
+/** A linked shade can be chosen only when its child is offered, purchasable and in stock. */
+export function isVariantOptionAvailable(option: VariantOption | null | undefined, offers: Product[] | undefined): boolean {
+  const productId = option?.productId
+  const offer = productId ? offers?.find((candidate) => candidate.id === productId) : undefined
+  return !!offer && !offer.priceUnavailable && offer.stock > 0
+}
+
+/**
+ * Selection a product page starts with. Legacy groups keep their preselected options; the
+ * linked group starts from the requested shade (a child id), else from its preselected option,
+ * and only with an available shade — otherwise it starts empty and must be chosen.
+ */
+export function getInitialVariantSelection(
+  groups: VariantGroup[] | undefined,
+  offers: Product[] | undefined,
+  shadeId?: string,
+): SelectedVariant[] {
+  const linked = getLinkedVariantGroup(groups)
+  if (!linked) return getPreselectedVariants(groups)
+  const selection = getPreselectedVariants(groups?.filter((group) => group !== linked))
+  const available = linked.options.filter((option) => isVariantOptionAvailable(option, offers))
+  const option = (shadeId ? available.find((candidate) => candidate.productId === shadeId) : undefined)
+    ?? available.find((candidate) => candidate.preselected)
+  return option ? [...selection, { groupName: linked.name, value: option.value }] : selection
 }

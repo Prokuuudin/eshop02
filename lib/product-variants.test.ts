@@ -263,3 +263,29 @@ describe('pickVariantOffer', () => {
     expect(pickVariantOffer(offers, [legacy], [{ groupName: 'Size', value: 'L' }])).toBeUndefined()
   })
 })
+
+describe('malformed stored options', () => {
+  const malformed = [{ name: 'Shade', required: true, options: [null, 'x', { value: 'S1', productId: 'child-1' }] }] as unknown as VariantGroup[]
+  const specs = { __variantGroupsJson: JSON.stringify(malformed) }
+  it('never throws on null or non-object options', () => {
+    expect(isVariantParent({ technicalSpecs: specs })).toBe(true)
+    expect(getLinkedChildIds(malformed)).toEqual(['child-1'])
+    expect(() => validateLinkedVariantGroups(malformed, 'parent')).not.toThrow()
+    expect(pickVariantOffer([{ id: 'child-1' }] as Product[], malformed, [{ groupName: 'Shade', value: 'S1' }])?.id).toBe('child-1')
+    const parent = { id: 'parent', isActive: true, isDeleted: false, technicalSpecs: specs }
+    expect(isValidVariantLink(parent, { id: 'child-9', technicalSpecs: { [VARIANT_PARENT_KEY]: 'parent' } })).toBe(false)
+    expect(isValidVariantLink(parent, { id: 'child-1', technicalSpecs: { [VARIANT_PARENT_KEY]: 'parent' } })).toBe(true)
+  })
+  it('only-null options are not a linked group', () => {
+    const nulls = [{ name: 'Shade', required: true, options: [null] }] as unknown as VariantGroup[]
+    expect(isVariantParent({ technicalSpecs: { __variantGroupsJson: JSON.stringify(nulls) } })).toBe(false)
+    expect(validateLinkedVariantGroups(nulls, 'parent')).toEqual([])
+  })
+  it('priceAdjustment 0 on a linked option is rejected', () => {
+    expect(validateLinkedVariantGroups([linkedGroup({ options: [{ value: 'S1', productId: 'child-1', priceAdjustment: 0 }, { value: 'S2', productId: 'child-2' }] })], 'parent')).toEqual(['price_adjustment'])
+  })
+  it('empty productId counts as unlinked', () => {
+    expect(getLinkedVariantGroup([{ name: 'a', required: true, options: [{ value: 'x', productId: '' }] }])).toBeUndefined()
+    expect(validateLinkedVariantGroups([linkedGroup({ options: [{ value: 'S1', productId: 'child-1' }, { value: 'S2', productId: '' }] })], 'parent')).toEqual(['partial_links'])
+  })
+})

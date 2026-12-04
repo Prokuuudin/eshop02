@@ -96,12 +96,14 @@ function asSpecs(technicalSpecs: unknown): Record<string, string> | null {
     : null
 }
 
-function hasProductId(option: { productId?: unknown }): boolean {
-  return typeof option.productId === 'string' && option.productId.length > 0
+function hasProductId(option: unknown): boolean {
+  if (!option || typeof option !== 'object') return false
+  const productId = (option as { productId?: unknown }).productId
+  return typeof productId === 'string' && productId.length > 0
 }
 
 function linkedGroupsOf(groups: VariantGroup[] | undefined): VariantGroup[] {
-  return (groups ?? []).filter((group) => Array.isArray(group?.options) && group.options.some(hasProductId))
+  return (groups ?? []).filter((group) => !!group && Array.isArray(group.options) && group.options.some(hasProductId))
 }
 
 /** The group where at least one option links to a stock product. */
@@ -133,7 +135,7 @@ export function validateLinkedVariantGroups(groups: VariantGroup[], selfId: stri
   const options = linked.flatMap((group) => group.options)
   if (options.some((option) => !hasProductId(option))) errors.push('partial_links')
   if (linked.some((group) => !group.required)) errors.push('not_required')
-  if (options.some((option) => option.priceAdjustment !== undefined && option.priceAdjustment !== null)) errors.push('price_adjustment')
+  if (options.some((option) => !!option && typeof option === 'object' && option.priceAdjustment !== undefined && option.priceAdjustment !== null)) errors.push('price_adjustment')
   const ids = options.filter(hasProductId).map((option) => option.productId as string)
   if (new Set(ids).size !== ids.length) errors.push('duplicate_child')
   if (ids.includes(selfId)) errors.push('self_link')
@@ -159,8 +161,8 @@ export function pickVariantOffer(
 ): Product | undefined {
   const group = getLinkedVariantGroup(groups)
   if (!offers || !group) return undefined
-  const choice = selected.find((entry) => entry.groupName === group.name)
+  const choice = selected.find((entry) => entry?.groupName === group.name)
   if (!choice) return undefined
-  const productId = group.options.find((option) => option.value === choice.value)?.productId
+  const productId = group.options.find((option) => option?.value === choice.value)?.productId
   return productId ? offers.find((offer) => offer.id === productId) : undefined
 }

@@ -2,26 +2,7 @@
 
 import { useEffect } from 'react'
 import { useReportWebVitals } from 'next/web-vitals'
-
-type Payload = Record<string, unknown> & { type: 'vitals' | 'error' }
-
-function send(payload: Payload): void {
-  try {
-    const body = JSON.stringify(payload)
-    if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
-      navigator.sendBeacon('/api/telemetry', new Blob([body], { type: 'application/json' }))
-      return
-    }
-    void fetch('/api/telemetry', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-      keepalive: true,
-    }).catch(() => {})
-  } catch {
-    /* never let telemetry throw */
-  }
-}
+import { reportClientError, reportWebVital } from '@/lib/client-telemetry'
 
 /**
  * First-party RUM: reports Core Web Vitals and uncaught client errors to
@@ -30,16 +11,20 @@ function send(payload: Payload): void {
  */
 export default function TelemetryReporter(): null {
   useReportWebVitals((metric) => {
-    send({ type: 'vitals', name: metric.name, value: metric.value, rating: metric.rating, path: location.pathname })
+    reportWebVital({
+      name: metric.name,
+      value: metric.value,
+      rating: metric.rating,
+      path: window.location.pathname,
+    })
   })
 
   useEffect(() => {
     const onError = (e: ErrorEvent): void => {
-      send({ type: 'error', message: e.message, stack: e.error?.stack, path: location.pathname })
+      reportClientError(e.error ?? e.message, window.location.pathname)
     }
     const onRejection = (e: PromiseRejectionEvent): void => {
-      const reason = e.reason as { message?: string; stack?: string } | undefined
-      send({ type: 'error', message: reason?.message ?? String(e.reason), stack: reason?.stack, path: location.pathname })
+      reportClientError(e.reason, window.location.pathname)
     }
     window.addEventListener('error', onError)
     window.addEventListener('unhandledrejection', onRejection)

@@ -3,6 +3,8 @@
 import { useEffect } from 'react'
 import Link from '@/components/LocalizedLink'
 import { Button } from '@/components/ui/button'
+import { recoverFromChunkLoadError } from '@/lib/chunk-error-recovery'
+import { reportClientError } from '@/lib/client-telemetry'
 import { useTranslation } from '@/lib/use-translation'
 
 /**
@@ -22,6 +24,8 @@ export default function RouteError({
 
   useEffect(() => {
     console.error(error)
+    reportClientError(error, window.location.pathname)
+    recoverFromChunkLoadError(error)
   }, [error])
 
   return (

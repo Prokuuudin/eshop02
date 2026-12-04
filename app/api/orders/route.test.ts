@@ -888,6 +888,83 @@ it('rejects a released idempotent checkout instead of clearing the customer cart
     expect(recomputeOrderPricing).toHaveBeenCalledWith(expect.objectContaining({ promoCode: 'SALE10', bonusSpent: 100, userId: 'u1' }), fakeTx)
     expect(await persistedOrder()).toMatchObject({ promoCode: 'SALE10', discount: 5, bonusSpent: 100, bonusEarned: 20, total: 49, userId: 'u1' })
   })
+
+  // ── Variant-linked products: the real catalog gate (getCatalogPrices) behind the route ──────
+
+  describe('variant-linked products', () => {
+    const shadeGroups = JSON.stringify([{
+      name: 'Shade', required: true, options: [{ value: 'Shade 1', productId: 'vc-c1' }, { value: 'Shade 2', productId: 'vc-c2' }],
+    }])
+    const row = (id: string, price: number, technicalSpecs: Record<string, string>, over: Record<string, unknown> = {}) => ({
+      id, title: `Synthetic ${id}`, brand: 'Synthetic', image: `/synthetic/${id}.jpg`, category: 'hair', rating: 0, stock: 5, sku: `SYN-${id.toUpperCase()}`,
+      price, oldPrice: null, bulkPricingTiers: null, bonusRate: null, isActive: true, isDeleted: false,
+      externalId: null, erpPriceMissing: false, manualPriceApproved: false, manualApprovedPrice: null, technicalSpecs, ...over,
+    })
+    const parentRow = (over: Record<string, unknown> = {}) => row('vc-parent', 99, { __variantGroupsJson: shadeGroups }, over)
+    const childRow = (id: string, over: Record<string, unknown> = {}) => row(id, 12.5, { __variantParentId: 'vc-parent' }, over)
+
+    /** Serves every product read of the checkout transaction (pricing, parent lookup, snapshot). */
+    function productTable(rows: Array<ReturnType<typeof row>>) {
+      dbProducts.mockImplementation((async ({ where }: { where: { id: { in: string[] }; isActive?: boolean; isDeleted?: boolean } }) =>
+        rows.filter((candidate) => where.id.in.includes(candidate.id)
+          && (where.isActive === undefined || candidate.isActive === where.isActive)
+          && (where.isDeleted === undefined || candidate.isDeleted === where.isDeleted))) as never)
+    }
+
+    beforeEach(async () => {
+      // Real catalog pricing over the fake transaction; only the error class is the route's (mocked) one.
+      const actual = await vi.importActual<typeof import('@/lib/server-pricing')>('@/lib/server-pricing')
+      vi.mocked(recomputeOrderPricing).mockImplementation(async (input, tx) => {
+        const items = await actual.resolveLineItems(input.items, tx)
+        const unavailable = items.filter((item) => !item.fromCatalog).map((item) => item.id)
+        if (unavailable.length > 0) throw new ProductUnavailableError([...new Set(unavailable)])
+        const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
+        return { items, subtotal, discount: 0, tax: 0, delivery: 0, bonusSpent: 0, bonusEarned: 0, total: subtotal, promoApplied: false }
+      })
+    })
+
+    it('rejects the parent id with 409 and persists no order', async () => {
+      productTable([parentRow(), childRow('vc-c1'), childRow('vc-c2')])
+      const res = await POST(makeRequest({ ...VALID_ORDER, items: [{ id: 'vc-parent', quantity: 1 }] }))
+      expect(res.status).toBe(409)
+      expect(await res.json()).toEqual({ error: 'product_unavailable', items: ['vc-parent'] })
+      await expect(vi.mocked(createServerOrder).mock.results[0].value).rejects.toBeInstanceOf(ProductUnavailableError)
+      expect(sendEmail).not.toHaveBeenCalled()
+    })
+
+    it('sells a validly linked child: its own price and SKU, no variant selection in the snapshot', async () => {
+      productTable([parentRow(), childRow('vc-c1'), childRow('vc-c2')])
+      const res = await POST(makeRequest({ ...VALID_ORDER, items: [{ id: 'vc-c1', quantity: 2, price: 0.01 }] }))
+      expect(res.status).toBe(200)
+      const [item] = (await persistedOrder()).items
+      expect(item).toMatchObject({ id: 'vc-c1', sku: 'SYN-VC-C1', price: 12.5, quantity: 2, lineKey: 'vc-c1' })
+      expect(item.selectedVariants ?? []).toEqual([])
+      expect(item).not.toHaveProperty('variantLabel')
+    })
+
+    it.each([
+      ['its parent is inactive', [parentRow({ isActive: false }), childRow('vc-c1')]],
+      ['its parent no longer lists it', [parentRow({ technicalSpecs: { __variantGroupsJson: JSON.stringify([{ name: 'Shade', required: true, options: [{ value: 'Shade 2', productId: 'vc-c2' }] }]) } }), childRow('vc-c1')]],
+      ['it carries the mark of another parent', [parentRow(), childRow('vc-c1', { technicalSpecs: { __variantParentId: 'vc-elsewhere' } })]],
+    ])('rejects a child when %s', async (_case, rows) => {
+      productTable(rows)
+      const res = await POST(makeRequest({ ...VALID_ORDER, items: [{ id: 'vc-c1', quantity: 1 }] }))
+      expect(res.status).toBe(409)
+      expect(await res.json()).toEqual({ error: 'product_unavailable', items: ['vc-c1'] })
+    })
+
+    it('keeps a legacy text option with priceAdjustment priced and snapshotted as before', async () => {
+      productTable([row('p1', 25, DB_PRODUCT_P1.technicalSpecs)])
+      const res = await POST(makeRequest({ ...VALID_ORDER, items: [{ id: 'p1', quantity: 2, selectedVariants: [{ groupName: 'Size', value: '500ml' }] }] }))
+      expect(res.status).toBe(200)
+      const [item] = (await persistedOrder()).items
+      expect(item).toMatchObject({
+        id: 'p1', price: 25, quantity: 2,
+        selectedVariants: [{ groupName: 'Size', value: '500ml', priceAdjustment: -5 }],
+        variantLabel: 'Size: 500ml', lineKey: 'p1::Size=500ml',
+      })
+    })
+  })
 })
 vi.mock('@/lib/grins-import-maintenance', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/grins-import-maintenance')>(),

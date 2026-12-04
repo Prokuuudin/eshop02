@@ -1,4 +1,4 @@
-import type { VariantGroup, SelectedVariant } from '@/data/products'
+import type { VariantGroup, SelectedVariant, Product } from '@/data/products'
 
 const VARIANT_GROUPS_KEY = '__variantGroupsJson'
 
@@ -77,4 +77,90 @@ export function getPreselectedVariants(groups: VariantGroup[] | undefined): Sele
     }
   }
   return result
+}
+
+/** Back-reference written by the server on a stock product ("child") linked from a parent's variant option. */
+export const VARIANT_PARENT_KEY = '__variantParentId'
+
+export type LinkedVariantError =
+  | 'mixed_groups'
+  | 'partial_links'
+  | 'not_required'
+  | 'price_adjustment'
+  | 'duplicate_child'
+  | 'self_link'
+
+function asSpecs(technicalSpecs: unknown): Record<string, string> | null {
+  return technicalSpecs && typeof technicalSpecs === 'object' && !Array.isArray(technicalSpecs)
+    ? technicalSpecs as Record<string, string>
+    : null
+}
+
+function hasProductId(option: { productId?: unknown }): boolean {
+  return typeof option.productId === 'string' && option.productId.length > 0
+}
+
+function linkedGroupsOf(groups: VariantGroup[] | undefined): VariantGroup[] {
+  return (groups ?? []).filter((group) => Array.isArray(group?.options) && group.options.some(hasProductId))
+}
+
+/** The group where at least one option links to a stock product. */
+export function getLinkedVariantGroup(groups: VariantGroup[] | undefined): VariantGroup | undefined {
+  return linkedGroupsOf(groups)[0]
+}
+
+export function isVariantParent(product: { technicalSpecs?: Record<string, string> | null }): boolean {
+  return getLinkedVariantGroup(getVariantGroups(product)) !== undefined
+}
+
+export function getVariantParentId(product: { technicalSpecs?: Record<string, string> | null }): string | undefined {
+  const value = product.technicalSpecs?.[VARIANT_PARENT_KEY]
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
+export function getLinkedChildIds(groups: VariantGroup[] | undefined): string[] {
+  const group = getLinkedVariantGroup(groups)
+  if (!group) return []
+  return group.options.filter(hasProductId).map((option) => option.productId as string)
+}
+
+/** Structural rules for a parent's groups; legacy groups (no productId anywhere) always pass. */
+export function validateLinkedVariantGroups(groups: VariantGroup[], selfId: string): LinkedVariantError[] {
+  const linked = linkedGroupsOf(groups)
+  if (linked.length === 0) return []
+  const errors: LinkedVariantError[] = []
+  if (groups.length !== 1) errors.push('mixed_groups')
+  const options = linked.flatMap((group) => group.options)
+  if (options.some((option) => !hasProductId(option))) errors.push('partial_links')
+  if (linked.some((group) => !group.required)) errors.push('not_required')
+  if (options.some((option) => option.priceAdjustment !== undefined && option.priceAdjustment !== null)) errors.push('price_adjustment')
+  const ids = options.filter(hasProductId).map((option) => option.productId as string)
+  if (new Set(ids).size !== ids.length) errors.push('duplicate_child')
+  if (ids.includes(selfId)) errors.push('self_link')
+  return errors
+}
+
+/** A link is valid only when the parent is live, lists the child, and the child points back. */
+export function isValidVariantLink(
+  parent: { id: string; isActive: boolean; isDeleted: boolean; technicalSpecs: unknown },
+  child: { id: string; technicalSpecs: unknown },
+): boolean {
+  if (!parent.isActive || parent.isDeleted) return false
+  const groups = getVariantGroups({ technicalSpecs: asSpecs(parent.technicalSpecs) })
+  if (!getLinkedChildIds(groups).includes(child.id)) return false
+  return getVariantParentId({ technicalSpecs: asSpecs(child.technicalSpecs) }) === parent.id
+}
+
+/** The child offer matching the selected option of the linked group, if any. */
+export function pickVariantOffer(
+  offers: Product[] | undefined,
+  groups: VariantGroup[] | undefined,
+  selected: SelectedVariant[],
+): Product | undefined {
+  const group = getLinkedVariantGroup(groups)
+  if (!offers || !group) return undefined
+  const choice = selected.find((entry) => entry.groupName === group.name)
+  if (!choice) return undefined
+  const productId = group.options.find((option) => option.value === choice.value)?.productId
+  return productId ? offers.find((offer) => offer.id === productId) : undefined
 }

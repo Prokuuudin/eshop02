@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { getVariantGroups, getMissingRequiredGroups, getPreselectedVariants, isSelectedVariantsInput, resolveSelectedVariants, sumPriceAdjustment } from './product-variants'
-import type { VariantGroup, SelectedVariant } from '@/data/products'
+import { getVariantGroups, getMissingRequiredGroups, getPreselectedVariants, isSelectedVariantsInput, resolveSelectedVariants, sumPriceAdjustment, VARIANT_PARENT_KEY, getLinkedVariantGroup, isVariantParent, getVariantParentId, getLinkedChildIds, validateLinkedVariantGroups, isValidVariantLink, pickVariantOffer } from './product-variants'
+import type { VariantGroup, SelectedVariant, Product } from '@/data/products'
 
 describe('getVariantGroups', () => {
   it('returns undefined when technicalSpecs is missing', () => {
@@ -161,5 +161,105 @@ describe('resolveSelectedVariants — checkout re-derives the choice from DB var
     expect(isSelectedVariantsInput([{ groupName: 'a', value: 1 }])).toBe(false)
     expect(isSelectedVariantsInput([{ groupName: 'a'.repeat(201), value: 'b' }])).toBe(false)
     expect(isSelectedVariantsInput(Array.from({ length: 21 }, () => ({ groupName: 'a', value: 'b' })))).toBe(false)
+  })
+})
+
+const linkedGroup = (overrides: Partial<VariantGroup> = {}): VariantGroup => ({
+  name: 'Shade',
+  required: true,
+  options: [{ value: 'S1', productId: 'child-1' }, { value: 'S2', productId: 'child-2' }],
+  ...overrides,
+})
+const specsOf = (groups: VariantGroup[]) => ({ __variantGroupsJson: JSON.stringify(groups) })
+
+describe('linked variant helpers', () => {
+  it('exposes the reserved parent key', () => {
+    expect(VARIANT_PARENT_KEY).toBe('__variantParentId')
+  })
+
+  it('getLinkedVariantGroup returns the group with productId options only', () => {
+    const plain: VariantGroup = { name: 'Size', required: false, options: [{ value: 'L' }] }
+    expect(getLinkedVariantGroup(undefined)).toBeUndefined()
+    expect(getLinkedVariantGroup([plain])).toBeUndefined()
+    expect(getLinkedVariantGroup([plain, linkedGroup()])?.name).toBe('Shade')
+  })
+
+  it('isVariantParent / getLinkedChildIds / getVariantParentId', () => {
+    expect(isVariantParent({ technicalSpecs: specsOf([linkedGroup()]) })).toBe(true)
+    expect(isVariantParent({ technicalSpecs: specsOf([{ name: 'a', required: false, options: [{ value: 'x' }] }]) })).toBe(false)
+    expect(isVariantParent({ technicalSpecs: { __variantGroupsJson: '{bad' } })).toBe(false)
+    expect(isVariantParent({})).toBe(false)
+    expect(getLinkedChildIds([linkedGroup()])).toEqual(['child-1', 'child-2'])
+    expect(getLinkedChildIds(undefined)).toEqual([])
+    expect(getVariantParentId({ technicalSpecs: { [VARIANT_PARENT_KEY]: 'p1' } })).toBe('p1')
+    expect(getVariantParentId({ technicalSpecs: { [VARIANT_PARENT_KEY]: '' } })).toBeUndefined()
+    expect(getVariantParentId({ technicalSpecs: null })).toBeUndefined()
+  })
+})
+
+describe('validateLinkedVariantGroups', () => {
+  it('accepts a valid linked group', () => {
+    expect(validateLinkedVariantGroups([linkedGroup()], 'parent')).toEqual([])
+  })
+  it('accepts legacy groups without productId', () => {
+    const legacy: VariantGroup = { name: 'Size', required: false, options: [{ value: 'L', priceAdjustment: 2 }] }
+    expect(validateLinkedVariantGroups([legacy, { ...legacy, name: 'Other' }], 'parent')).toEqual([])
+  })
+  it('flags partial links', () => {
+    expect(validateLinkedVariantGroups([linkedGroup({ options: [{ value: 'S1', productId: 'child-1' }, { value: 'S2' }] })], 'parent')).toEqual(['partial_links'])
+  })
+  it('flags mixed groups', () => {
+    const other: VariantGroup = { name: 'Size', required: true, options: [{ value: 'L' }] }
+    expect(validateLinkedVariantGroups([linkedGroup(), other], 'parent')).toEqual(['mixed_groups'])
+  })
+  it('flags not required', () => {
+    expect(validateLinkedVariantGroups([linkedGroup({ required: false })], 'parent')).toEqual(['not_required'])
+  })
+  it('flags price adjustment', () => {
+    expect(validateLinkedVariantGroups([linkedGroup({ options: [{ value: 'S1', productId: 'child-1', priceAdjustment: 1 }, { value: 'S2', productId: 'child-2' }] })], 'parent')).toEqual(['price_adjustment'])
+  })
+  it('flags duplicate child', () => {
+    expect(validateLinkedVariantGroups([linkedGroup({ options: [{ value: 'S1', productId: 'child-1' }, { value: 'S2', productId: 'child-1' }] })], 'parent')).toEqual(['duplicate_child'])
+  })
+  it('flags self link', () => {
+    expect(validateLinkedVariantGroups([linkedGroup()], 'child-1')).toEqual(['self_link'])
+  })
+})
+
+describe('isValidVariantLink', () => {
+  const parent = { id: 'parent', isActive: true, isDeleted: false, technicalSpecs: specsOf([linkedGroup()]) }
+  const child = { id: 'child-1', technicalSpecs: { [VARIANT_PARENT_KEY]: 'parent' } }
+
+  it('is true only when all four conditions hold', () => {
+    expect(isValidVariantLink(parent, child)).toBe(true)
+  })
+  it('is false for inactive or deleted parent', () => {
+    expect(isValidVariantLink({ ...parent, isActive: false }, child)).toBe(false)
+    expect(isValidVariantLink({ ...parent, isDeleted: true }, child)).toBe(false)
+  })
+  it('is false when the parent has no option for the child', () => {
+    expect(isValidVariantLink(parent, { ...child, id: 'child-9' })).toBe(false)
+  })
+  it('is false when the child points to another parent or none', () => {
+    expect(isValidVariantLink(parent, { id: 'child-1', technicalSpecs: { [VARIANT_PARENT_KEY]: 'other' } })).toBe(false)
+    expect(isValidVariantLink(parent, { id: 'child-1', technicalSpecs: {} })).toBe(false)
+    expect(isValidVariantLink(parent, { id: 'child-1', technicalSpecs: null })).toBe(false)
+  })
+  it('is false for malformed groups JSON or non-object specs', () => {
+    expect(isValidVariantLink({ ...parent, technicalSpecs: { __variantGroupsJson: '{bad' } }, child)).toBe(false)
+    expect(isValidVariantLink({ ...parent, technicalSpecs: 'x' }, child)).toBe(false)
+  })
+})
+
+describe('pickVariantOffer', () => {
+  const offers = [{ id: 'child-1' }, { id: 'child-2' }] as Product[]
+  it('returns the offer of the selected option', () => {
+    expect(pickVariantOffer(offers, [linkedGroup()], [{ groupName: 'Shade', value: 'S2' }])?.id).toBe('child-2')
+  })
+  it('returns undefined without selection, offers, or for legacy groups', () => {
+    expect(pickVariantOffer(offers, [linkedGroup()], [])).toBeUndefined()
+    expect(pickVariantOffer(undefined, [linkedGroup()], [{ groupName: 'Shade', value: 'S1' }])).toBeUndefined()
+    const legacy: VariantGroup = { name: 'Size', required: false, options: [{ value: 'L' }] }
+    expect(pickVariantOffer(offers, [legacy], [{ groupName: 'Size', value: 'L' }])).toBeUndefined()
   })
 })

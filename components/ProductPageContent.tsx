@@ -9,7 +9,7 @@ import { ProductBenefits } from '@/components/ProductBenefits';
 import ProductRequestSection from '@/components/ProductRequestSection';
 import ProductQuestionSection from '@/components/ProductQuestionSection';
 
-import React, { useEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { JSX } from 'react';
 import { Product } from '@/data/products';
 import { useViewedProducts } from '@/lib/viewed-products-store';
@@ -19,6 +19,7 @@ import type { BrandManufacturerInfo } from '@/lib/brands-config';
 import { useProductLocalization } from '@/hooks/useProductLocalization';
 
 import { getMinimumOrderQuantity, getDisplayPrice } from '@/lib/customer-segmentation';
+import { getInitialVariantSelection, getVariantGroups, pickVariantOffer } from '@/lib/product-variants';
 import { GA4_READY_EVENT, trackViewItem } from '@/lib/analytics';
 
 type Props = {
@@ -55,6 +56,17 @@ export default function ProductPageContent({ product, relatedProducts, oftenBoug
     );
     const recentViews = isClient ? getRecentViews(4) : [];
     const trackedProductRef = useRef<string | null>(null);
+
+    // The chosen linked shade is sold under its own id, so its volume tiers are the ones shown
+    // (the parent summary has none). The choice resets with the product or the requested shade.
+    const shadeKey = `${product.id}:${initialShadeId ?? ''}`;
+    const initialShade = useMemo(() => {
+        const groups = getVariantGroups(product);
+        return pickVariantOffer(product.variantOffers, groups, getInitialVariantSelection(groups, product.variantOffers, initialShadeId));
+    }, [product, initialShadeId]);
+    const [shadeChoice, setShadeChoice] = useState<{ key: string; offer?: Product } | null>(null);
+    const shade = shadeChoice?.key === shadeKey ? shadeChoice.offer : initialShade;
+    const handleShadeChange = useCallback((offer: Product | undefined) => setShadeChoice({ key: shadeKey, offer }), [shadeKey]);
 
     const minOrderQuantity = getMinimumOrderQuantity(product);
     const ratingCount = product.ratingCount ?? product.reviewCount ?? 0;
@@ -134,6 +146,7 @@ export default function ProductPageContent({ product, relatedProducts, oftenBoug
                                 key={`${product.id}:${initialShadeId ?? ''}`}
                                 product={product}
                                 initialShadeId={initialShadeId}
+                                onShadeChange={handleShadeChange}
                                 localizedTitle={localizedTitle}
                                 ratingCount={ratingCount}
                                 displayPrice={displayPrice}
@@ -147,7 +160,7 @@ export default function ProductPageContent({ product, relatedProducts, oftenBoug
                         </div>
                     </div>
                 </div>
-                <ProductBulkPricing product={product} />
+                <ProductBulkPricing product={shade ?? product} />
                 <ProductQuestionSection productName={localizedTitle} productId={product.id} />
                 <ProductReviews productId={product.id} />
                 <ProductRelatedList

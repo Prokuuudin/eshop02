@@ -77,8 +77,12 @@ function ImageSquaresGroup({
                 {option.value}
               </span>
             )}
-            <span className="text-xs font-medium text-foreground max-w-16 truncate">{option.value}</span>
-            {unavailable && <span className="sr-only">{unavailableLabel}</span>}
+            <span className={`text-xs font-medium text-foreground max-w-16 truncate${unavailable ? ' line-through' : ''}`}>{option.value}</span>
+            {unavailable && (
+              <span className="product-variant-selector__square-status max-w-16 text-center text-[10px] leading-tight text-muted-foreground">
+                {unavailableLabel}
+              </span>
+            )}
             {isAvailable ? null : <PriceAdjustmentLabel adjustment={option.priceAdjustment} locale={locale} />}
           </button></Hint>
         )

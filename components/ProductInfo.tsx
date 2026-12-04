@@ -24,6 +24,8 @@ interface ProductInfoProps {
     minOrderQuantity: number;
     /** Linked shade (child id) to start with. */
     initialShadeId?: string;
+    /** Reports the chosen linked shade (undefined = none), for page parts outside this block. */
+    onShadeChange?: (offer: Product | undefined) => void;
 }
 
 export const ProductInfo: React.FC<ProductInfoProps> = ({
@@ -35,6 +37,7 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
     priceLocale,
     minOrderQuantity,
     initialShadeId,
+    onShadeChange,
 }) => {
     const variantGroups = useMemo(() => getVariantGroups(product), [product]);
     const linkedGroup = useMemo(() => getLinkedVariantGroup(variantGroups), [variantGroups]);
@@ -50,6 +53,10 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
         image: offer.image || product.image,
         description: product.description,
     } : product, [offer, product]);
+    const handleVariantsChange = (next: SelectedVariant[]): void => {
+        setSelectedVariants(next);
+        if (linkedGroup) onShadeChange?.(pickVariantOffer(product.variantOffers, variantGroups, next));
+    };
     const priceAdjustment = useMemo(() => sumPriceAdjustment(selectedVariants), [selectedVariants]);
     const basePrice = offer ? getDisplayPrice(offer.price) : displayPrice;
     const baseOldPrice = offer ? (offer.oldPrice ? getDisplayPrice(offer.oldPrice) : undefined) : displayOldPrice;
@@ -69,7 +76,7 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
                 <ProductVariantSelector
                     groups={variantGroups}
                     selected={selectedVariants}
-                    onChange={setSelectedVariants}
+                    onChange={handleVariantsChange}
                     offers={linkedGroup ? product.variantOffers ?? [] : undefined}
                 />
             )}

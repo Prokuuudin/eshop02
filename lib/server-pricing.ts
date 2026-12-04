@@ -14,7 +14,7 @@ import { evaluatePromoCampaigns, type CampaignLineDiscount } from '@/lib/promo-c
 import { getValidOldPrice } from '@/lib/product-campaign-price'
 import { isPurchasable, PURCHASABLE_PRODUCT_WHERE } from '@/lib/product-sellability'
 import { loadEffectiveBrandLines, selectionMatches } from '@/lib/brand-lines/brand-line-membership'
-import { getVariantParentId, isValidVariantLink, isVariantParent } from '@/lib/product-variants'
+import { asSpecs, getVariantParentId, isValidVariantLink, isVariantParent } from '@/lib/product-variants'
 
 const SUBCATEGORY_BY_PRODUCT_ID = productSubcategories as Record<string, string>
 
@@ -44,11 +44,6 @@ export type ResolvedLineItem = {
   category?: string
   subcategory?: string
   fromCatalog: boolean
-}
-
-/** DB JSON narrowed to a specs record; anything else (null, array, scalar) has no specs. */
-function asSpecs(value: unknown): Record<string, string> | null {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, string> : null
 }
 
 function sanitizeBulkTiers(value: unknown): BulkTier[] | undefined {
@@ -97,8 +92,11 @@ export async function getCatalogPrices(ids: string[], db: PricingDb = prisma): P
 
   // Variant links come from the DB rows only (never CMS overrides). A parent with a linked
   // group is never sold itself; a child is sold only through a valid link to a live parent.
-  const specsById = new Map(rows.map((row) => [row.id, asSpecs(row.technicalSpecs)]))
-  const parentIds = [...new Set(rows.flatMap((row) => getVariantParentId({ technicalSpecs: specsById.get(row.id) }) ?? []))]
+  const links = rows.map((row) => {
+    const specs = asSpecs(row.technicalSpecs)
+    return { row, isParent: isVariantParent({ technicalSpecs: specs }), parentId: getVariantParentId({ technicalSpecs: specs }) }
+  })
+  const parentIds = [...new Set(links.flatMap((link) => link.parentId ?? []))]
   const parents = parentIds.length === 0 ? [] : await db.product.findMany({
     where: { id: { in: parentIds } },
     select: { id: true, isActive: true, isDeleted: true, technicalSpecs: true },
@@ -106,10 +104,8 @@ export async function getCatalogPrices(ids: string[], db: PricingDb = prisma): P
   const parentById = new Map(parents.map((parent) => [parent.id, parent]))
 
   const map = new Map<string, CatalogPrice>()
-  for (const row of rows) {
-    const specs = specsById.get(row.id)
-    if (isVariantParent({ technicalSpecs: specs })) continue
-    const parentId = getVariantParentId({ technicalSpecs: specs })
+  for (const { row, isParent, parentId } of links) {
+    if (isParent) continue
     if (parentId !== undefined) {
       const parent = parentById.get(parentId)
       if (!parent || !isValidVariantLink(parent, row)) continue

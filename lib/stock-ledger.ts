@@ -4,6 +4,7 @@ import type { ExtendedTransactionClient } from '@/lib/prisma'
 import type { ServerOrderItem } from '@/lib/orders-data-types'
 import { PURCHASABLE_PRODUCT_WHERE } from '@/lib/product-sellability'
 import { stockLedgerFlags } from './stock-ledger-config'
+import { asSpecs, isVariantParent } from '@/lib/product-variants'
 
 export const ACTIVE_ALLOCATION_STATUSES = ['reserved', 'committed', 'awaiting_grins_sync'] as const
 export const MUTABLE_ALLOCATION_STATUSES = ['reserved', 'committed'] as const
@@ -100,9 +101,13 @@ export async function tryHoldOrderStock(tx: Tx, input: HoldOrderStockInput): Pro
     : PURCHASABLE_PRODUCT_WHERE
   const available = await tx.product.findMany({
     where: { id: { in: ids }, ...sellability },
-    select: { id: true, stock: true, externalId: true, grinsStock: true },
+    select: { id: true, stock: true, externalId: true, grinsStock: true, technicalSpecs: true },
   })
-  const byId = new Map(available.map((row) => [row.id, row]))
+  // A variant parent (its group links stock products) is never held on any path (checkout,
+  // staff sale, order edit, reopen, late payment): it is reported like an unavailable product.
+  const byId = new Map(available
+    .filter((row) => !isVariantParent({ technicalSpecs: asSpecs(row.technicalSpecs) }))
+    .map((row) => [row.id, row]))
   const insufficient = ids.filter((id) => (byId.get(id)?.stock ?? -1) < quantities.get(id)!)
   if (insufficient.length > 0) return { held: false, insufficientProductIds: insufficient }
 

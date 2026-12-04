@@ -90,7 +90,8 @@ export type LinkedVariantError =
   | 'duplicate_child'
   | 'self_link'
 
-function asSpecs(technicalSpecs: unknown): Record<string, string> | null {
+/** DB JSON narrowed to a specs record; anything else (null, array, scalar) has no specs. */
+export function asSpecs(technicalSpecs: unknown): Record<string, string> | null {
   return technicalSpecs && typeof technicalSpecs === 'object' && !Array.isArray(technicalSpecs)
     ? technicalSpecs as Record<string, string>
     : null

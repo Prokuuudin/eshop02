@@ -49,6 +49,13 @@ export function withStoredVariantParent(next: Specs | undefined, stored: unknown
   return parentId ? { ...rest, [VARIANT_PARENT_KEY]: parentId } : rest
 }
 
+/** Variant groups a save will store; a non-empty value that is not a JSON array is refused. */
+export function parseNextVariantGroups(specs: Specs | undefined): VariantGroup[] {
+  const groups = getVariantGroups({ technicalSpecs: specs })
+  if (!groups && specs?.[VARIANT_GROUPS_KEY]) throw new ProductMutationError('invalid_variant_groups', 400)
+  return groups ?? []
+}
+
 function assertLinkedVariantGroups(groups: VariantGroup[], selfId: string): void {
   const [error] = validateLinkedVariantGroups(groups, selfId)
   if (error) throw new ProductMutationError(error, 400)
@@ -59,7 +66,8 @@ type LockedProductRow = { id: string; isDeleted: boolean; technicalSpecs: unknow
 /**
  * Writes the child side of a parent's linked variant group inside the parent's transaction:
  * locks the parent and every old/new child (ascending id), validates them under the lock, then
- * one bulk UPDATE marks the linked children and one removes the mark from dropped ones. The
+ * one bulk UPDATE marks newly linked children (already marked ones keep their revision) and one
+ * removes the mark from dropped ones. The
  * query count does not depend on the number of options. Stock fields are never touched.
  */
 export async function syncVariantChildLinks(
@@ -95,7 +103,7 @@ export async function syncVariantChildLinks(
       UPDATE "Product"
          SET "technicalSpecs" = COALESCE("technicalSpecs", '{}'::jsonb) || jsonb_build_object(${VARIANT_PARENT_KEY}::text, ${parentId}::text),
              revision = revision + 1, "updatedAt" = now()
-       WHERE id = ANY(${nextIds}::text[])`
+       WHERE id = ANY(${nextIds}::text[]) AND "technicalSpecs"->>${VARIANT_PARENT_KEY}::text IS DISTINCT FROM ${parentId}::text`
   }
   if (removedIds.length > 0) {
     await tx.$executeRaw`
@@ -141,7 +149,7 @@ export async function applyProductChanges(
   const storedSpecs = specsOf(current.technicalSpecs)
   const nextGroups = nextProduct.technicalSpecs
     && (nextProduct.technicalSpecs[VARIANT_GROUPS_KEY] ?? '') !== (storedSpecs?.[VARIANT_GROUPS_KEY] ?? '')
-    ? getVariantGroups({ technicalSpecs: nextProduct.technicalSpecs }) ?? []
+    ? parseNextVariantGroups(nextProduct.technicalSpecs)
     : undefined
   if (nextGroups) assertLinkedVariantGroups(nextGroups, id)
   const mapped = mapProductToDbCreate(nextProduct, current.isCustom)

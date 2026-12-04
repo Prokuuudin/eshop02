@@ -36,10 +36,10 @@ suite('variant option links on isolated PostgreSQL', () => {
     if (prisma) await prisma.$disconnect()
   })
 
-  async function product(id: string, technicalSpecs: Record<string, string> = { 'Объём': '60 мл' }) {
+  async function product(id: string, technicalSpecs: Record<string, string> = { 'Объём': '60 мл' }, isActive = true) {
     created.push(id)
     await prisma.product.create({ data: {
-      id, title: `Synthetic ${id}`, brand: 'Synthetic', price: 9.99, category: 'hair', stock: 7,
+      id, title: `Synthetic ${id}`, brand: 'Synthetic', price: 9.99, category: 'hair', stock: 7, isActive,
       images: [], badges: [], relatedProductIds: [], oftenBoughtTogether: [], certificates: [], compatibleEquipment: [],
       technicalSpecs,
     } })
@@ -81,6 +81,28 @@ suite('variant option links on isolated PostgreSQL', () => {
     await save(ids.parentA, [ids.c1])
     expect(await parentOf(ids.c1)).toBe(ids.parentA)
     expect(await row(ids.c2)).toEqual({ revision: 3, stock: 7, technicalSpecs: { 'Объём': '60 мл' } })
+  })
+
+  it('does not bump children that stay linked when options are renamed or reordered', async () => {
+    const ids = await seed()
+    await save(ids.parentA, [ids.c1, ids.c2])
+    const before = await Promise.all([ids.c1, ids.c2].map(row))
+
+    await save(ids.parentA, [ids.c2, ids.c1])
+
+    expect(await Promise.all([ids.c1, ids.c2].map(row))).toEqual(before)
+    expect((await row(ids.parentA)).revision).toBe(3)
+  })
+
+  it('links a hidden (inactive) child prepared before launch', async () => {
+    const ids = await seed()
+    const hidden = `${ids.c1}-hidden`
+    await product(hidden, { 'Объём': '60 мл' }, false)
+
+    await save(ids.parentA, [hidden])
+
+    expect(await parentOf(hidden)).toBe(ids.parentA)
+    expect((await prisma.product.findUniqueOrThrow({ where: { id: hidden }, select: { isActive: true } })).isActive).toBe(false)
   })
 
   it('keeps the server-written mark when the child itself is edited with a forged value', async () => {

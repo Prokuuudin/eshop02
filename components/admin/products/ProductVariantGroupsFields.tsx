@@ -43,7 +43,7 @@ function parseSkuLines(text: string): Array<{ sku: string; value: string }> {
 
 const VariantOptionsFields: React.FC<{ groupIndex: number }> = ({ groupIndex }) => {
     const { l } = useAdminLocale();
-    const { control, register, setValue } = useFormContext<AddProductFormValues>();
+    const { control, register, setValue, getValues } = useFormContext<AddProductFormValues>();
     const { fields, append, remove } = useFieldArray({
         control,
         name: `variantGroups.${groupIndex}.options`,
@@ -77,26 +77,42 @@ const VariantOptionsFields: React.FC<{ groupIndex: number }> = ({ groupIndex }) 
     }, [unresolvedIds]);
 
     const takenElsewhere = (child: LinkedChild) => !!child.variantParentId && child.variantParentId !== selfId;
-    const notFoundText = l('SKU не найден', 'SKU not found', 'SKU nav atrasts');
-    const takenText = l('уже привязан к другому товару', 'already linked to another product', 'jau piesaistīts citai precei');
+    const lookupFailedText = l('Ошибка поиска SKU', 'SKU lookup failed', 'SKU meklēšanas kļūda');
+
+    /** The single free match for a SKU, or the reason it cannot be linked to this group. */
+    const resolveSku = (sku: string, found: LinkedChild[], usedIds: Set<string>): LinkedChild | string => {
+        const matches = found.filter((child) => child.sku?.trim().toLowerCase() === sku.toLowerCase());
+        if (matches.length === 0) return `${sku}: ${l('SKU не найден', 'SKU not found', 'SKU nav atrasts')}`;
+        if (matches.length > 1) return `${sku}: ${l('несколько товаров с этим SKU', 'several products share this SKU', 'vairākām precēm ir šis SKU')}`;
+        const [child] = matches;
+        if (takenElsewhere(child)) return `${sku}: ${l('уже привязан к другому товару', 'already linked to another product', 'jau piesaistīts citai precei')}`;
+        if (usedIds.has(child.id)) return `${sku}: ${l('уже в списке', 'already in the list', 'jau sarakstā')}`;
+        return child;
+    };
+
+    const markGroupLinked = () => setValue(`variantGroups.${groupIndex}.required`, true, { shouldDirty: true });
 
     const linkOptionBySku = async (fieldId: string) => {
         const sku = skuDrafts[fieldId]?.trim();
         if (!sku) return;
         try {
-            const [child] = await fetchChildren('skus', [sku]);
+            const found = await fetchChildren('skus', [sku]);
             const idx = fieldIdsRef.current.indexOf(fieldId);
             if (idx < 0) return;
-            if (!child || takenElsewhere(child)) {
-                setSkuErrors((prev) => ({ ...prev, [fieldId]: child ? `${sku}: ${takenText}` : `${sku}: ${notFoundText}` }));
+            const current = getValues(`variantGroups.${groupIndex}.options`) ?? [];
+            const usedIds = new Set(current.filter((_, i) => i !== idx).map((option) => option?.productId).filter((id): id is string => !!id));
+            const result = resolveSku(sku, found, usedIds);
+            if (typeof result === 'string') {
+                setSkuErrors((prev) => ({ ...prev, [fieldId]: result }));
                 return;
             }
-            setChildren((prev) => ({ ...prev, [child.id]: child }));
-            setValue(`variantGroups.${groupIndex}.options.${idx}.productId`, child.id, { shouldDirty: true });
+            setChildren((prev) => ({ ...prev, [result.id]: result }));
+            setValue(`variantGroups.${groupIndex}.options.${idx}.productId`, result.id, { shouldDirty: true });
+            markGroupLinked();
             setSkuDrafts(({ [fieldId]: _done, ...rest }) => rest);
             setSkuErrors(({ [fieldId]: _done, ...rest }) => rest);
         } catch {
-            setSkuErrors((prev) => ({ ...prev, [fieldId]: l('Ошибка поиска SKU', 'SKU lookup failed', 'SKU meklēšanas kļūda') }));
+            setSkuErrors((prev) => ({ ...prev, [fieldId]: lookupFailedText }));
         }
     };
 
@@ -106,29 +122,27 @@ const VariantOptionsFields: React.FC<{ groupIndex: number }> = ({ groupIndex }) 
         setBulkBusy(true);
         try {
             const found = await fetchChildren('skus', [...new Set(lines.map((line) => line.sku))]);
-            const bySku = new Map(found.filter((child) => child.sku).map((child) => [child.sku!.trim().toLowerCase(), child]));
-            const usedIds = new Set((options ?? []).map((option) => option?.productId).filter(Boolean));
+            const current = getValues(`variantGroups.${groupIndex}.options`) ?? [];
+            const usedIds = new Set(current.map((option) => option?.productId).filter((id): id is string => !!id));
             const rejected: string[] = [];
             const added: Array<{ value: string; productId: string }> = [];
             for (const line of lines) {
-                const child = bySku.get(line.sku.toLowerCase());
-                if (!child) rejected.push(`${line.sku}: ${notFoundText}`);
-                else if (takenElsewhere(child)) rejected.push(`${line.sku}: ${takenText}`);
-                else if (usedIds.has(child.id)) rejected.push(`${line.sku}: ${l('уже в списке', 'already in the list', 'jau sarakstā')}`);
+                const result = resolveSku(line.sku, found, usedIds);
+                if (typeof result === 'string') rejected.push(result);
                 else {
-                    usedIds.add(child.id);
-                    added.push({ value: line.value, productId: child.id });
+                    usedIds.add(result.id);
+                    added.push({ value: line.value, productId: result.id });
                 }
             }
             if (added.length > 0) {
                 setChildren((prev) => ({ ...prev, ...Object.fromEntries(found.map((child) => [child.id, child])) }));
                 append(added);
-                setValue(`variantGroups.${groupIndex}.required`, true, { shouldDirty: true });
+                markGroupLinked();
             }
             setBulkRejected(rejected);
             setBulkText('');
         } catch {
-            setBulkRejected([l('Ошибка поиска SKU', 'SKU lookup failed', 'SKU meklēšanas kļūda')]);
+            setBulkRejected([lookupFailedText]);
         } finally {
             setBulkBusy(false);
         }
@@ -245,7 +259,7 @@ const ProductVariantGroupsFields: React.FC = () => {
     const { fields, append, remove } = useFieldArray({ control, name: 'variantGroups' });
 
     return (
-        <div className="add-product__section add-product__section--variants">
+        <div className="variant-groups add-product__section add-product__section--variants">
             <h2 className="add-product__section-title">{l('Варианты (цвет / комплектация)', 'Variants (color / configuration)', 'Varianti (krāsa / komplektācija)')}</h2>
             <div className="flex flex-col gap-4">
                 {fields.map((field, idx) => (

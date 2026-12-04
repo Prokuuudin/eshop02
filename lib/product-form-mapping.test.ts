@@ -94,14 +94,14 @@ describe('variantGroups round-trip through technicalSpecs', () => {
     expect(mapProductToFormValues({ ...baseProduct, technicalSpecs: patch.technicalSpecs }).variantGroups).toEqual(groups)
   })
 
-  it('drops empty image and unset default flags from linked options only', () => {
+  it('drops empty image, unset default flags and hidden price adjustments from linked groups only, and makes them required', () => {
     const values = mapProductToFormValues(baseProduct)
     values.variantGroups = [
-      { name: 'Shade', required: true, options: [{ value: 'A', productId: 'child-1', image: '', preselected: false }] },
+      { name: 'Shade', required: false, options: [{ value: 'A', productId: 'child-1', image: '', preselected: false, priceAdjustment: 2 }] },
     ]
     expect(mapFormValuesToProductPatch(values).technicalSpecs?.__variantGroupsJson)
       .toBe(JSON.stringify([{ name: 'Shade', required: true, options: [{ value: 'A', productId: 'child-1' }] }]))
-    values.variantGroups = [{ name: 'Size', required: false, options: [{ value: 'M', image: '', preselected: false }] }]
+    values.variantGroups = [{ name: 'Size', required: false, options: [{ value: 'M', image: '', preselected: false, priceAdjustment: 2 }] }]
     expect(mapFormValuesToProductPatch(values).technicalSpecs?.__variantGroupsJson)
       .toBe(JSON.stringify(values.variantGroups))
   })

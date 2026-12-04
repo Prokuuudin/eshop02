@@ -213,10 +213,21 @@ describe('applyProductChanges — variant options linked to stock products', () 
     expect(executeRaw).not.toHaveBeenCalled()
   })
 
-  it('allows linking an inactive child', async () => {
+  it('rejects unparseable variant groups with 400 before writing anything', async () => {
+    const { tx, updateMany, queryRaw, executeRaw } = makeTx({ __variantGroupsJson: groupsJson(['c1']) }, [free('c1')])
+    await expect(applyProductChanges(tx, PARENT, 3, { technicalSpecs: { __variantGroupsJson: '[{"name":' } }))
+      .rejects.toMatchObject({ message: 'invalid_variant_groups', status: 400 })
+    await expect(applyProductChanges(tx, PARENT, 3, { technicalSpecs: { __variantGroupsJson: '{"name":"Shade"}' } }))
+      .rejects.toMatchObject({ message: 'invalid_variant_groups', status: 400 })
+    expect(updateMany).not.toHaveBeenCalled()
+    expect(queryRaw).not.toHaveBeenCalled()
+    expect(executeRaw).not.toHaveBeenCalled()
+  })
+
+  it('marks only children that do not already point at this parent', async () => {
     const { tx, executeRaw } = makeTx(null, [free('c1')])
     await applyProductChanges(tx, PARENT, 3, { technicalSpecs: { __variantGroupsJson: groupsJson(['c1']) } })
-    expect(executeRaw).toHaveBeenCalledTimes(1)
+    expect(sqlOf(executeRaw.mock.calls[0])).toMatch(/IS DISTINCT FROM/)
   })
 
   it('rejects a child that is itself a parent, and a parent that is itself a child', async () => {

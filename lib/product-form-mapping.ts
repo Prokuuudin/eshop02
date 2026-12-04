@@ -111,13 +111,15 @@ export function mapProductToFormValues(product: Product): AddProductFormValues {
 
 type FormVariantGroup = AddProductFormValues['variantGroups'][number];
 
-// Linked groups can hold dozens of options within the 10 000-character technicalSpecs value:
-// their options drop an empty image and an unset default flag. Legacy groups stay byte-identical.
+// A linked group is always required and has no price adjustments (the editor hides that field).
+// Its options also drop an empty image and an unset default flag, so dozens of them fit the
+// 10 000-character technicalSpecs value. Legacy groups stay byte-identical.
 const compactLinkedGroup = (group: FormVariantGroup): FormVariantGroup => {
     if (!group.options.some((option) => option.productId)) return group;
     return {
         ...group,
-        options: group.options.map(({ image, preselected, ...option }) => ({
+        required: true,
+        options: group.options.map(({ image, preselected, priceAdjustment: _hidden, ...option }) => ({
             ...option,
             ...(image ? { image } : {}),
             ...(preselected ? { preselected } : {}),

@@ -198,6 +198,14 @@ describe('POST with variant options linked to stock products', () => {
     expect(txExecuteRaw.mock.calls[0].slice(1)).toEqual(expect.arrayContaining(['new-parent', ['c1', 'c2']]))
   })
 
+  it('returns 400 for unparseable variant groups without creating the product', async () => {
+    const res = await POST(postRequest({ __variantGroupsJson: '[{"name":' }))
+
+    expect(res.status).toBe(400)
+    await expect(res.json()).resolves.toMatchObject({ error: 'invalid_variant_groups' })
+    expect(txProductCreate).not.toHaveBeenCalled()
+  })
+
   it('returns 409 when a child is linked to another parent', async () => {
     txQueryRaw.mockImplementation(async (_s: TemplateStringsArray, ids: string[]) => ids.map((id) => ({
       id, isDeleted: false, technicalSpecs: id === 'c2' ? { __variantParentId: 'other' } : null,

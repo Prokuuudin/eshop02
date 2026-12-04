@@ -231,6 +231,23 @@ const AddProductForm: React.FC<AddProductFormProps> = ({
         }
     };
 
+    // Variant-link rule codes from the products API; any other error text is shown as before.
+    const variantLinkMessage = (code: string | undefined): string | undefined => {
+        switch (code) {
+            case 'child_linked_elsewhere': return l('Товар оттенка уже привязан к другому товару', 'A shade product is already linked to another product', 'Toņa prece jau ir piesaistīta citai precei');
+            case 'child_not_found': return l('Товар оттенка не найден или удалён', 'A shade product was not found or is deleted', 'Toņa prece nav atrasta vai ir dzēsta');
+            case 'child_is_parent': return l('Товар с вариантами не может быть оттенком другого товара', 'A product with variants cannot be a shade of another product', 'Prece ar variantiem nevar būt citas preces tonis');
+            case 'price_adjustment': return l('В привязанной группе не должно быть надбавок к цене', 'A linked group cannot have price adjustments', 'Piesaistītā grupā nevar būt cenas piemaksu');
+            case 'partial_links': return l('У каждой опции привязанной группы должен быть SKU', 'Every option of a linked group needs a SKU', 'Katrai piesaistītās grupas opcijai vajag SKU');
+            case 'duplicate_child': return l('Один товар привязан к нескольким опциям', 'One product is linked to several options', 'Viena prece piesaistīta vairākām opcijām');
+            case 'mixed_groups': return l('Привязанная группа должна быть единственной группой вариантов', 'A linked group must be the only variant group', 'Piesaistītajai grupai jābūt vienīgajai variantu grupai');
+            case 'not_required': return l('Привязанная группа должна быть обязательной', 'A linked group must be required', 'Piesaistītajai grupai jābūt obligātai');
+            case 'self_link': return l('Товар не может быть оттенком самого себя', 'A product cannot be its own shade', 'Prece nevar būt pati sava tonis');
+            case 'invalid_variant_groups': return l('Некорректные данные вариантов', 'Invalid variant data', 'Nederīgi variantu dati');
+            default: return undefined;
+        }
+    };
+
     const onSubmit: SubmitHandler<AddProductFormValues> = async (data) => {
         if (imageUploadState.pending || imageUploadState.error) {
             setSubmitError(imageUploadState.error || l('Дождитесь загрузки изображения', 'Wait for the image upload to finish', 'Pagaidiet, līdz attēla augšupielāde beidzas'));
@@ -257,7 +274,7 @@ const AddProductForm: React.FC<AddProductFormProps> = ({
                     const json = await res.json().catch(() => ({})) as { error?: string };
                     throw new Error(json.error === 'SKU already belongs to another product'
                         ? l('Этот SKU уже используется другим товаром', 'This SKU is already used by another product', 'Šo SKU jau izmanto cita prece')
-                        : json.error ?? l('Ошибка сохранения', 'Failed to save', 'Saglabāšanas kļūda'));
+                        : variantLinkMessage(json.error) ?? json.error ?? l('Ошибка сохранения', 'Failed to save', 'Saglabāšanas kļūda'));
                 }
                 const result = await res.json() as { data?: { product?: { revision?: number } } };
                 const savedRevision = result.data?.product?.revision;
@@ -276,7 +293,7 @@ const AddProductForm: React.FC<AddProductFormProps> = ({
                 });
                 if (!res.ok) {
                     const json = await res.json().catch(() => ({}));
-                    throw new Error(json?.error ?? l('Ошибка создания товара', 'Failed to create product', 'Preces izveides kļūda'));
+                    throw new Error(variantLinkMessage(json?.error) ?? json?.error ?? l('Ошибка создания товара', 'Failed to create product', 'Preces izveides kļūda'));
                 }
             }
             router.push(seoContext?.returnTo ?? '/admin/products');

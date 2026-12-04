@@ -18,8 +18,7 @@ import TelemetryReporter from '@/components/TelemetryReporter'
 import type { BonusProgramConfig } from '@/lib/bonus-program'
 import type { LocaleConfig } from '@/lib/locale-config'
 import { useNotificationsStore } from '@/lib/notifications-store'
-
-const CHUNK_ERROR_PATTERN = /(ChunkLoadError|Loading chunk .* failed|Failed to fetch dynamically imported module)/i
+import { recoverFromChunkLoadError } from '@/lib/chunk-error-recovery'
 
 function SeedAccounts(): null {
   useEffect(() => { seedTestAccounts() }, [])
@@ -109,18 +108,8 @@ function CartUserSync(): null {
 
 function ChunkErrorRecovery(): null {
   useEffect(() => {
-    const reloadOnceForPath = (): void => {
-      const key = `eshop_chunk_reload_once:${window.location.pathname}`
-      if (window.sessionStorage.getItem(key) === '1') return
-
-      window.sessionStorage.setItem(key, '1')
-      window.location.reload()
-    }
-
     const handlePotentialChunkError = (error: unknown): void => {
-      const message = error instanceof Error ? error.message : String(error ?? '')
-      if (!CHUNK_ERROR_PATTERN.test(message)) return
-      reloadOnceForPath()
+      recoverFromChunkLoadError(error)
     }
 
     const onError = (event: ErrorEvent): void => {
@@ -164,8 +153,8 @@ export function Providers({
         <WishlistScopeSync />
         <NotificationScopeSync />
         <CartUserSync />
-        <ChunkErrorRecovery />
         <TelemetryReporter />
+        <ChunkErrorRecovery />
         <FlyToCart />
         <CookieConsent />
         <Suspense fallback={null}>

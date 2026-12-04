@@ -20,6 +20,7 @@ import AdminAccountDashboard from '@/components/admin/AdminAccountDashboard';
 import AdminMfaSection from '@/components/admin/AdminMfaSection';
 import AdminStaffMfaReset from '@/components/admin/AdminStaffMfaReset';
 import { getPermissionAccessLevel } from '@/lib/admin-permissions';
+import { buildAccountProfileUser } from './account-profile-user';
 
 import { useAccountOrders } from '@/hooks/useAccountOrders';
 import { useLocaleHelpers } from '@/hooks/useLocaleHelpers';
@@ -169,7 +170,7 @@ export default function AccountPage(): React.ReactElement {
                 <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
                     <aside className="xl:col-span-4">
                         <AccountProfileSummary
-                            user={{ ...user, cardNumber: company?.cardNumber }}
+                            user={buildAccountProfileUser(user, company)}
                             t={t}
                             tl={tl}
                         />

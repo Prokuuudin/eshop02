@@ -1,10 +1,14 @@
-const truncate = (value: unknown, maxLength: number): string =>
-  typeof value === 'string' ? value.slice(0, maxLength) : ''
-
 export const redactTelemetryText = (value: unknown, maxLength: number): string =>
-  truncate(value, maxLength)
+  (typeof value === 'string' ? value : '')
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
     .replace(/\b(?:sk|rk|whsec)_(?:live|test)?_?[A-Za-z0-9]+\b/g, '[redacted-secret]')
-    .replace(/([?&](?:token|key|secret|session_id|code)=)[^&\s]+/gi, '$1[redacted]')
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[redacted-token]')
+    .replace(/([?&](?:(?:access|refresh|id|auth)[_-]?token|token|key|secret|session_id|code)=)[^&\s]+/gi, '$1[redacted]')
     .replace(/\bBearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
-    .replace(/\b((?:password|passwd|authorization|cookie|token|api[_-]?key|secret)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]')
+    .replace(/\b((?:password|passwd|authorization|cookie|(?:access|refresh|id|auth)[_-]?token|token|api[_-]?key|secret)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]')
+    .replace(/\b((?:cardNumber|phone|userId|email|name|firstName|lastName|fullName|customerName|address|postalCode)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi, '[redacted-id]')
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[redacted-ip]')
+    .replace(/\+?\d[\d\s().-]{7,}\d/g, '[redacted-number]')
+    .replace(/\b\d{6,19}\b/g, '[redacted-number]')
+    .slice(0, maxLength)

@@ -15,6 +15,11 @@ import type { Product } from '@/data/products'
 vi.mock('server-only', () => ({}))
 vi.mock('next/cache', () => ({ unstable_cache: <T,>(fn: T) => fn, revalidateTag: () => undefined, revalidatePath: () => undefined }))
 vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }))
+const auth = vi.hoisted(() => ({ user: null as null | { id: string } }))
+vi.mock('@/lib/server-auth', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/server-auth')>(),
+  getServerUser: async () => auth.user,
+}))
 
 let pg: PGlite
 let socket: PGLiteSocketServer
@@ -24,8 +29,9 @@ let storefrontCache: typeof import('@/lib/storefront-cache')
 let searchIndex: typeof import('@/lib/product-search-index')
 let catalogService: typeof import('@/lib/catalog-service')
 let productsRoute: typeof import('@/app/api/products/route').GET
+let initialCatalog: typeof import('@/lib/initial-catalog-products')
 
-const CHILD_IDS = ['vs-child-1', 'vs-child-2', 'vs-child-3', 'vs-child-4', 'vs-child-off', 'vs-child-arch']
+const CHILD_IDS = ['vs-child-1', 'vs-child-2', 'vs-child-3', 'vs-child-5', 'vs-child-4', 'vs-child-6', 'vs-child-7', 'vs-child-off', 'vs-child-arch']
 const freePort = (): Promise<number> => new Promise((resolve) => {
   const probe = createServer()
   probe.listen(0, '127.0.0.1', () => { const p = (probe.address() as { port: number }).port; probe.close(() => resolve(p)) })
@@ -78,6 +84,7 @@ beforeAll(async () => {
   searchIndex = await import('@/lib/product-search-index')
   catalogService = await import('@/lib/catalog-service')
   productsRoute = (await import('@/app/api/products/route')).GET
+  initialCatalog = await import('@/lib/initial-catalog-products')
 
   const base = { brand: 'Vartest', category: 'hair', image: '/vs.png', stock: 10, isActive: true, isDeleted: false, badges: ['sale'], images: [], relatedProductIds: [], oftenBoughtTogether: [], certificates: [], compatibleEquipment: [] }
   const child = (id: string, parentId: string, data: { price: number } & Record<string, unknown>) => db.product.create({
@@ -86,14 +93,22 @@ beforeAll(async () => {
   await db.product.create({
     data: {
       ...base, id: 'vs-parent', title: 'Vartest shade color', price: 1, oldPrice: 2, stock: 0, sku: 'VS-PARENT', barcode: '4000000000001',
-      bulkPricingTiers: [{ quantity: 10, pricePerUnit: 0.5 }],
-      technicalSpecs: { __variantGroupsJson: groups('vs-child-1', 'vs-child-2', 'vs-child-3') },
+      bulkPricingTiers: [{ quantity: 10, pricePerUnit: 0.5 }], createdAt: new Date('2020-01-01T00:00:00Z'),
+      technicalSpecs: { __variantGroupsJson: groups('vs-child-1', 'vs-child-2', 'vs-child-3', 'vs-child-5') },
     },
   })
   await child('vs-child-1', 'vs-parent', { price: 14.35, oldPrice: 15.5, stock: 5, sku: 'VS-C1' })
   await child('vs-child-2', 'vs-parent', { price: 12.15, stock: 7, sku: 'VS-C2' })
   // ERP product without an ERP price and without approval: not sellable, not part of the summary.
   await child('vs-child-3', 'vs-parent', { price: 9.05, stock: 50, externalId: 'VS-ERP-3', erpPriceMissing: true })
+  // Cheaper but out of stock: an in-stock shade sets the price.
+  await child('vs-child-5', 'vs-parent', { price: 10.5, stock: 0 })
+
+  await db.product.create({
+    data: { ...base, id: 'vs-parent-nostock', title: 'Vartest shade sold out', price: 2, stock: 3, technicalSpecs: { __variantGroupsJson: groups('vs-child-6', 'vs-child-7') } },
+  })
+  await child('vs-child-6', 'vs-parent-nostock', { price: 7.7, stock: 0 })
+  await child('vs-child-7', 'vs-parent-nostock', { price: 6.6, stock: 0 })
 
   await db.product.create({
     data: { ...base, id: 'vs-parent-empty', title: 'Vartest shade empty', price: 3, stock: 4, technicalSpecs: { __variantGroupsJson: groups('vs-child-4') } },
@@ -170,7 +185,7 @@ describe('linked variant children on the storefront', () => {
 })
 
 describe('the parent summary', () => {
-  it('is the lowest price and the summed stock of sellable children, without own codes or old price', async () => {
+  it('is the lowest in-stock price and the summed stock of sellable children, without own codes or old price', async () => {
     const parent = (await store.getMergedProductById('vs-parent'))!
     expect(parent.price).toBe(12.15)
     expect(parent.stock).toBe(12)
@@ -194,6 +209,34 @@ describe('the parent summary', () => {
     }
   })
 
+  it('falls back to the lowest price with no stock when no sellable shade is in stock', async () => {
+    const parent = (await store.getMergedProductById('vs-parent-nostock'))!
+    expect(parent.price).toBe(6.6)
+    expect(parent.stock).toBe(0)
+    expect(parent.priceUnavailable).toBeUndefined()
+  })
+
+  it('is what the catalog index sorts, filters and counts by', async () => {
+    const facet = (await store.getStorefrontFacetProducts()).find((product) => product.id === 'vs-parent')!
+    expect(facet).toMatchObject({ price: 12.15, stock: 12 })
+    expect(facet.priceUnavailable).toBeUndefined()
+    expect(facet.sku).toBeUndefined()
+    expect(facet.barcode).toBeUndefined()
+    auth.user = { id: 'vs-client' }
+    try {
+      const cheap = await initialCatalog.getInitialCatalogProducts({ language: 'ru', brands: ['vartest'], maxPrice: 10 })
+      expect(ids(cheap.products)).not.toContain('vs-parent')
+      const ranged = await initialCatalog.getInitialCatalogProducts({ language: 'ru', brands: ['vartest'], minPrice: 12, maxPrice: 13 })
+      expect(ids(ranged.products)).toContain('vs-parent')
+      // Available first: the oldest product, in stock only through its shades, precedes unavailable ones.
+      const all = ids((await initialCatalog.getInitialCatalogProducts({ language: 'ru', brands: ['vartest'] })).products)
+      expect(all.indexOf('vs-parent')).toBeGreaterThanOrEqual(0)
+      expect(all.indexOf('vs-parent')).toBeLessThan(all.indexOf('vs-parent-empty'))
+    } finally {
+      auth.user = null
+    }
+  })
+
   it('marks a parent without sellable children as unavailable with no stock', async () => {
     const parent = (await store.getMergedProductById('vs-parent-empty'))!
     expect(parent.priceUnavailable).toBe(true)
@@ -204,7 +247,7 @@ describe('the parent summary', () => {
 
   it('carries the children as offers on the product page, in option order', async () => {
     const parent = (await store.getMergedProductById('vs-parent'))!
-    expect(parent.variantOffers?.map((offer) => offer.id)).toEqual(['vs-child-1', 'vs-child-2', 'vs-child-3'])
+    expect(parent.variantOffers?.map((offer) => offer.id)).toEqual(['vs-child-1', 'vs-child-2', 'vs-child-3', 'vs-child-5'])
     const [first, , unpriced] = parent.variantOffers!
     expect(first).toMatchObject({ price: 14.35, oldPrice: 15.5, stock: 5, sku: 'VS-C1' })
     expect(unpriced.priceUnavailable).toBe(true)
@@ -216,7 +259,7 @@ describe('the parent summary', () => {
       data: { key: 'product-overrides', value: { 'vs-parent': { technicalSpecs: { __variantGroupsJson: groups('vs-child-1', 'vs-plain') } } } },
     })
     const parent = (await store.getMergedProductById('vs-parent'))!
-    expect(parent.variantOffers?.map((offer) => offer.id)).toEqual(['vs-child-1', 'vs-child-2', 'vs-child-3'])
+    expect(parent.variantOffers?.map((offer) => offer.id)).toEqual(['vs-child-1', 'vs-child-2', 'vs-child-3', 'vs-child-5'])
     expect(parent.price).toBe(12.15)
     expect(parent.stock).toBe(12)
   })

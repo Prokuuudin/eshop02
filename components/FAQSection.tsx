@@ -25,8 +25,8 @@ export default async function FAQSection({ language }: { language: Language }): 
   ]
 
   return (
-    <section className="pb-6 pt-6 md:pt-16" id="faq">
-      <div className="max-w-[1200px] mx-auto px-4">
+    <section className="px-4 pb-6 pt-6 md:pt-16" id="faq">
+      <div className="max-w-[1200px] mx-auto">
         <div className="text-center">
           <h2 className="text-xl font-semibold text-foreground mb-2 sm:text-2xl">{t('faq.site.title')}</h2>
           <p className="text-sm text-muted-foreground mb-6">{t('faq.site.subtitle')}</p>

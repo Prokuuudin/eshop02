@@ -117,6 +117,26 @@ DNS-хостинг при cutover не переносится.
 7. Убедиться, что старые задачи по-прежнему disabled, и только после этого перейти
    к DNS.
 
+Здесь нет одного универсального «fence-флага». Безопасность даёт только весь порядок
+переключения вместе:
+
+| Consumer | Host-local fence | Общий DB guard |
+|---|---|---|
+| stocks-only | disabled Scheduled Task + `GRINS_STOCK_SYNC_ENABLED=false` | `sync-run-lock`; второй run безопасно пропускается |
+| client import | disabled Scheduled Task + `GRINS_CLIENTS_SYNC_ENABLED=false` | PostgreSQL advisory lock; второй run безопасно пропускается |
+| admin email outbox | disabled Scheduled Task; отдельного env kill-switch нет | `FOR UPDATE SKIP LOCKED`, `pending → processing` и lease token исключают двойной claim строки |
+| FULL product sync | задачу не создавать, `SYNC_PULL_ENABLED=false` на обоих hosts | общий sync lock — только дополнительная защита, не причина включать этот path |
+
+Флаги являются локальными для `.env.local` каждого host и сами по себе не доказывают,
+что процесс на другом host завершился. Поэтому обязательны одновременно: выключить старое
+расписание, выставить старые kill-switches в `false`, дождаться освобождения DB-lock/lease,
+и лишь затем выставить флаги нового host в `true` и включить новое расписание. Для outbox
+отсутствие флага компенсируется остановкой task и DB-claim protocol; краткое случайное
+перекрытие workers безопасно, но не является штатным планом. Ручные sync/import и bulk
+catalog/stock operations остаются замороженными до завершения fence. Обычные web-запросы,
+checkout и создание заказов в этот fence не входят: во время старого DNS cache два web-
+процесса ожидаемы и используют транзакционные/строчные блокировки общей БД.
+
 Пауза касается фоновых consumers, а не магазина. Web-трафик продолжает идти на
 Windows до DNS switch.
 
@@ -230,6 +250,13 @@ cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/p
 ### 4.3 Admin email outbox — переносится
 
 - Plesk cron: `*/15 * * * *`; timezone не влияет.
+- Это осознанное изменение прежнего ежеминутного расписания, а не увеличение обычной
+  задержки письма: текущий код сначала пытается отправить уведомление сразу после ответа
+  на создание заказа через `after()`. Scheduled Task остаётся гарантией доставки для
+  retry, прерванного `after()` и восстановления stale lease. Интервал 15 минут совпадает
+  со сроком lease и, в отличие от ежеминутного опроса, оставляет Neon окно для
+  5-минутного autosuspend. При откате на код без немедленной отправки сначала вернуть
+  `* * * * *`, затем откатывать код.
 - Script: `notifications:admin:scheduled`.
 - Command:
 

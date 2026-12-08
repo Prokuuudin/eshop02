@@ -115,6 +115,7 @@ Postgres-сервис, без секретов). Выполняет только
 | 2026-12-08 | `server.js` (`NODE_ENV=production`, `CLIENT_IP_SOURCE=passenger`) | старт, `/api/health` → `db: ok` (PrismaPg), `/lv` → 200, `SIGTERM` → штатное закрытие |
 | 2026-12-08 | Сервер: `npm ci` / `prisma generate` / `npm run build:plesk`, Node 24.23.0, npm 11.21.3, `main` 854861ad | PASS: 253 с / 7 с / 422 с (651 страница, 2 воркера); пик суммарного RSS ≈ 3.0 GiB, минимум MemAvailable ≈ 4.2 GiB — без swap запас есть |
 | 2026-12-08 | Сервер: `server.js` на `127.0.0.1` (без Passenger), staging-ветка Neon | `/api/health` → `db: ok` (PrismaNeon, wss), `/lv` и каталог → 200, warm-up `status=200`, SIGTERM → закрытие |
+| 2026-12-08 | Стенд через Passenger (Plesk Node.js 24.23.0, Proxy mode, Smart static выкл.), подробности §7 | PASS: холодный старт 19 с, затем health/главная/каталог/товар/`/_next/image` (webp) → 200; без пароля 401; реальный IP клиента в `AuditLog`, подмена `X-Forwarded-For`/`X-Real-IP`/`!~Passenger-Client-Address` не проходит |
 | — | FTPS / SMTP на новом сервере (§4) | не выполнялось |
 
 ## 7) Staging-стенд на новом сервере
@@ -174,9 +175,46 @@ Smart static files processing nginx отдаёт файл только посл�
 статики nginx (индексации без пароля и так нет — 401). Proxy mode не выключать: без
 него `.htaccess` не действует. `git clean` удалит `.htaccess` — после него восстановить.
 Node.js включается в Plesk только после проверки, что без пароля отдаётся 401.
+Smart static files processing на стенде выключен: всю статику отдаёт Apache, и
+`X-Robots-Tag` есть на всех ответах с паролем (на ответах 401 его нет — они и так не
+индексируются).
+
+**Включение Node.js в Plesk 18.0.82 (расширение Node.js 2.7.0).** Кнопка «Get Started»
+открывает мастер «Deploy a Node.js app» (Git-репозиторий или ZIP). Для уже собранного
+каталога мастер не используется: его шаг **Prepare удаляет всё содержимое каталога
+приложения** (включая `.env*`, `node_modules` и сборку), а «Auto-configure» перезаписывает
+настройки хостинга, включая startup file, и сам запускает установку и сборку. Нужна
+ссылка **«Skip to Node.js settings»** на экране мастера → обычные настройки:
+Node.js 24.x, npm, Application Root `/staging-app`, Document Root `/staging-app/public`,
+Application Startup File `server.js`, Application Mode `production`, переменная
+`CLIENT_IP_SOURCE=passenger` → **Enable Node.js**. «NPM install», «Run script»,
+«Auto-configure» не нажимать. Если ссылки нет, администратор сервера может отключить
+мастер в `panel.ini`: `[ext-nodejs] projectWizardEnabled = false`. Через SSH без root
+включить нельзя (`plesk bin`/`plesk ext` — только root).
+
+**Проверка через Passenger (2026-12-08, без пересборки).**
+
+-   Старт: первый запрос поднимает `Passenger NodeApp` за ≈ 19 с (из них ≈ 9 с —
+    пробуждение ветки Neon); в `nodejs.log` — `Next.js is listening` и
+    `Image optimizer warm-up: status=200`. Ошибок в логах нет.
+-   Без пароля (с сервера и извне): `/`, `/lv`, каталог, `/api/*`, `/_next/image`,
+    статика → 401; `/.env*` и `/.htaccess` → 403 (ModSecurity). HTTP → HTTPS 301.
+-   С паролем: `/api/health` → `db: ok` (ветка стенда), `/`, `/lv`, `/en`, каталог,
+    карточка товара → 200; `/_next/image` → `image/webp`, повтор — `x-nextjs-cache: HIT`;
+    `robots.txt`, `sitemap.xml` → 200.
+-   IP: неудачный вход тестового администратора пишет `auth.admin_login_rejected` с IP
+    клиента — внешний запрос записан с реальным IP, запрос с подменой `X-Forwarded-For`,
+    `X-Real-IP` и `!~Passenger-Client-Address` — тоже с реальным. Через nginx заголовок
+    `!~…` отбрасывается; напрямую в Apache (`127.0.0.1:7081`) Passenger отвечает 400, до
+    приложения запрос не доходит.
+-   Ресурсы: один процесс приложения, RSS ≈ 230 MiB после прогрева (пик ≈ 450 MiB при
+    первых страницах), в простое CPU ≈ 0; у сервера свободно ≈ 6.8 GiB.
+-   Сертификат стенда пока самоподписанный Plesk; Let's Encrypt выпускается в
+    «SSL/TLS Certificates» после открытия 80/443 (путь ACME в `.htaccess` открыт).
 
 **Обновление стенда.** `git pull` → `npm ci` → `npx prisma generate` →
-`npm run build:plesk` (Node из `/opt/plesk/node/24/bin`) → `touch tmp/restart.txt`.
+`npm run build:plesk` (Node из `/opt/plesk/node/24/bin`) → «Restart App» в Plesk
+(или `touch tmp/restart.txt`; каталога `tmp/` в клоне нет — создать).
 Миграции на ветку — только отдельным решением.
 
 **Срок ветки.** По истечении 7 дней ветка удаляется; для продолжения — новая ветка тем

@@ -61,7 +61,23 @@ cutover-блокером сам по себе, но во время сборки
    Сверить с таблицей раздела 4. Не считать runbook доказательством, что задача
    реально включена.
 8. Подтвердить последний успешный stocks-only `SyncRun`, клиентский импорт и
-   outbox. Не запускать повторные full audits/tests.
+   outbox. Не запускать повторные full audits/tests. `SyncRun.startedAt` хранится без
+   часового пояса (UTC): читать его с `TZ=UTC` или явным `AT TIME ZONE`, иначе клиент
+   в Europe/Riga сдвинет время на 2–3 ч (норма 2026-12: 15 запусков в сутки,
+   06:20–20:20 UTC зимой).
+
+**Статус подготовки нового сервера (2026-12-09).**
+
+-   Application root `~/hairshoppro-app`: клон `main` 5b463340, `.node-version` = `24`,
+    `npm ci` выполнен (Node 24.23.0, 59 с). `.env.local`, `prisma generate` и сборки нет:
+    сборка — только после установки production env (`NEXT_PUBLIC_*` попадают в bundle).
+    Перед сборкой `git pull` до утверждённого tested SHA.
+-   Каталог для `GRINS_OPERATIONS_DIR`: `~/grins-operations` (0700, вне app/document root).
+-   У оператора есть скрипт проверки `.env.local` по именам ключей (вне репозитория):
+    обязательные/лишние/запрещённые имена, пара Turnstile, форма URL, Linux-путь
+    `GRINS_OPERATIONS_DIR`, mode 0600, fence-флаги; значения секретов не выводит.
+-   Plesk Scheduled Tasks пользователя подписки работают через crontab (доступен,
+    задач нет); `TZ=Europe/Riga date` на сервере корректен (tzdata есть).
 
 ### T−48 часов: DNS readiness
 
@@ -75,6 +91,11 @@ Read-only DNS-проверка 2026-12-08 показала длинный cache 
    отдельно. `www` должен продолжать однозначно вести на apex.
 
 Без заранее сниженного TTL быстрый DNS rollback невозможен; это cutover-блокер.
+
+Факт 2026-12-09: авторитетные NS домена (`ns1`/`ns2`) обслуживает старый Windows-сервер,
+TTL A-записи apex и CNAME `www` — 86 400 с (сутки). DNS-изменения (TTL, A-запись, TXT
+для DNS-01) делаются в DNS-зоне старого Plesk; так как старый сервер остаётся в работе,
+DNS-хостинг при cutover не переносится.
 
 ### T−30 минут: release freeze и fence фоновых задач
 
@@ -95,6 +116,26 @@ Read-only DNS-проверка 2026-12-08 показала длинный cache 
    вручную; следующий client import можно оставить расписанию, если dry-run свежий.
 7. Убедиться, что старые задачи по-прежнему disabled, и только после этого перейти
    к DNS.
+
+Здесь нет одного универсального «fence-флага». Безопасность даёт только весь порядок
+переключения вместе:
+
+| Consumer | Host-local fence | Общий DB guard |
+|---|---|---|
+| stocks-only | disabled Scheduled Task + `GRINS_STOCK_SYNC_ENABLED=false` | `sync-run-lock`; второй run безопасно пропускается |
+| client import | disabled Scheduled Task + `GRINS_CLIENTS_SYNC_ENABLED=false` | PostgreSQL advisory lock; второй run безопасно пропускается |
+| admin email outbox | disabled Scheduled Task; отдельного env kill-switch нет | `FOR UPDATE SKIP LOCKED`, `pending → processing` и lease token исключают двойной claim строки |
+| FULL product sync | задачу не создавать, `SYNC_PULL_ENABLED=false` на обоих hosts | общий sync lock — только дополнительная защита, не причина включать этот path |
+
+Флаги являются локальными для `.env.local` каждого host и сами по себе не доказывают,
+что процесс на другом host завершился. Поэтому обязательны одновременно: выключить старое
+расписание, выставить старые kill-switches в `false`, дождаться освобождения DB-lock/lease,
+и лишь затем выставить флаги нового host в `true` и включить новое расписание. Для outbox
+отсутствие флага компенсируется остановкой task и DB-claim protocol; краткое случайное
+перекрытие workers безопасно, но не является штатным планом. Ручные sync/import и bulk
+catalog/stock operations остаются замороженными до завершения fence. Обычные web-запросы,
+checkout и создание заказов в этот fence не входят: во время старого DNS cache два web-
+процесса ожидаемы и используют транзакционные/строчные блокировки общей БД.
 
 Пауза касается фоновых consumers, а не магазина. Web-трафик продолжает идти на
 Windows до DNS switch.
@@ -209,6 +250,13 @@ cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/p
 ### 4.3 Admin email outbox — переносится
 
 - Plesk cron: `*/15 * * * *`; timezone не влияет.
+- Это осознанное изменение прежнего ежеминутного расписания, а не увеличение обычной
+  задержки письма: текущий код сначала пытается отправить уведомление сразу после ответа
+  на создание заказа через `after()`. Scheduled Task остаётся гарантией доставки для
+  retry, прерванного `after()` и восстановления stale lease. Интервал 15 минут совпадает
+  со сроком lease и, в отличие от ежеминутного опроса, оставляет Neon окно для
+  5-минутного autosuspend. При откате на код без немедленной отправки сначала вернуть
+  `* * * * *`, затем откатывать код.
 - Script: `notifications:admin:scheduled`.
 - Command:
 
@@ -300,38 +348,39 @@ ModSecurity до решения не меняются.
    -   процесс завершается при каждом reload Apache: Plesk делает его при выпуске и
        продлении сертификатов, изменении настроек любого домена сервера, обновлениях;
        плюс deploy/«Restart App». На staging за один вечер — 4 reload'а;
-   -   без запросов процесс не останавливается как минимум 8 минут (точное значение
-       pool idle time недоступно без root);
+   -   без запросов процесс не останавливается (наблюдение: 48 минут простоя, 2026-12-08): у Passenger
+       `PassengerMinInstances` по умолчанию = 1, и idle-очистка не снимает последний
+       процесс. Холодный старт возникает только после старта/reload Apache и деплоя;
    -   живой процесс не держит Neon: pg-pool закрывает простаивающие соединения через
        10 с, ветка staging перешла в `idle` через 5 минут при работающем процессе.
 
-   **Предлагаемое решение — без обращений к БД:**
+   **Решение (владелец, 2026-12-09): `PassengerPreStart`, без регулярных пингов.**
+   По справочнику Passenger для Apache `PassengerPreStart` допустим только в глобальной
+   конфигурации (не в vhost, не в `.htaccess`), а `PassengerMinInstances` — в
+   server/vhost/directory, но не в `.htaccess`. Без root не применить — настройку
+   выполняет хостер. Prestart-запрос (HEAD, без проверки сертификата) Passenger
+   отправляет на localhost с `Host` из URL; в Plesk с proxy mode Apache слушает только
+   `127.0.0.1:7080` (там HTTP→HTTPS 301, приложение не стартует) и `127.0.0.1:7081`
+   (HTTPS → Passenger), порта 443 на localhost нет. Поэтому для хостера:
 
-   a) Основное: директивы для production-vhost (Plesk → домен → Apache & nginx
-      Settings → Additional Apache directives для HTTP и HTTPS; если поле недоступно —
-      администратор сервера/хостер):
+   ```apache
+   # /etc/apache2/conf-available/hairshoppro-passenger-prestart.conf; a2enconf; apache2ctl -t; reload
+   <IfModule mod_passenger.c>
+       PassengerPreStart https://<production-domain>:7081/robots.txt
+   </IfModule>
+   ```
 
-      ```apache
-      PassengerMinInstances 1
-      PassengerPreStart https://<production-domain>/robots.txt
-      ```
+   Домен в URL должен совпадать с `ServerName` vhost'а, путь обязателен. `/robots.txt`
+   — маршрут Next без БД (`app/robots.ts`); если появится `public/robots.txt`, его отдаст
+   Apache и prestart перестанет поднимать приложение — тогда выбрать другой маршрут без
+   БД. `PassengerMinInstances 1` уже действует по умолчанию; явно задавать не нужно.
+   Проверка после настройки (до DNS switch, на production-vhost нового сервера — запрос
+   идёт на localhost, DNS не нужен): reload Apache → через несколько секунд без внешних
+   запросов есть процесс `Passenger NodeApp`, в `nodejs.log` — `Image optimizer warm-up`,
+   обращений к БД нет. Для staging prestart не нужен: Basic Auth вернёт ему 401.
+   Deploy: шаг runbook «Restart App → `/api/health`» оставить — одно обращение к БД.
+   Регулярные пинги не настраиваются (решение владельца).
 
-      `PassengerPreStart` поднимает приложение сразу после каждого старта/reload Apache
-      одним запросом к `/robots.txt` — маршрут Next без БД (`app/robots.ts`; если когда-либо
-      появится `public/robots.txt`, выбрать другой маршрут без БД). `PassengerMinInstances 1`
-      не даёт idle-остановке снять последний процесс. Сначала проверить на staging
-      (Basic Auth вернёт prestart-запросу 401 — для проверки нужно исключение этого пути
-      из защиты или вариант b).
-   b) Запасной, без root: Scheduled Task раз в 5 минут
-      `curl -fsS -o /dev/null --max-time 30 https://<production-domain>/robots.txt`.
-      Около 290 запросов в сутки по ≈ 10 мс, Neon не будится; после reload процесс
-      поднимается не позже чем через 5 минут, но посетитель внутри этого окна ещё может
-      попасть на холодный старт.
-   c) Deploy: шаг runbook «Restart App → `/api/health`» уже прогревает процесс одним
-      обращением к БД на деплой — оставить без изменений.
-
-   Не использовать для регулярного прогрева `/api/health`, главную и страницы каталога:
-   они обращаются к Neon и не дают БД засыпать.
 2. **Ложные блокировки ModSecurity.** В Apache включён ModSecurity с правилами Comodo
    (на staging закрывает `/.env*`, `/.htaccess` — это полезно). До DNS switch на staging
    прогнать запросы, похожие на атаку по содержимому: сохранение HTML/rich text в
@@ -341,6 +390,14 @@ ModSecurity до решения не меняются.
    точечным отключением конкретных rule ID для домена (Plesk → Web Application
    Firewall), а не выключением WAF целиком; режим «Detection only» на первые дни —
    отдельное решение владельца.
+
+   **Статус 2026-12-09:** функциональная приёмка staging (клиент, админка, MFA,
+   загрузка изображений) прошла без блокировок ModSecurity. Найдено одно правило с
+   риском для серверных клиентов: Comodo `217200` отклоняет POST без `Content-Length`
+   (chunked или пустое тело). Перед cutover проверить в `error_log` нового production-vhost
+   (до DNS switch, через `--resolve`): unsigned webhook probe Paysera/PayPal и `/api/v1`
+   тем клиентом, который реально используется; при 403 по `217200` — точечное отключение
+   правила для домена.
 3. **FTPS и почта остаются на старом Windows-сервере.** Проверка с нового сервера
    2026-12-09 — только соединение и TLS, без входа, передачи файлов и писем; Node 24
    (OpenSSL 3.5):
@@ -354,10 +411,12 @@ ModSecurity до решения не меняются.
        проверяет preflight `npm run verify:ftps` (раздел 2).
    -   FTPS-сервер (IIS FTP), почтовый сервер и текущий production web — один хост.
 
-   Следствие: после cutover старый сервер нельзя выводить из эксплуатации через 48 часов
-   — от него зависят публикация экспортёров GrinS и отправка писем. Перенос FTPS и почты —
-   отдельное решение; до него сертификат FTPS на старом сервере должен продлеваться с тем
-   же hostname.
+   **Решение (владелец, 2026-12-09):** старый Windows-сервер после переноса Hairshop Pro
+   не отключается; FTPS и почта продолжают работать на нём. Сертификат FTPS на старом
+   сервере должен продлеваться с тем же hostname. `GRINS_FTPS_HOST` напрямую не сверен
+   (production env доступен только на старом сервере); косвенно: production stocks-only
+   синк успешно читает FTPS с обязательной проверкой сертификата, а сертификат FTPS этого
+   хоста валиден только для технического hostname — сверить значение при переносе env.
 
 ## 7. Короткий go/no-go checklist
 
@@ -372,6 +431,6 @@ ModSecurity до решения не меняются.
 - [ ] Новый health/TLS/storefront smoke через `--resolve` успешен.
 - [ ] Владелец окна, DNS-оператор, наблюдающий и человек с rollback-доступом назначены.
 - [ ] Старый сервер гарантированно остаётся доступен минимум 48 часов.
-- [ ] Решения по холодному старту Passenger и ложным блокировкам ModSecurity приняты; зависимость FTPS/почты от старого сервера учтена в сроке его работы (раздел 6, «Открытые эксплуатационные вопросы»).
+- [ ] `PassengerPreStart` для production-vhost настроен хостером и проверен; решение по ложным блокировкам ModSecurity принято; `GRINS_FTPS_HOST` сверен (раздел 6, «Открытые эксплуатационные вопросы»).
 
 Любой незакрытый пункт — **NO-GO**.

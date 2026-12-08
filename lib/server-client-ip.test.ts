@@ -3,9 +3,12 @@ import { createServer, type IncomingHttpHeaders } from 'node:http'
 import { connect, type AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-const { applyTrustedClientIp } = createRequire(import.meta.url)('../server-client-ip.js') as {
-  applyTrustedClientIp: (headers: IncomingHttpHeaders) => IncomingHttpHeaders
+const { applyTrustedClientIp, resolveClientIpSource } = createRequire(import.meta.url)('../server-client-ip.js') as {
+  applyTrustedClientIp: (headers: IncomingHttpHeaders, source?: string) => IncomingHttpHeaders
+  resolveClientIpSource: (value: string | undefined) => string
 }
+
+const PASSENGER_HEADER = '!~passenger-client-address'
 
 describe('applyTrustedClientIp', () => {
   it('uses the iisnode-promoted REMOTE_ADDR as the only x-forwarded-for', () => {
@@ -40,6 +43,56 @@ describe('applyTrustedClientIp', () => {
     const headers = applyTrustedClientIp({ 'x-iisnode-remote_addr': value, 'x-forwarded-for': '1.2.3.4' })
     expect(headers['x-forwarded-for']).toBeUndefined()
   })
+
+  it('ignores the Passenger header in the default iisnode mode (a client can send it to IIS)', () => {
+    const headers = applyTrustedClientIp({ [PASSENGER_HEADER]: '203.0.113.7', 'x-forwarded-for': '1.2.3.4' })
+    expect(headers['x-forwarded-for']).toBeUndefined()
+  })
+})
+
+describe('applyTrustedClientIp with CLIENT_IP_SOURCE=passenger', () => {
+  it('uses the Passenger secure client address and drops Passenger-appended x-forwarded-for', () => {
+    const headers = applyTrustedClientIp({
+      [PASSENGER_HEADER]: '203.0.113.7',
+      'x-forwarded-for': '1.2.3.4, 203.0.113.7',
+      'cf-connecting-ip': '9.9.9.9',
+      'x-real-ip': '8.8.8.8',
+    }, 'passenger')
+    expect(headers['x-forwarded-for']).toBe('203.0.113.7')
+    expect(headers['cf-connecting-ip']).toBeUndefined()
+    expect(headers['x-real-ip']).toBeUndefined()
+  })
+
+  it('accepts IPv6 addresses', () => {
+    expect(applyTrustedClientIp({ [PASSENGER_HEADER]: '2001:db8::1' }, 'passenger')['x-forwarded-for']).toBe('2001:db8::1')
+  })
+
+  it('ignores the iisnode header', () => {
+    const headers = applyTrustedClientIp({ 'x-iisnode-remote_addr': '203.0.113.7' }, 'passenger')
+    expect(headers['x-forwarded-for']).toBeUndefined()
+  })
+
+  it.each(['client.example', '1.2.3.4, 203.0.113.7', ''])('trusts nothing for a Passenger value of %j', (value) => {
+    const headers = applyTrustedClientIp({ [PASSENGER_HEADER]: value, 'x-forwarded-for': '1.2.3.4' }, 'passenger')
+    expect(headers['x-forwarded-for']).toBeUndefined()
+  })
+
+  it('trusts nothing for an unknown source', () => {
+    const headers = applyTrustedClientIp({ 'x-iisnode-remote_addr': '203.0.113.7', [PASSENGER_HEADER]: '203.0.113.7' }, 'toString')
+    expect(headers['x-forwarded-for']).toBeUndefined()
+  })
+})
+
+describe('resolveClientIpSource', () => {
+  it.each([[undefined, 'iisnode'], ['', 'iisnode'], ['  ', 'iisnode'], ['iisnode', 'iisnode'], [' passenger ', 'passenger']])(
+    'maps %j to %j', (value, expected) => {
+      expect(resolveClientIpSource(value)).toBe(expected)
+    },
+  )
+
+  it.each(['Passenger', 'nginx', 'toString'])('rejects %j', (value) => {
+    expect(() => resolveClientIpSource(value)).toThrow(/Invalid CLIENT_IP_SOURCE/)
+  })
 })
 
 // Exercises the real Node HTTP parser: raw client headers, including a duplicated
@@ -48,10 +101,11 @@ describe('applyTrustedClientIp', () => {
 describe('applyTrustedClientIp behind a real Node HTTP server', () => {
   let server: ReturnType<typeof createServer>
   let port: number
+  let source = 'iisnode'
 
   beforeAll(async () => {
     server = createServer((request, response) => {
-      applyTrustedClientIp(request.headers)
+      applyTrustedClientIp(request.headers, source)
       response.setHeader('content-type', 'application/json')
       response.end(JSON.stringify({
         forwardedFor: request.headers['x-forwarded-for'] ?? null,
@@ -99,5 +153,16 @@ describe('applyTrustedClientIp behind a real Node HTTP server', () => {
   it('trusts nothing when only spoofable headers arrive', async () => {
     const body = await rawRequest(['X-Forwarded-For: 1.2.3.4', 'X-Real-IP: 8.8.8.8'])
     expect(body).toEqual({ forwardedFor: null, cf: null, realIp: null })
+  })
+
+  it('parses the Passenger secure header name and trusts it only in passenger mode', async () => {
+    const lines = ['!~Passenger-Client-Address: 203.0.113.7', 'X-Forwarded-For: 1.2.3.4, 203.0.113.7']
+    try {
+      source = 'passenger'
+      expect(await rawRequest(lines)).toEqual({ forwardedFor: '203.0.113.7', cf: null, realIp: null })
+    } finally {
+      source = 'iisnode'
+    }
+    expect(await rawRequest(lines)).toEqual({ forwardedFor: null, cf: null, realIp: null })
   })
 })

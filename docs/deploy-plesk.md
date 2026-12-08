@@ -4,6 +4,10 @@
 Node.js Support for IIS (iisnode). Дополняет [`deploy-github-vercel.md`](./deploy-github-vercel.md) —
 Vercel-конфигурация в репозитории пока не удаляется, миграция ещё не завершена.
 
+> Перенос на Linux/Plesk (Node.js 24 LTS, Phusion Passenger) — см.
+> [`linux-plesk-migration.md`](./linux-plesk-migration.md). Этот документ описывает
+> действующий Windows/IIS-прод, который до завершения переноса остаётся на Node.js 22.
+
 Живого запуска на Plesk на момент написания этого документа ещё не было —
 пункты, которые нельзя подтвердить без реального сервера, помечены
 **VERIFY ON SERVER**.
@@ -69,6 +73,7 @@ Vercel-конфигурация в репозитории пока не удал
 | `ADMIN_SETUP_TOKEN` | без него — свой контроль доступа внутри роута (не блокер) |
 | `ADMIN_API_TOKEN` | доп. заголовок `X-Admin-Token` для `/api/admin/orders/send-invoice`; без него остаётся штатная admin-сессия/permission-проверка |
 | `HOST` | дефолт `0.0.0.0` в `server.js` |
+| `CLIENT_IP_SOURCE` | дефолт `iisnode` (этот сервер); `passenger` — только Linux/Plesk, см. раздел 10 и `linux-plesk-migration.md`. Неизвестное значение останавливает `server.js` при старте |
 | `PORT` | дефолт `3000`; **на iisnode это будет named pipe, не число** — `server.js` уже это учитывает (см. раздел 6) |
 
 ### Development / test only (не нужны в production)
@@ -267,6 +272,8 @@ Task **может не наследовать** — поэтому на серв
 Без этого атрибута IP = `unknown` (как до исправления, но без возможности подмены).
 После включения атрибута и recycle проверить на сервере, что подменённый клиентом
 заголовок `X-iisnode-REMOTE_ADDR` не принимается (многозначное значение → `unknown`).
+`CLIENT_IP_SOURCE` здесь не задаётся (или `iisnode`): заголовок Passenger
+`!~Passenger-Client-Address` под IIS клиент может прислать сам, поэтому в этом режиме он игнорируется.
 
 ## 11) Чеклист первого Plesk-деплоя
 

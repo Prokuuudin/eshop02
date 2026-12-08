@@ -1,12 +1,14 @@
 const { createServer, request } = require('node:http')
 const next = require('next')
-const { applyTrustedClientIp } = require('./server-client-ip')
+const { applyTrustedClientIp, resolveClientIpSource } = require('./server-client-ip')
 
 const IMAGE_WARMUP_PATH = '/_next/image?url=%2Fhero.jpg&w=3840&q=90'
 const IMAGE_WARMUP_TIMEOUT_MS = 60_000
 
 const dev = process.env.NODE_ENV !== 'production'
 const hostname = process.env.HOST || '0.0.0.0'
+// 'iisnode' (default, Windows/IIS) or 'passenger' (Linux/Plesk); see server-client-ip.js.
+const clientIpSource = resolveClientIpSource(process.env.CLIENT_IP_SOURCE)
 
 // iisnode assigns a Windows named pipe (e.g. "\\.\pipe\...") via PORT instead of
 // a TCP port number, so it can reverse-proxy the app without binding a real port.
@@ -73,7 +75,7 @@ function warmImageOptimizer(server) {
 app.prepare()
     .then(() => {
         const server = createServer((request, response) => {
-            applyTrustedClientIp(request.headers)
+            applyTrustedClientIp(request.headers, clientIpSource)
             handle(request, response).catch((error) => {
                 console.error('Failed to handle request', error)
 

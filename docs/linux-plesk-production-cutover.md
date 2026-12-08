@@ -1,0 +1,305 @@
+# Production cutover: Windows/IIS/Plesk → Linux/Passenger/Plesk
+
+Эксплуатационный план переноса `hairshoppro.lv` с действующего Windows/IIS на
+новый Linux/Plesk. Технические решения по Node.js 24, Passenger, client IP,
+FTPS/SMTP и уже выполненные проверки не повторяются здесь: они описаны в
+[`linux-plesk-migration.md`](./linux-plesk-migration.md). Действующий Windows-runbook
+остаётся в [`deploy-plesk.md`](./deploy-plesk.md).
+
+План не разрешает автоматически менять production, Neon, DNS или Plesk. Каждый
+шаг переключения выполняет владелец/оператор в согласованное окно. Имена хостов,
+учётных записей, IP-адреса и абсолютные application paths в репозиторий не
+записываются.
+
+## 1. Цель и модель переноса
+
+- Целевой релиз — ровно тот SHA, который принят на тестовом Linux/Plesk. Базовая
+  поддержка Linux находится не ниже merge-коммита PR #95
+  `854861ad63c0ebd83ca033534f349dc86d0e656b`; перед production фиксируется
+  фактический tested SHA и отдельный rollback SHA действующего Windows production.
+- База остаётся общей production Neon. Переноса данных между БД нет, миграции
+  схемы не совмещаются с инфраструктурным cutover. Если tested SHA всё же содержит
+  новую миграцию, её выпуск получает отдельный план и окно.
+- Старый Windows-сервер остаётся включённым и неизменным во время DNS propagation
+  и минимум 48 часов после стабильного переключения. Поэтому трафик, попавший в
+  старый DNS cache, продолжает обслуживаться.
+- Оба web-процесса могут кратковременно обслуживать запросы к одной БД. Но все
+  scheduled consumers в каждый момент работают только на одном сервере.
+- Экспортёры GrinS, публикующие XML/manifest на FTPS, остаются на своей исходной
+  машине. Переносятся только задачи-потребители Hairshop Pro.
+
+Подтверждённая read-only диагностика нового узла на 2026-12-08: Ubuntu/Linux,
+Passenger 6.2.0, системный timezone `Etc/UTC`, Node.js 24.23.0 из
+`/opt/plesk/node/24`, npm 11.21.3, 7.9 GiB RAM без swap. Swap не является
+cutover-блокером сам по себе, но во время сборки и первые часы после запуска
+оператор следит за memory pressure/OOM; пул Passenger до замера держит 1–2 процесса.
+
+## 2. Этапы с минимальным простоем
+
+### T−7…T−2 дня: подготовка без production-изменений
+
+1. Зафиксировать tested SHA, rollback SHA, список миграций между ними и убедиться,
+   что инфраструктурный релиз не требует schema change.
+2. На новом сервере подготовить отдельное production-приложение: Node.js 24,
+   Application mode `production`, startup file `server.js`, правильные application
+   root/document root. Не использовать и не менять `staging-app`.
+3. Перенести production env по разделу 3, установить зависимости и собрать:
+   `npm ci` → `npx prisma generate` → `npm run build:plesk`. Не запускать
+   `prisma db push`; `db:migrate:deploy` не нужен для cutover без миграций.
+4. Создать scheduled tasks на новом сервере **выключенными**. Kill-switches
+   синхронизаций до окна остаются `false`; команды и расписания — по разделу 4.
+5. Проверить новый процесс через технический hostname или локальный `--resolve`,
+   не меняя публичный DNS: `/api/health`, `/lv`, каталог, одну карточку товара,
+   `/_next/image`, вход администратора, доступность payment/webhook routes без
+   реальной оплаты. Canonical URL при этом остаётся production URL.
+6. Получить и привязать на новом сервере сертификат для `hairshoppro.lv` и
+   `www.hairshoppro.lv` до переключения. Предпочтителен ACME DNS-01. Если хостер
+   допускает только HTTP-01 после DNS switch, это отдельный явно принятый риск
+   TLS-окна; для минимального простоя cutover до готового сертификата не начинать.
+7. В старом Plesk снять read-only inventory всех enabled Scheduled Tasks: имя,
+   команда, рабочий каталог, расписание/timezone, последний exit code и длительность.
+   Сверить с таблицей раздела 4. Не считать runbook доказательством, что задача
+   реально включена.
+8. Подтвердить последний успешный stocks-only `SyncRun`, клиентский импорт и
+   outbox. Не запускать повторные full audits/tests.
+
+### T−48 часов: DNS readiness
+
+Read-only DNS-проверка 2026-12-08 показала длинный cache horizon у публичных A/CNAME
+(порядка суток; SOA default — несколько часов). Поэтому не позднее T−48 часов:
+
+1. Уменьшить TTL A-записи apex и связанных записей до 300 секунд.
+2. Дождаться полного истечения **старого** TTL и проверить новые TTL у нескольких
+   независимых resolver'ов.
+3. Не добавлять AAAA для нового узла, пока IPv6, firewall и сертификат не проверены
+   отдельно. `www` должен продолжать однозначно вести на apex.
+
+Без заранее сниженного TTL быстрый DNS rollback невозможен; это cutover-блокер.
+
+### T−30 минут: release freeze и fence фоновых задач
+
+1. Остановить deploy'и, изменения env, bulk-операции админки и ручные sync/import.
+2. Зафиксировать текущие A/CNAME/TTL, SHA старого и нового приложения, время начала,
+   последние успешные run IDs и состояние outbox.
+3. На старом Plesk отключить три consumer tasks из раздела 4. Для sync-задач
+   дополнительно поставить их kill-switches в `false`. Source-side экспортёры GrinS
+   не останавливать.
+4. Дождаться завершения уже запущенных процессов. Проверить, что общий sync lock
+   свободен, нет `SyncRun status='running'`, а outbox-worker завершился. Только после
+   этого разрешено запускать consumer на Linux.
+5. На новом сервере выполнить безопасные preflight'ы: `npm run verify:ftps` и
+   `npm run sync:clients:dry-run`. Не повторять их, если результат того же env/SHA
+   уже зафиксирован в тестовой выкладке и с cutover ничего не изменилось.
+6. Включить нужные production kill-switches, затем задачи по одной:
+   stocks-only → client import → outbox. Первый stocks-only run и outbox run выполнить
+   вручную; следующий client import можно оставить расписанию, если dry-run свежий.
+7. Убедиться, что старые задачи по-прежнему disabled, и только после этого перейти
+   к DNS.
+
+Пауза касается фоновых consumers, а не магазина. Web-трафик продолжает идти на
+Windows до DNS switch.
+
+### T0: переключение web-трафика
+
+1. Последний preflight нового узла через `--resolve`: валидный TLS, health `db: ok`,
+   production SHA, Passenger process, отсутствие startup/OOM errors.
+2. Изменить только production A-запись на адрес нового сервера. `www` оставить
+   CNAME на apex, если это текущая схема. Другие DNS-записи не менять.
+3. Проверить authoritative DNS, затем два внешних resolver'а и HTTP/TLS с сети,
+   не использующей операторский DNS cache.
+4. Выполнить production smoke по разделу 6. Старый сервер и его сертификат не
+   выключать: часть клиентов ещё использует старый cache.
+5. Наблюдать минимум 60 минут и первый scheduled stock run. После этого продолжать
+   усиленное наблюдение 24–48 часов.
+
+## 3. Environment: состав и безопасный перенос
+
+Источник полного списка ключей — [`.env.example`](../.env.example), назначения —
+[`deploy-plesk.md` §3](./deploy-plesk.md#3-переменные-окружения). В этот документ
+включены только cutover-группы и Linux-особенности.
+
+| Группа | Ключи/семейства | Действие при переносе |
+|---|---|---|
+| База и URL | `DATABASE_URL`, `NEXT_PUBLIC_SITE_URL` | Перенести без изменения значения; URL — production HTTPS без trailing slash |
+| Неизменяемые криптографические секреты | `MFA_ENCRYPTION_KEY`, `NEWSLETTER_UNSUB_SECRET` | Сохранить **точно**: ротация сломает TOTP или ранее выданные ссылки; не ротировать в cutover |
+| SMTP/outbox | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_IGNORE_TLS`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `CONTACT_TO` | Перенести; те же ключи должны видеть app и Scheduled Tasks |
+| Anti-spam | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Перенести парой: оба или ни одного |
+| Платежи | `PAYSERA_PROJECT_ID`, `PAYSERA_CLIENT_ID`, `PAYSERA_CLIENT_SECRET`, `PAYSERA_CHECKOUT_ENABLED`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_API_BASE`, `PAYPAL_WEBHOOK_ID` | Перенести текущее production-состояние флагов и credentials без переключения provider mode |
+| API/admin | `V1_API_KEYS`, `ADMIN_API_TOKEN`, `ADMIN_SETUP_TOKEN` | Перенести только реально используемые. Завершённый bootstrap не является причиной возвращать удалённый setup token |
+| Catalog API | `HAIRSHOP_CATALOG_SYNC_SECRET`, `HAIRSHOP_CATALOG_SYNC_WRITE_ENABLED`, `HAIRSHOP_TAXONOMY_SYNC_WRITE_ENABLED` | Сохранить текущие fail-closed флаги; secret нужен, если source-side задача действительно активна |
+| GrinS source | `GRINS_FTPS_HOST`, `GRINS_FTPS_USER`, `GRINS_FTPS_PASSWORD`, `GRINS_FTPS_PORT`, `GRINS_FTPS_REMOTE_PATH`, `GRINS_FTPS_SOURCE_LAYOUT`, `GRINS_FTPS_REMOTE_DIR` | Перенести в `.env.local`; candidate-переменные не переносить вне активной source migration |
+| Stocks-only | `GRINS_STOCK_LEDGER_ENABLED`, `GRINS_STOCK_SYNC_ENABLED`, `GRINS_STOCK_MANIFEST_ENABLED`, `GRINS_STOCK_RECONCILIATION_ENABLED`, `GRINS_MANIFEST_CLOCK_SKEW_SECONDS`, `GRINS_STOCK_MANIFEST_MAX_AGE_HOURS`, `GRINS_STOCK_ROLLBACK_RUNS`, `SYNC_ALERT_EMAIL` | Перенести текущее согласованное сочетание; до fence scheduled sync disabled |
+| Clients | `GRINS_CLIENTS_FTPS_REMOTE_DIR`, `GRINS_CLIENTS_ALERT_EMAIL`, `GRINS_CLIENTS_SYNC_ENABLED` и только реально заданные `GRINS_CLIENTS_MAX_*`/`MIN_ROWS` overrides | Перенести; до fence `GRINS_CLIENTS_SYNC_ENABLED=false` |
+| Operator path | `GRINS_OPERATIONS_DIR` | Не копировать Windows path. Создать новый приватный Linux-каталог вне app/document root; не переносить stale request files |
+
+Linux/Plesk-specific:
+
+- В Plesk Node.js environment обязательно задать `CLIENT_IP_SOURCE=passenger`.
+  `server.js` читает его до инициализации Next/dotenv, поэтому одной записи в
+  `.env.local` недостаточно.
+- `NODE_ENV=production` задаётся Application mode. `HOST` и `PORT` со старого IIS
+  не переносить: сокетом управляет Passenger.
+- `VERCEL_*`, test/E2E/restore/write-ack variables и FTPS candidate variables в
+  production runtime не переносить.
+- `.env.local` нужен Scheduled Tasks: они не обязаны наследовать Plesk Node.js env.
+  Файл — вне `public`, владелец/группа только приложения, mode `0600`; команды cron
+  не содержат секретов.
+
+Безопасная процедура:
+
+1. На Windows вывести только **имена** ключей `.env.local`, не строки целиком, и
+   сравнить их с `.env.example` и таблицей выше. Отдельно записать отсутствующие и
+   лишние имена; значения не помещать в ticket/chat/log.
+2. Значения переносить через одобренный password manager либо бинарным download/upload
+   через защищённые Plesk/SFTP-сессии. Не вставлять secret в command line, shell history,
+   Git, скриншоты или Scheduled Task.
+3. На Linux сначала загрузить во временный приватный путь вне webroot, установить
+   owner/mode, затем атомарно поместить как `<APP_ROOT>/.env.local`. Не использовать
+   `cat`, `set -x` или диагностические команды, печатающие значения.
+4. Сравнить набор имён на обоих серверах. При необходимости сравнить checksum всего
+   файла только в закрытом операторском журнале; checksum не публиковать.
+5. Удалить временную копию. Сборку выполнять только после установки production env,
+   потому что `NEXT_PUBLIC_*` попадает в bundle во время build.
+
+## 4. Scheduled Tasks и timezone
+
+Новый сервер работает в UTC. Запрещено кодировать постоянное смещение `UTC+2` или
+`UTC+3`: `Europe/Riga` меняется по правилам EU DST. Команды ниже вычисляют Riga time
+через системную tzdata и корректны при летнем/зимнем времени.
+
+Во всех шаблонах:
+
+```sh
+cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/plesk/node/24/bin/npm run <script>
+```
+
+### 4.1 GrinS stocks-only — переносится
+
+Подтверждённый production path — `npm run sync:stocks:scheduled`; FULL
+`sync:products:scheduled` не включать, `SYNC_PULL_ENABLED` оставить `false`.
+Текущий рабочий интервал: каждый час в `:20`, только 08:20–22:20 Europe/Riga.
+
+- Plesk cron: `20 * * * *` (UTC server).
+- Command с Riga guard:
+
+  ```sh
+  h=$(TZ=Europe/Riga date +%H); if [ "$h" -ge 8 ] && [ "$h" -le 22 ]; then cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/plesk/node/24/bin/npm run sync:stocks:scheduled; fi
+  ```
+
+- Timeout: 50 минут; overlapping run дополнительно блокируется application lock.
+- До переключения `GRINS_STOCK_SYNC_ENABLED=false`; включать только после остановки
+  старой задачи. Source-side hourly GrinS exporter не переносится и не выключается.
+
+### 4.2 Ежедневный импорт клиентов GrinS — переносится
+
+Целевое время: 20:30 Europe/Riga, после exporter в 19:30 Riga.
+
+- Plesk cron: `30 17,18 * * *`.
+- Command выполняется только в настоящее 20:30 Riga; второй UTC trigger становится no-op:
+
+  ```sh
+  if [ "$(TZ=Europe/Riga date +%H:%M)" = "20:30" ]; then cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/plesk/node/24/bin/npm run sync:clients:scheduled; fi
+  ```
+
+- Timeout: 30 минут. До fence `GRINS_CLIENTS_SYNC_ENABLED=false`.
+- Эта схема устраняет старые недели рассинхронизации US/EU DST, появлявшиеся из-за
+  Pacific Time на Windows Plesk.
+- Client exporter на машине GrinS (19:30 Riga) остаётся без изменений.
+
+### 4.3 Admin email outbox — переносится
+
+- Plesk cron: `*/15 * * * *`; timezone не влияет.
+- Script: `notifications:admin:scheduled`.
+- Command:
+
+  ```sh
+  cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/plesk/node/24/bin/npm run notifications:admin:scheduled
+  ```
+
+- Включать после остановки старой задачи; первый ручной запуск должен завершиться
+  с агрегатами `claimed/sent/retryScheduled/failed`. Детали и rollback —
+  [`admin-order-email-outbox-plesk.md`](./admin-order-email-outbox-plesk.md).
+
+### 4.4 Что не переносится автоматически
+
+| Задача | Решение |
+|---|---|
+| GrinS product/client exporters | Остаются на source-машине GrinS; они публикуют FTPS input и не зависят от web-host OS |
+| `sync:products:scheduled` FULL | Не является текущим production path; не создавать и держать `SYNC_PULL_ENABLED=false` |
+| Hairshop/nopCommerce catalog exporter и `Sync-HairshopNewProducts.ps1` | Runbook не доказывает, что задача включена. Если inventory старого Plesk подтверждает enabled state, оставить её на Windows рядом с MSSQL и перенести только API secret/доступ к новому domain; перенос самой задачи на Linux — отдельный проект |
+| Backup/restore, BrandLine, stock rollback/deinitialize, checkout close/open, reports | Operator-only commands, не recurring tasks |
+| GitHub Actions cron | В текущих workflows recurring schedule отсутствует |
+
+Если inventory старого Plesk содержит другую enabled recurring task, cutover
+останавливается до определения owner, команды, env, идемпотентности и rollback.
+
+## 5. DNS, SSL и rollback
+
+### SSL до DNS
+
+1. Предпочтительно выпустить ACME certificate через DNS-01 для apex + `www` и
+   привязать его к новому vhost заранее.
+2. Проверить chain, SAN, срок и SNI через `curl --resolve` с внешней машины.
+3. Не копировать private key старого сертификата через чат/репозиторий. Импорт
+   существующего сертификата допустим только через защищённый Plesk flow и с
+   отдельным решением владельца.
+
+### Условия быстрого отката
+
+- TTL 300 уже виден после истечения старого TTL.
+- Старый vhost, сертификат, code SHA и env сохранены; старый сервер принимает
+  health requests.
+- Записан прежний A target, но IP не хранится в репозитории.
+- Есть независимый доступ к DNS-панели даже при недоступности нового сервера.
+
+### Два уровня rollback
+
+**Web rollback (минуты):** вернуть A на старый target, проверить authoritative DNS,
+старый health/TLS и оставить оба сервера включёнными до истечения TTL. База не
+восстанавливается: она общая и cutover не содержит migration/data conversion.
+
+**Полный rollback, включая jobs:** сначала отключить новые scheduled tasks и их
+kill-switches, дождаться завершения активных runs/освобождения lock; затем включить
+старые kill-switches/tasks. Никогда не включать старую задачу «на всякий случай» до
+подтверждения, что новая остановлена.
+
+Rollback запускается немедленно при любом из условий: TLS/SNI invalid; health DB
+неустойчив; startup/OOM loop; заметный рост 5xx; checkout/order/payment regression;
+реальный client IP под Passenger остаётся `unknown` для всех запросов или принимается
+подменённый IP; stocks-only run нарушает guards. При проблеме только одной фоновой
+задачи сначала выключается эта задача, не обязательно откатывать web.
+
+## 6. Production verification после DNS
+
+1. TLS/HTTP: apex и `www`, redirect policy, `/api/health` → `status: ok, db: ok`.
+2. Storefront: `/lv`, каталог, поиск, карточка товара, cart/checkout до шага создания
+   заказа; одна image-optimization request → 200.
+3. Auth/admin: обычный вход и `/admin`; audit/rate-limit видит реальный public IP.
+   Контрольный запрос со spoofed `X-Forwarded-For`, `X-Real-IP`,
+   `CF-Connecting-IP` и `!~Passenger-Client-Address` не должен создать audit/rate-limit
+   с подменённым IP. Если Passenger отклоняет `!~` ещё до Node, это ожидаемый PASS.
+4. Payments: одобренные методы видны как до cutover; unsigned webhook probe получает
+   штатный отказ. Реальную оплату/заказ выполнять только как отдельный согласованный
+   production E2E.
+5. Mail: проверить outbox aggregate и доставку следующего реального уведомления;
+   не отправлять лишнее production-письмо только ради cutover.
+6. Jobs: первый stocks-only run `completed`/безопасный `skipped`, client task в своё
+   окно, outbox без необъяснимых `failed`; на старом сервере новых запусков нет.
+7. Наблюдение: Passenger/app logs, memory/OOM, health latency, API 5xx, SMTP и sync
+   alerts. Не печатать request bodies, env или credentials.
+
+## 7. Короткий go/no-go checklist
+
+- [ ] Tested SHA и Windows rollback SHA записаны; schema migration отсутствует либо вынесена из cutover.
+- [ ] Linux production app собран отдельно от `staging-app`; Node 24, Passenger, startup file и pool проверены.
+- [ ] Production env перенесён защищённо; имена сверены; `CLIENT_IP_SOURCE=passenger` задан в Plesk env.
+- [ ] Сертификат apex + `www` валиден на новом vhost до DNS switch.
+- [ ] Старый DNS TTL истёк, фактический TTL = 300; old/new DNS targets записаны вне репозитория.
+- [ ] Inventory enabled tasks совпал с разделом 4; новые tasks созданы disabled.
+- [ ] Старые consumer tasks остановлены, активных runs/lock нет; source exporters остаются включены.
+- [ ] FTPS/client preflight для tested SHA/env подтверждён без повторного полного теста.
+- [ ] Новый health/TLS/storefront smoke через `--resolve` успешен.
+- [ ] Владелец окна, DNS-оператор, наблюдающий и человек с rollback-доступом назначены.
+- [ ] Старый сервер гарантированно остаётся доступен минимум 48 часов.
+
+Любой незакрытый пункт — **NO-GO**.

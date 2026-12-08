@@ -5,6 +5,10 @@ Node.js 22) на новый Linux/Plesk (Ubuntu 24.04, Phusion Passenger). Де�
 прод описан в [`deploy-plesk.md`](./deploy-plesk.md) и до переключения не меняется.
 Хосты, логины и пути конкретного сервера в репозиторий не записываются.
 
+Последующий production cutover, перенос env и Scheduled Tasks, DNS/SSL и rollback
+описаны отдельно в [`linux-plesk-production-cutover.md`](./linux-plesk-production-cutover.md),
+чтобы не дублировать технические решения этого документа.
+
 ## 1) Решение: Node.js 24 LTS (2026-12-08)
 
 -   Новый сервер работает на **штатном Node.js 24 LTS** из Plesk Node.js extension
@@ -99,10 +103,12 @@ Postgres-сервис, без секретов). Выполняет только
 
 -   Память: 7.9 GiB без swap; `next build` на 3 vCPU + число процессов Passenger.
     Ограничить пул (1–2 процесса) и проверить пик памяти сборки на сервере.
--   SSL для домена выпускается после переключения DNS; до этого — проверка на
-    техническом домене Plesk.
--   Scheduled Tasks (синк GrinS, outbox): команды Linux (`cd <APP_ROOT> && npx tsx …`)
-    вместо `cmd /c` из `deploy-plesk.md` §9; включаются отдельным решением.
+-   SSL для production-домена: предпочтительно выпустить до DNS switch через
+    DNS-01; технический домен остаётся для предварительной проверки. Вариант
+    HTTP-01 после switch и его риск описаны в production cutover runbook.
+-   Production cutover и Scheduled Tasks: см.
+    [`linux-plesk-production-cutover.md`](./linux-plesk-production-cutover.md); задачи
+    создаются выключенными и включаются только после fence старого Windows scheduler.
 
 ## 6) Журнал проверок
 

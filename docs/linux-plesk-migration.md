@@ -122,7 +122,8 @@ Postgres-сервис, без секретов). Выполняет только
 | 2026-12-08 | Сервер: `npm ci` / `prisma generate` / `npm run build:plesk`, Node 24.23.0, npm 11.21.3, `main` 854861ad | PASS: 253 с / 7 с / 422 с (651 страница, 2 воркера); пик суммарного RSS ≈ 3.0 GiB, минимум MemAvailable ≈ 4.2 GiB — без swap запас есть |
 | 2026-12-08 | Сервер: `server.js` на `127.0.0.1` (без Passenger), staging-ветка Neon | `/api/health` → `db: ok` (PrismaNeon, wss), `/lv` и каталог → 200, warm-up `status=200`, SIGTERM → закрытие |
 | 2026-12-08 | Стенд через Passenger (Plesk Node.js 24.23.0, Proxy mode, Smart static выкл.), подробности §7 | PASS: холодный старт 19 с, затем health/главная/каталог/товар/`/_next/image` (webp) → 200; без пароля 401; реальный IP клиента в `AuditLog`, подмена `X-Forwarded-For`/`X-Real-IP`/`!~Passenger-Client-Address` не проходит |
-| — | FTPS / SMTP на новом сервере (§4) | не выполнялось |
+| 2026-12-09 | Сервер: FTPS / SMTP — только соединение и TLS, без входа (Node 24.23.0, OpenSSL 3.5.9) | PASS: SMTP 465 — TLS 1.3, сертификат валиден; FTPS 21 `AUTH TLS` — TLS 1.2, сертификат валиден только для технического hostname старого сервера; 587 и 990 недоступны. Подробности и следствия — `linux-plesk-production-cutover.md` §6 |
+| — | `npm run verify:ftps` и SMTP `transporter.verify()` с учётными данными (§4) | не выполнялось: нужны production-значения; выполняется как preflight cutover |
 
 ## 7) Staging-стенд на новом сервере
 

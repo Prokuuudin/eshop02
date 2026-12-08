@@ -300,38 +300,39 @@ ModSecurity до решения не меняются.
    -   процесс завершается при каждом reload Apache: Plesk делает его при выпуске и
        продлении сертификатов, изменении настроек любого домена сервера, обновлениях;
        плюс deploy/«Restart App». На staging за один вечер — 4 reload'а;
-   -   без запросов процесс не останавливается как минимум 8 минут (точное значение
-       pool idle time недоступно без root);
+   -   без запросов процесс не останавливается (наблюдение: 48 минут простоя, 2026-12-08): у Passenger
+       `PassengerMinInstances` по умолчанию = 1, и idle-очистка не снимает последний
+       процесс. Холодный старт возникает только после старта/reload Apache и деплоя;
    -   живой процесс не держит Neon: pg-pool закрывает простаивающие соединения через
        10 с, ветка staging перешла в `idle` через 5 минут при работающем процессе.
 
-   **Предлагаемое решение — без обращений к БД:**
+   **Решение (владелец, 2026-12-09): `PassengerPreStart`, без регулярных пингов.**
+   По справочнику Passenger для Apache `PassengerPreStart` допустим только в глобальной
+   конфигурации (не в vhost, не в `.htaccess`), а `PassengerMinInstances` — в
+   server/vhost/directory, но не в `.htaccess`. Без root не применить — настройку
+   выполняет хостер. Prestart-запрос (HEAD, без проверки сертификата) Passenger
+   отправляет на localhost с `Host` из URL; в Plesk с proxy mode Apache слушает только
+   `127.0.0.1:7080` (там HTTP→HTTPS 301, приложение не стартует) и `127.0.0.1:7081`
+   (HTTPS → Passenger), порта 443 на localhost нет. Поэтому для хостера:
 
-   a) Основное: директивы для production-vhost (Plesk → домен → Apache & nginx
-      Settings → Additional Apache directives для HTTP и HTTPS; если поле недоступно —
-      администратор сервера/хостер):
+   ```apache
+   # /etc/apache2/conf-available/hairshoppro-passenger-prestart.conf; a2enconf; apache2ctl -t; reload
+   <IfModule mod_passenger.c>
+       PassengerPreStart https://<production-domain>:7081/robots.txt
+   </IfModule>
+   ```
 
-      ```apache
-      PassengerMinInstances 1
-      PassengerPreStart https://<production-domain>/robots.txt
-      ```
+   Домен в URL должен совпадать с `ServerName` vhost'а, путь обязателен. `/robots.txt`
+   — маршрут Next без БД (`app/robots.ts`); если появится `public/robots.txt`, его отдаст
+   Apache и prestart перестанет поднимать приложение — тогда выбрать другой маршрут без
+   БД. `PassengerMinInstances 1` уже действует по умолчанию; явно задавать не нужно.
+   Проверка после настройки (до DNS switch, на production-vhost нового сервера — запрос
+   идёт на localhost, DNS не нужен): reload Apache → через несколько секунд без внешних
+   запросов есть процесс `Passenger NodeApp`, в `nodejs.log` — `Image optimizer warm-up`,
+   обращений к БД нет. Для staging prestart не нужен: Basic Auth вернёт ему 401.
+   Deploy: шаг runbook «Restart App → `/api/health`» оставить — одно обращение к БД.
+   Регулярные пинги не настраиваются (решение владельца).
 
-      `PassengerPreStart` поднимает приложение сразу после каждого старта/reload Apache
-      одним запросом к `/robots.txt` — маршрут Next без БД (`app/robots.ts`; если когда-либо
-      появится `public/robots.txt`, выбрать другой маршрут без БД). `PassengerMinInstances 1`
-      не даёт idle-остановке снять последний процесс. Сначала проверить на staging
-      (Basic Auth вернёт prestart-запросу 401 — для проверки нужно исключение этого пути
-      из защиты или вариант b).
-   b) Запасной, без root: Scheduled Task раз в 5 минут
-      `curl -fsS -o /dev/null --max-time 30 https://<production-domain>/robots.txt`.
-      Около 290 запросов в сутки по ≈ 10 мс, Neon не будится; после reload процесс
-      поднимается не позже чем через 5 минут, но посетитель внутри этого окна ещё может
-      попасть на холодный старт.
-   c) Deploy: шаг runbook «Restart App → `/api/health`» уже прогревает процесс одним
-      обращением к БД на деплой — оставить без изменений.
-
-   Не использовать для регулярного прогрева `/api/health`, главную и страницы каталога:
-   они обращаются к Neon и не дают БД засыпать.
 2. **Ложные блокировки ModSecurity.** В Apache включён ModSecurity с правилами Comodo
    (на staging закрывает `/.env*`, `/.htaccess` — это полезно). До DNS switch на staging
    прогнать запросы, похожие на атаку по содержимому: сохранение HTML/rich text в
@@ -354,10 +355,12 @@ ModSecurity до решения не меняются.
        проверяет preflight `npm run verify:ftps` (раздел 2).
    -   FTPS-сервер (IIS FTP), почтовый сервер и текущий production web — один хост.
 
-   Следствие: после cutover старый сервер нельзя выводить из эксплуатации через 48 часов
-   — от него зависят публикация экспортёров GrinS и отправка писем. Перенос FTPS и почты —
-   отдельное решение; до него сертификат FTPS на старом сервере должен продлеваться с тем
-   же hostname.
+   **Решение (владелец, 2026-12-09):** старый Windows-сервер после переноса Hairshop Pro
+   не отключается; FTPS и почта продолжают работать на нём. Сертификат FTPS на старом
+   сервере должен продлеваться с тем же hostname. `GRINS_FTPS_HOST` напрямую не сверен
+   (production env доступен только на старом сервере); косвенно: production stocks-only
+   синк успешно читает FTPS с обязательной проверкой сертификата, а сертификат FTPS этого
+   хоста валиден только для технического hostname — сверить значение при переносе env.
 
 ## 7. Короткий go/no-go checklist
 
@@ -372,6 +375,6 @@ ModSecurity до решения не меняются.
 - [ ] Новый health/TLS/storefront smoke через `--resolve` успешен.
 - [ ] Владелец окна, DNS-оператор, наблюдающий и человек с rollback-доступом назначены.
 - [ ] Старый сервер гарантированно остаётся доступен минимум 48 часов.
-- [ ] Решения по холодному старту Passenger и ложным блокировкам ModSecurity приняты; зависимость FTPS/почты от старого сервера учтена в сроке его работы (раздел 6, «Открытые эксплуатационные вопросы»).
+- [ ] `PassengerPreStart` для production-vhost настроен хостером и проверен; решение по ложным блокировкам ModSecurity принято; `GRINS_FTPS_HOST` сверен (раздел 6, «Открытые эксплуатационные вопросы»).
 
 Любой незакрытый пункт — **NO-GO**.

@@ -161,10 +161,19 @@ Turnstile пуст; `SYNC_PULL_ENABLED=false`, `GRINS_FTPS_*` пусты, catalo
 `CLIENT_IP_SOURCE=passenger` задаётся в Plesk (Node.js → Custom environment variables):
 `server.js` читает его до загрузки `.env.local`.
 
-**Доступ.** Весь домен закрыт nginx Basic Auth (файл паролей вне document root),
-кроме `/.well-known/acme-challenge/` для продления Let's Encrypt; заголовок
-`X-Robots-Tag: noindex, nofollow, noarchive`. Node.js включается в Plesk только после
-проверки, что без пароля отдаётся 401.
+**Доступ.** В подписке без поля «Additional nginx directives» защита ставится
+самостоятельно: `public/.htaccess` (локальный файл, в `.git/info/exclude`) —
+Apache Basic Auth (`AuthUserFile` вне document root) для всего домена, кроме
+`/.well-known/acme-challenge/`, и `Header always set X-Robots-Tag "noindex, nofollow,
+noarchive"`. Работает потому, что в Plesk включён Proxy mode (nginx → Apache, Passenger
+в Apache): Apache проверяет доступ и для маршрутов приложения, и для статики — при
+Smart static files processing nginx отдаёт файл только после разрешения Apache.
+Проверено без пароля: `/`, статика (`.jpg/.png/.svg`, каталоги), маршруты → 401,
+`/.htaccess` → 403; с паролем — 200. Статику при Smart static отдаёт nginx без
+заголовков Apache, поэтому `X-Robots-Tag` на ней есть только при выключенной обработке
+статики nginx (индексации без пароля и так нет — 401). Proxy mode не выключать: без
+него `.htaccess` не действует. `git clean` удалит `.htaccess` — после него восстановить.
+Node.js включается в Plesk только после проверки, что без пароля отдаётся 401.
 
 **Обновление стенда.** `git pull` → `npm ci` → `npx prisma generate` →
 `npm run build:plesk` (Node из `/opt/plesk/node/24/bin`) → `touch tmp/restart.txt`.

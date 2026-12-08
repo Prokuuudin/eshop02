@@ -62,6 +62,64 @@ jobs:
       - run: npx prisma db push --url "$DATABASE_URL"
       - run: npx vitest run --config vitest.integration.config.ts tests/integration/account-merge-postgres.integration.test.ts tests/integration/account-merge-undo-postgres.integration.test.ts tests/integration/variant-links-postgres.integration.test.ts tests/integration/variant-checkout-postgres.integration.test.ts
 
+  # Node.js 24 LTS is the runtime of the new Linux/Plesk host (the Windows/IIS production stays on 22
+  # until the migration is complete). Only the steps whose result can depend on the Node version run
+  # here: install, Prisma client, unit/integration tests, production build and a server.js start.
+  # Lint, typecheck, audits and the Prisma schema check are version-independent and stay in
+  # static-and-unit. Disposable service DB only; no secrets.
+  node24-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: node24
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci -d node24"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/node24
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+      SMTP_HOST: smtp.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Major only: Plesk updates /opt/plesk/node/24 to the latest 24.x on its own.
+          node-version: '24'
+          cache: npm
+      - run: node --version && npm --version
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run test:unit
+      - run: npm run test:integration
+      - run: npx prisma db push --url "$DATABASE_URL"
+      - run: npm run build:plesk
+      - name: Start server.js (production, Passenger client-IP mode) and smoke it
+        env:
+          NODE_ENV: production
+          PORT: '3000'
+          CLIENT_IP_SOURCE: passenger
+        run: |
+          node server.js > server.log 2>&1 &
+          for attempt in {1..60}; do
+            curl --fail --silent http://127.0.0.1:3000/api/health && break
+            sleep 2
+          done
+          curl --fail --silent --show-error http://127.0.0.1:3000/api/health
+          for attempt in {1..30}; do
+            grep -q 'Image optimizer warm-up' server.log && break
+            sleep 2
+          done
+          cat server.log
+          grep -q 'Image optimizer warm-up: status=200' server.log
+
   accessibility-webkit:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

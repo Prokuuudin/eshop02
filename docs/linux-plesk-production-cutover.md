@@ -23,8 +23,10 @@ FTPS/SMTP и уже выполненные проверки не повторя�
 - Старый Windows-сервер остаётся включённым и неизменным во время DNS propagation
   и минимум 48 часов после стабильного переключения. Поэтому трафик, попавший в
   старый DNS cache, продолжает обслуживаться.
-- Оба web-процесса могут кратковременно обслуживать запросы к одной БД. Но все
-  scheduled consumers в каждый момент работают только на одном сервере.
+- Два web-приложения не обслуживают запросы к общей БД одновременно: старое
+  останавливается write-fence'ом до смены A-записи (T0), новое при откате закрывается
+  до запуска старого. Все scheduled consumers в каждый момент работают только на одном
+  сервере.
 - Экспортёры GrinS, публикующие XML/manifest на FTPS, остаются на своей исходной
   машине. Переносятся только задачи-потребители Hairshop Pro.
 
@@ -137,20 +139,23 @@ DNS-хостинг при cutover не переносится.
 1. Остановить deploy'и, изменения env, bulk-операции админки и ручные sync/import.
 2. Зафиксировать текущие A/CNAME/TTL, SHA старого и нового приложения, время начала,
    последние успешные run IDs и состояние outbox.
-3. На старом Plesk отключить три consumer tasks из раздела 4. Для sync-задач
-   дополнительно поставить их kill-switches в `false`. Source-side экспортёры GrinS
-   не останавливать.
-4. Дождаться завершения уже запущенных процессов. Проверить, что общий sync lock
-   свободен, нет `SyncRun status='running'`, а outbox-worker завершился. Только после
-   этого разрешено запускать consumer на Linux.
-5. На новом сервере выполнить безопасные preflight'ы: `npm run verify:ftps` и
-   `npm run sync:clients:dry-run`. Не повторять их, если результат того же env/SHA
-   уже зафиксирован в тестовой выкладке и с cutover ничего не изменилось.
-6. Включить нужные production kill-switches, затем задачи по одной:
-   stocks-only → client import → outbox. Первый stocks-only run и outbox run выполнить
-   вручную; следующий client import можно оставить расписанию, если dry-run свежий.
-7. Убедиться, что старые задачи по-прежнему disabled, и только после этого перейти
-   к DNS.
+3. На старом Plesk отключить consumer tasks из раздела 4 (и прочие, если inventory их
+   покажет) — **после** завершения плановых запусков stocks в :20 и clients в 20:30 Riga,
+   если окно рядом с ними. `.env.local` старого host не редактировать: задачи — его
+   единственный путь запуска sync, ручные запуски заморожены (шаг 1), а приложение
+   останавливается на T0. Source-side экспортёры GrinS не останавливать.
+4. Дождаться завершения уже запущенных процессов: `cutover-check.sh jobs` → PASS (sync
+   lock свободен, нет `SyncRun status='running'`, нет outbox-строк с живым lease и
+   advisory lock'ов).
+5. Preflight'ы `verify:ftps` не повторять: результат того же env зафиксирован 2026-12-08,
+   с тех пор менялась только документация. Первый клиентский импорт на Linux — плановый
+   в 20:30 Riga следующего дня; его результат проверяется отдельно.
+6. На новом сервере вернуть исходные значения fence-флагов в `.env.local` **до**
+   включения Node.js (приложению тогда не нужен restart; задачи ещё выключены).
+7. Задачи на новом сервере включаются только после T0 и smoke (см. раздел 6a), до
+   ближайшего stocks-запуска в :20. Пока задачи нигде не активны, задержка outbox
+   допустима: письмо о заказе отправляется сразу через `after()`, задача — только
+   страховка.
 
 Здесь нет одного универсального «fence-флага». Безопасность даёт только весь порядок
 переключения вместе:
@@ -163,9 +168,10 @@ DNS-хостинг при cutover не переносится.
 | FULL product sync | задачу не создавать, `SYNC_PULL_ENABLED=false` на обоих hosts | общий sync lock — только дополнительная защита, не причина включать этот path |
 
 Флаги являются локальными для `.env.local` каждого host и сами по себе не доказывают,
-что процесс на другом host завершился. Поэтому обязательны одновременно: выключить старое
-расписание, выставить старые kill-switches в `false`, дождаться освобождения DB-lock/lease,
-и лишь затем выставить флаги нового host в `true` и включить новое расписание. Для outbox
+что процесс на другом host завершился. Поэтому порядок такой: выключить старое
+расписание, дождаться освобождения DB-lock/lease (`jobs` PASS) и лишь затем включить
+новое расписание. На новом host флаги держат задачи закрытыми до окна; на старом host
+fence даёт выключенное расписание плюс остановленное на T0 приложение. Для outbox
 отсутствие флага компенсируется остановкой task и DB-claim protocol; краткое случайное
 перекрытие workers безопасно, но не является штатным планом. Ручные sync/import и bulk
 catalog/stock operations остаются замороженными до завершения fence.
@@ -177,18 +183,26 @@ Windows до отдельного write-fence непосредственно п�
 
 1. Последний preflight нового узла через `--resolve`: валидный TLS, health `db: ok`,
    production SHA, Passenger process, отсутствие startup/OOM errors.
-2. На старом Windows/Plesk активировать заранее подготовленный обратимый write-fence:
-   остановить только application pool/Node-приложение production-vhost и запретить его
-   автоматический старт. DNS-службу старого Plesk и сам сервер не останавливать. Статическая
-   maintenance-страница допустима только на уровне IIS до Node и не должна обращаться к БД.
+2. На старом Windows/Plesk активировать обратимый write-fence: Websites & Domains →
+   production-домен → **Dedicated IIS Application Pool → Stop**. IIS отвечает 503 на
+   все запросы сайтов этого пула, iisnode-процесс Node завершается. Почта (MailEnable),
+   DNS, IIS FTP (FTPS для GrinS) и webmail — отдельные Windows-службы/пулы и не
+   затрагиваются. Не использовать «Disable Node.js» (Plesk переписывает `web.config`, IIS
+   начнёт отдавать файлы каталога), «Suspend» домена/подписки (отключает почту и FTP) и
+   `app_offline.htm` (iisnode его не поддерживает). Остановленный пул сам не стартует;
+   при перезагрузке Windows его состояние проверить. Обратное действие — **Start**.
 3. Через старый target с production `Host` убедиться, что динамическое приложение больше
    не отвечает и не может обработать `POST`/`PUT`/`PATCH`/`DELETE`; повторно подтвердить,
    что старые Scheduled Tasks disabled. Если old app автоматически поднялся — **STOP**,
    DNS не менять. С этого шага и до завершения cutover старый экземпляр не выполняет
    никаких записей. Это намеренное короткое окно 503; оно допустимо только после того,
    как прежний TTL истёк и фактический TTL 300 подтверждён.
-4. Изменить только production A-запись на адрес нового сервера. `www` оставить
-   CNAME на apex, если это текущая схема. Другие DNS-записи не менять.
+4. Изменить только production A-запись apex на адрес нового сервера. `www` оставить
+   CNAME на apex. Другие DNS-записи не менять: `mail`/`webmail` — отдельные A на старый
+   сервер, MX — внешний spam-фильтр, SPF содержит техническое имя старого сервера
+   (исходящая почта старого сервера остаётся разрешённой). `ftp` — CNAME на apex: после
+   switch он ведёт на новый сервер; GrinS и приложение используют техническое имя
+   старого сервера (сертификат FTPS выдан только на него), поэтому синк не затронут.
 5. Проверить authoritative DNS, затем два внешних resolver'а и HTTP/TLS с сети,
    не использующей операторский DNS cache.
 6. Выполнить production smoke по разделу 6. Старый сервер, vhost configuration, env и
@@ -252,11 +266,35 @@ Linux/Plesk-specific:
 `UTC+3`: `Europe/Riga` меняется по правилам EU DST. Команды ниже вычисляют Riga time
 через системную tzdata и корректны при летнем/зимнем времени.
 
-Во всех шаблонах:
+Все три задачи вызывают одну операторскую обёртку `run-task.sh` (вне репозитория и вне
+webroot, рядом с application root в домашнем каталоге подписки):
 
 ```sh
-cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/plesk/node/24/bin/npm run <script>
+/bin/bash <VHOST_HOME>/task-runner/run-task.sh stocks|clients|outbox
 ```
+
+Почему обёртка, а не однострочник в поле Plesk:
+
+-   в crontab символ `%` означает перевод строки, а Riga-guard требует `date +%H`;
+    в команде Plesk `%` не остаётся;
+-   Plesk Scheduled Tasks на Linux не имеют поля timeout: обёртка выполняет `npm run`
+    под GNU `timeout -k 2m <limit>` (сигнал получает вся группа процессов npm/node),
+    код 124 означает срабатывание таймаута;
+-   Riga-guard проверяет только час Europe/Riga, поэтому расписание не зависит от
+    timezone сервера и от DST (проверено для зимы и лета);
+-   `flock` на каждую задачу пропускает запуск, если предыдущий ещё идёт на этом host
+    (межсерверную защиту по-прежнему дают DB lock/lease);
+-   журнал каждой задачи дописывается в `<VHOST_HOME>/task-logs/<task>.log` (ротация
+    при 10 MiB, каталог mode 0700). Скрипты задач читают `.env.local` из `<APP_ROOT>`.
+-   Второй аргумент `now` снимает только Riga-guard — для ручного первого запуска.
+
+Обёртка проверена на сервере без приложения и БД (stub npm): окна stocks/clients,
+`now`, outbox без окна, код возврата, timeout (124), пропуск при overlap, неизвестная
+задача (exit 2). С настоящими путями вне окна задача выходит с 0, ничего не запуская.
+
+Plesk → Websites & Domains → Scheduled Tasks → Add Task, для каждой задачи: тип
+«Run a command», cron-style schedule, **Active выключен** до окна, Notify — «Do not
+notify» (sync сам шлёт alert'ы, журнал есть в `task-logs`).
 
 ### 4.1 GrinS stocks-only — переносится
 
@@ -264,14 +302,10 @@ cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/p
 `sync:products:scheduled` не включать, `SYNC_PULL_ENABLED` оставить `false`.
 Текущий рабочий интервал: каждый час в `:20`, только 08:20–22:20 Europe/Riga.
 
-- Plesk cron: `20 * * * *` (UTC server).
-- Command с Riga guard:
-
-  ```sh
-  h=$(TZ=Europe/Riga date +%H); if [ "$h" -ge 8 ] && [ "$h" -le 22 ]; then cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/plesk/node/24/bin/npm run sync:stocks:scheduled; fi
-  ```
-
-- Timeout: 50 минут; overlapping run дополнительно блокируется application lock.
+- Plesk cron: `20 * * * *`; command `… run-task.sh stocks` (guard: час Riga 08–22).
+- Timeout: 50 минут (в обёртке). Lease `sync-run-lock` — 30 минут с продлением во время
+  run; если процесс убит, следующий запуск через 10 минут безопасно пропустится, пока
+  lease не истечёт.
 - До переключения `GRINS_STOCK_SYNC_ENABLED=false`; включать только после остановки
   старой задачи. Source-side hourly GrinS exporter не переносится и не выключается.
 
@@ -279,14 +313,12 @@ cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/p
 
 Целевое время: 20:30 Europe/Riga, после exporter в 19:30 Riga.
 
-- Plesk cron: `30 17,18 * * *`.
-- Command выполняется только в настоящее 20:30 Riga; второй UTC trigger становится no-op:
-
-  ```sh
-  if [ "$(TZ=Europe/Riga date +%H:%M)" = "20:30" ]; then cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/plesk/node/24/bin/npm run sync:clients:scheduled; fi
-  ```
-
-- Timeout: 30 минут. До fence `GRINS_CLIENTS_SYNC_ENABLED=false`.
+- Plesk cron: `30 * * * *`; command `… run-task.sh clients` (guard: час Riga = 20, то
+  есть запуск только в 20:30 Riga; остальные 23 срабатывания — no-op без запуска node).
+  Прежний вариант `30 17,18 * * *` верен только при UTC-timezone задач; ежечасный cron
+  с guard от timezone не зависит.
+- Timeout: 30 минут (в обёртке); повторный run блокирует advisory lock.
+  До fence `GRINS_CLIENTS_SYNC_ENABLED=false`.
 - Эта схема устраняет старые недели рассинхронизации US/EU DST, появлявшиеся из-за
   Pacific Time на Windows Plesk.
 - Client exporter на машине GrinS (19:30 Riga) остаётся без изменений.
@@ -301,12 +333,8 @@ cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/p
   со сроком lease и, в отличие от ежеминутного опроса, оставляет Neon окно для
   5-минутного autosuspend. При откате на код без немедленной отправки сначала вернуть
   `* * * * *`, затем откатывать код.
-- Script: `notifications:admin:scheduled`.
-- Command:
-
-  ```sh
-  cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/plesk/node/24/bin/npm run notifications:admin:scheduled
-  ```
+- Script: `notifications:admin:scheduled`; command `… run-task.sh outbox`, timeout
+  14 минут (меньше интервала и lease 15 минут).
 
 - Включать после остановки старой задачи; первый ручной запуск должен завершиться
   с агрегатами `claimed/sent/retryScheduled/failed`. Детали и rollback —
@@ -347,7 +375,9 @@ cd <APP_ROOT> && PATH=/opt/plesk/node/24/bin:/usr/local/bin:/usr/bin:/bin /opt/p
 ### Два уровня rollback
 
 **Web rollback (минуты):** сначала остановить Passenger-приложение на новом сервере,
-чтобы оно больше не принимало записи. Затем вернуть A на старый target, проверить
+чтобы оно больше не принимало записи: оператор по SSH включает `new-fence.sh on` —
+`Require all denied` в `.htaccess` document root, Apache отвечает 403 до Passenger
+(тот же механизм, что Basic Auth staging; Plesk UI не нужен). Затем вернуть A на старый target, проверить
 authoritative DNS и только после этого снять write-fence/запустить старое приложение и
 проверить его health/TLS. Два web-приложения, способных писать в общую БД, одновременно
 не держать. База не восстанавливается: она общая и cutover не содержит migration/data
@@ -355,7 +385,7 @@ conversion.
 
 **Полный rollback, включая jobs:** перед снятием старого write-fence отключить новые
 scheduled tasks и их kill-switches, дождаться завершения активных runs/освобождения lock;
-затем выполнить web rollback выше и только после него включить старые kill-switches/tasks.
+затем выполнить web rollback выше и только после него включить старые tasks.
 Никогда не включать старую задачу «на всякий случай» до подтверждения, что новая
 остановлена.
 
@@ -403,32 +433,15 @@ ModSecurity до решения не меняются.
    -   живой процесс не держит Neon: pg-pool закрывает простаивающие соединения через
        10 с, ветка staging перешла в `idle` через 5 минут при работающем процессе.
 
-   **Решение (владелец, 2026-12-09): `PassengerPreStart`, без регулярных пингов.**
-   По справочнику Passenger для Apache `PassengerPreStart` допустим только в глобальной
-   конфигурации (не в vhost, не в `.htaccess`), а `PassengerMinInstances` — в
-   server/vhost/directory, но не в `.htaccess`. Без root не применить — настройку
-   выполняет хостер. Prestart-запрос (HEAD, без проверки сертификата) Passenger
-   отправляет на localhost с `Host` из URL; в Plesk с proxy mode Apache слушает только
-   `127.0.0.1:7080` (там HTTP→HTTPS 301, приложение не стартует) и `127.0.0.1:7081`
-   (HTTPS → Passenger), порта 443 на localhost нет. Поэтому для хостера:
-
-   ```apache
-   # /etc/apache2/conf-available/hairshoppro-passenger-prestart.conf; a2enconf; apache2ctl -t; reload
-   <IfModule mod_passenger.c>
-       PassengerPreStart https://<production-domain>:7081/robots.txt
-   </IfModule>
-   ```
-
-   Домен в URL должен совпадать с `ServerName` vhost'а, путь обязателен. `/robots.txt`
-   — маршрут Next без БД (`app/robots.ts`); если появится `public/robots.txt`, его отдаст
-   Apache и prestart перестанет поднимать приложение — тогда выбрать другой маршрут без
-   БД. `PassengerMinInstances 1` уже действует по умолчанию; явно задавать не нужно.
-   Проверка после настройки (до DNS switch, на production-vhost нового сервера — запрос
-   идёт на localhost, DNS не нужен): reload Apache → через несколько секунд без внешних
-   запросов есть процесс `Passenger NodeApp`, в `nodejs.log` — `Image optimizer warm-up`,
-   обращений к БД нет. Для staging prestart не нужен: Basic Auth вернёт ему 401.
-   Deploy: шаг runbook «Restart App → `/api/health`» оставить — одно обращение к БД.
-   Регулярные пинги не настраиваются (решение владельца).
+   **Решение (владелец, 2026-12-10): без хостера.** `PassengerPreStart` не
+   настраивается (директива допустима только в глобальной конфигурации Apache, нужен
+   root), регулярные пинги не добавляются. После каждого старта приложения — включение
+   Node.js, deploy/«Restart App» — выполняется **однократный прогрев**: шаг runbook
+   `/api/health` (одно обращение к БД; в окне cutover его делает `cutover-check.sh new`).
+   Холодный старт после незапланированного reload Apache (продление сертификатов,
+   изменения настроек Plesk) принят: первый посетитель ждёт ≈ 5–10 с.
+   `PassengerMinInstances` по умолчанию = 1: без reload процесс не останавливается.
+   Обращение к хостеру — только при критическом неустранимом блокере.
 
 2. **Ложные блокировки ModSecurity.** В Apache включён ModSecurity с правилами Comodo
    (на staging закрывает `/.env*`, `/.htaccess` — это полезно). До DNS switch на staging
@@ -467,34 +480,90 @@ ModSecurity до решения не меняются.
    синк успешно читает FTPS с обязательной проверкой сертификата, а сертификат FTPS этого
    хоста валиден только для технического hostname — сверить значение при переносе env.
 
-## 6a. Оставшиеся действия (на 2026-12-09)
+## 6a. План окна 2026-12-10, T0 = 21:00 Europe/Riga
 
-Владелец (Plesk UI):
-1. Новый Plesk → Scheduled Tasks: создать три задачи раздела 4 **выключенными**
-   (`<APP_ROOT>` — абсолютный путь каталога приложения в подписке).
-2. Старый Plesk: read-only inventory включённых Scheduled Tasks (T−7, шаг 7), если ещё не снят.
-3. Старый Plesk: определить и проверить без выполнения органы write-fence production-vhost
-   (Dedicated IIS Application Pool → Stop; автозапуск не включён) и порядок его снятия.
-4. Назначить окно T0 не раньше 2026-12-10 20:45 EET, ответственных и rollback-доступ.
+Роли: **В** — владелец (Plesk UI старого и нового сервера, DNS-зона, решение GO/NO-GO);
+**А** — агент (SSH к новому серверу, операторские скрипты `cutover-check.sh`,
+`new-fence.sh`, `run-task.sh`, проверки, журнал окна). Хостер не участвует. Все времена —
+Europe/Riga. Старый A target записан вне репозитория.
 
-Хостер: глобальная директива `PassengerPreStart https://<production-domain>:7081/robots.txt`
-(раздел 6, вопрос 1); можно добавить заранее — без включённого Node.js она безвредна.
+### До окна (10.12, до 20:15)
 
-По отдельному разрешению владельца, в окне cutover:
-5. Включить Node.js на production-vhost нового сервера («Skip to Node.js settings»:
-   Node 24, Application Root/Document Root `…/public`, `server.js`, `production`,
-   `CLIENT_IP_SOURCE=passenger`); `cutover-check.sh new`; проверка ModSecurity для
-   webhook/`/api/v1` (раздел 6, вопрос 2).
-6. T−30 → T0 по разделу 2 с проверками `jobs` → `old` → `dns` → `new`; затем вернуть
-   исходные fence-флаги (`GRINS_STOCK_SYNC_ENABLED=true`, `GRINS_CLIENTS_SYNC_ENABLED=true`,
-   `SYNC_PULL_ENABLED=false`), Restart App и только после этого включить три задачи.
-7. После DNS: перевыпуск сертификата с HTTP-01 для автопродления.
+| # | Кто | Действие |
+|---|---|---|
+| 1 | В | Новый Plesk: создать три задачи раздела 4 с **Active выключенным** |
+| 2 | А | `crontab -l` пользователя подписки: выключенные задачи не исполняются |
+| 3 | В | Старый Plesk, только чтение: список Scheduled Tasks (подписка и Tools & Settings) — имя, команда, расписание, Active |
+| 4 | А | Сверить inventory с разделом 4; неизвестная активная задача — NO-GO до решения |
+| 5 | В | Старый Plesk, только чтение: у production-домена есть Dedicated IIS Application Pool с кнопками Stop/Start; какие сайты подписки в этом пуле |
+| 6 | В | Проверить вход в оба Plesk и в редактор DNS-зоны старого Plesk |
+
+### Окно
+
+| Время | Кто | Шаг | Проверка/результат |
+|---|---|---|---|
+| 20:15 | А | Freeze: без deploy, env-правок, bulk/ручных sync. Baseline: `cutover-check jobs`, `dns`; последние run IDs, outbox | PASS, записано |
+| 20:20, 20:30 | — | Последние плановые stocks и clients на старом сервере | — |
+| ≈20:35 | В | Старый Plesk → Scheduled Tasks: деактивировать stocks, clients, outbox (и иное по п. 4) | скриншот |
+| ≈20:38 | А | `cutover-check jobs` (при идущем run — ждать) | PASS |
+| ≈20:38 | А | Новый сервер: вернуть исходные fence-флаги в `.env.local` | значения сверены |
+| ≈20:40 | В | Новый Plesk → hairshoppro.lv → Node.js → **«Skip to Node.js settings»** (не Prepare/Auto-configure, не NPM install): Node 24, Application Root `/hairshoppro-app`, Document Root `/hairshoppro-app/public`, Startup `server.js`, Mode `production`, custom env `CLIENT_IP_SOURCE=passenger` → Enable | — |
+| ≈20:43 | А | `cutover-check new` — это и однократный прогрев | Passenger, strict TLS, `db: ok`, `CLIENT_IP_SOURCE=passenger` в процессе приложения |
+| ≈20:45 | А | Smoke через `--resolve`: `/lv`, каталог, карточка, `/_next/image`; unsigned webhook Paysera/PayPal и `/api/v1` → ответ приложения, не 403 ModSecurity (`error_log`); `new-fence on` → 403 → `off` → 200; startup/OOM в логах нет | PASS |
+| 20:55 | В | GO/NO-GO по отчёту А | — |
+| 21:00 | В | **T0.** Старый Plesk → Dedicated IIS Application Pool → **Stop** | — |
+| 21:01 | А | `cutover-check old` | PASS (5xx без признаков приложения); иначе STOP, DNS не менять |
+| 21:02 | В | Старая DNS-зона: A apex → `<NEW_IP>`; больше ничего | — |
+| 21:03–21:10 | А | `cutover-check dns`: authoritative → новый IP; публичные резолверы сходятся ≤ 5 мин; `cutover-check new` по публичному DNS; раздел 6, п. 1–3 | PASS |
+| 21:05 | В | Вход в `/admin` (MFA) | ок; А видит реальный IP в audit |
+| ≈21:12 | В | Новый Plesk: активировать три задачи | А: строки в crontab |
+| 21:15–21:30 | А | Первый outbox (21:15/21:30) rc=0; первый stocks 21:20 → `SyncRun completed`/безопасный `skipped`; `task-logs` | PASS |
+| 21:30–22:30 | А | Наблюдение: health, 5xx, Passenger/OOM, memory, alert'ы sync/SMTP | — |
+
+После окна: 11.12 в 20:30 — первый клиентский импорт на Linux (А проверяет результат);
+старое приложение остаётся остановленным, старый сервер работает минимум 48 часов;
+перевыпуск сертификата через HTTP-01 (апекс + `www`, без wildcard, назначение webmail не
+менять) — в течение недели, обязательно до 2027-02-07; `ftp.<domain>` после switch ведёт
+на новый сервер — если им пользуются люди, перевести их на техническое имя старого
+сервера.
+
+### GO/NO-GO (20:55)
+
+GO, только если всё выполнено: старые задачи деактивированы (скриншот) и `jobs` PASS;
+`cutover-check new` PASS, включая `CLIENT_IP_SOURCE`; smoke и fence-тест PASS; webhook и
+`/api/v1` не режутся ModSecurity; TTL 300 подтверждён `dns`; у В открыт доступ к Stop/Start
+пула и DNS-зоне старого Plesk.
+
+NO-GO до T0 (магазин не прерывался): А — `new-fence on`; В — снова активировать старые
+задачи; выключение Node.js на новом сервере — без спешки. Новое окно — отдельно.
+
+### Откат после T0
+
+Триггеры — раздел 5. Порядок, исключающий два пишущих web-приложения:
+
+1. А: `new-fence on` — новое приложение больше не принимает запросы (403).
+2. В: новый Plesk — деактивировать три задачи; А: дождаться `jobs` PASS (идущий run
+   завершится сам; lock исключает параллель).
+3. В: старая DNS-зона — A apex обратно на прежний target; А: `dns`.
+4. В: старый Plesk — Dedicated IIS Application Pool → **Start**; А: старый сайт отвечает,
+   health `db: ok`.
+5. В: активировать старые задачи.
+
+Между шагами 1 и 4 сайт несколько минут недоступен (403/503) — намеренно. Данные не
+откатываются: БД общая, миграций нет.
+
+### Оставшиеся блокеры
+
+1. В: создать три задачи на новом сервере выключенными (до окна).
+2. В: inventory задач старого сервера и подтверждение Stop/Start Dedicated IIS
+   Application Pool (только чтение).
+3. В: доступ к старому Plesk (пул, DNS-зона) в окне и 48 часов после.
 
 ## 7. Короткий go/no-go checklist
 
 - [ ] Tested SHA и Windows rollback SHA записаны; schema migration отсутствует либо вынесена из cutover.
 - [ ] Linux production app собран отдельно от `staging-app`; Node 24, Passenger, startup file и pool проверены.
-- [ ] Production env перенесён защищённо; имена сверены; `CLIENT_IP_SOURCE=passenger` задан в Plesk env.
+- [ ] Production env перенесён защищённо; имена сверены; `CLIENT_IP_SOURCE=passenger` задан в Plesk Node.js env (значение из `.env.local` `server.js` не видит: он читает переменную до загрузки env Next) и виден в процессе приложения.
 - [ ] Сертификат apex + `www` валиден на новом vhost до DNS switch.
 - [ ] Старый DNS TTL истёк, фактический TTL = 300; old/new DNS targets записаны вне репозитория.
 - [ ] Inventory enabled tasks совпал с разделом 4; новые tasks созданы disabled.
@@ -504,6 +573,6 @@ ModSecurity до решения не меняются.
 - [ ] Новый health/TLS/storefront smoke через `--resolve` успешен.
 - [ ] Владелец окна, DNS-оператор, наблюдающий и человек с rollback-доступом назначены.
 - [ ] Старый сервер гарантированно остаётся доступен минимум 48 часов.
-- [ ] `PassengerPreStart` для production-vhost настроен хостером и проверен; решение по ложным блокировкам ModSecurity принято; `GRINS_FTPS_HOST` сверен (раздел 6, «Открытые эксплуатационные вопросы»).
+- [ ] Однократный прогрев после включения Node.js выполнен (`cutover-check new`); webhook/`/api/v1` не режутся ModSecurity; FTPS проверен 2026-12-08 тем же env (раздел 6, «Открытые эксплуатационные вопросы»).
 
 Любой незакрытый пункт — **NO-GO**.

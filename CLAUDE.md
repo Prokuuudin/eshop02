@@ -24,6 +24,14 @@
 * Never commit, merge, deploy or run destructive Git operations without explicit instruction.
 * Keep context lean; suggest a fresh session if the task changes substantially.
 
+## Access and owner involvement
+
+* If the current authorized session (Plesk, browser, SSH, GitHub or any other service) is unavailable, ask the owner to sign in at once.
+* Never look for access in old sessions, other browsers or profiles, history or caches.
+* Carry out technical operations yourself as far as the available access allows.
+* Involve the owner only for actions that need their access or decision, as short sequential instruction blocks. Involve the hoster only for a critical blocker that cannot be removed otherwise.
+* Do not repeat completed checks without an objective reason: a relevant change, a failure or new evidence.
+
 ## Verification
 
 Proportional to real risk:

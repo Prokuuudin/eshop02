@@ -66,18 +66,53 @@ cutover-блокером сам по себе, но во время сборки
    в Europe/Riga сдвинет время на 2–3 ч (норма 2026-12: 15 запусков в сутки,
    06:20–20:20 UTC зимой).
 
-**Статус подготовки нового сервера (2026-12-09).**
+**Статус подготовки нового сервера (2026-12-09, вечер).**
 
--   Application root `~/hairshoppro-app`: клон `main` 5b463340, `.node-version` = `24`,
-    `npm ci` выполнен (Node 24.23.0, 59 с). `.env.local`, `prisma generate` и сборки нет:
-    сборка — только после установки production env (`NEXT_PUBLIC_*` попадают в bundle).
-    Перед сборкой `git pull` до утверждённого tested SHA.
--   Каталог для `GRINS_OPERATIONS_DIR`: `~/grins-operations` (0700, вне app/document root).
--   У оператора есть скрипт проверки `.env.local` по именам ключей (вне репозитория):
-    обязательные/лишние/запрещённые имена, пара Turnstile, форма URL, Linux-путь
-    `GRINS_OPERATIONS_DIR`, mode 0600, fence-флаги; значения секретов не выводит.
--   Plesk Scheduled Tasks пользователя подписки работают через crontab (доступен,
-    задач нет); `TZ=Europe/Riga date` на сервере корректен (tzdata есть).
+-   Application root `~/hairshoppro-app` на `main` c9ca8dda (после #100 изменилась только
+    документация, `npm ci` не повторялся). Финальная сборка — `prisma generate` +
+    `npm run build:plesk` с production-БД в режиме только чтения (см. ниже): **PASS**
+    2026-12-09 18:50–18:55Z, 651/651 страниц, ошибок записи/read-only 0, минимум
+    MemAvailable 4.5 GiB, рабочее дерево чистое. Node.js на
+    production-vhost **не включён**, Scheduled Tasks не созданы.
+-   Production `.env.local` перенесён файлом без ручного редактирования секретов: загрузка
+    во временный приватный каталог → операторский скрипт (кодировка/CRLF, удаление
+    `HOST`/`PORT`/`NODE_ENV`/`VERCEL_*`/`GRINS_FTPS_CANDIDATE_*`, Linux-путь
+    `GRINS_OPERATIONS_DIR`, `CLIENT_IP_SOURCE=passenger`, fence-флаги `false` с сохранением
+    исходных значений для этапа включения) → mode 0600 → `shred` входящей копии.
+    `ADMIN_SETUP_TOKEN` удалён по решению владельца. В Plesk Node.js env и `web.config`
+    старого сервера дополнительных переменных нет. Исходные production-флаги:
+    `GRINS_STOCK_SYNC_ENABLED=true`, `GRINS_CLIENTS_SYNC_ENABLED=true`,
+    `SYNC_PULL_ENABLED=false` — их и вернуть на этапе 6 раздела «T−30».
+-   С нового сервера PASS: `GRINS_FTPS_HOST` = технический hostname, строгий TLS;
+    `npm run verify:ftps`; SMTP `verify()` без отправки.
+-   SSL: wildcard Let's Encrypt через DNS-01 (TXT в зоне старого Plesk), apex + `*.`, до
+    2027-03-09. Ручной DNS-01 не продлевается сам — после переключения DNS перевыпустить
+    сертификат с HTTP-01 (автопродление) до истечения.
+-   TTL A и CNAME `www` снижен до 300 с 2026-12-09 20:43:47 EET; прежний TTL — сутки, поэтому
+    переключение DNS не раньше 2026-12-10 20:45 EET.
+-   Каталог `~/grins-operations` (0700); crontab пользователя доступен, `TZ=Europe/Riga` корректен.
+
+**Сборка без риска записи в production-БД.** `build:plesk` вызывает только `next build`
+(миграций нет). Для гарантии `DATABASE_URL` процесса сборки подменяется в памяти: прямой
+endpoint Neon (без `-pooler`) и startup-параметр
+`options=-c default_transaction_read_only=on`. Проверено заранее: в такой сессии
+`default_transaction_read_only=on`, попытка записи отклоняется. Любая запись во время
+сборки уронила бы её, а не изменила данные. `.env.local` при этом не меняется: Next и
+Prisma не перезаписывают уже заданную переменную процесса.
+
+**Операторская проверка cutover (`cutover-check.sh`, вне репозитория, только чтение).**
+
+| Фаза | Где в плане | Ожидание PASS |
+|---|---|---|
+| `jobs` | T−30 шаг 4, перед включением задач на Linux | нет `SyncRun running`, `sync-run-lock` свободен, нет outbox-строк с живой арендой, нет advisory-lock'ов |
+| `dns` | T−48, T0 шаги 4–5 | authoritative TTL ≤ 300; цель A; ответы публичных резолверов; старый сервер продолжает отвечать как DNS |
+| `old` | T0 шаг 3, rollback | через старый IP с production `Host` `GET /api/health`, `POST /api/health` (маршрут без POST и без БД), `GET /lv` → 5xx без признаков приложения |
+| `new` | T0 шаг 1, раздел 6 | ответ через Passenger, строгий TLS, `/api/health` → `db: ok` |
+
+До write-fence фаза `old` обязана давать FAIL («приложение отвечает») — проверено
+2026-12-09, детекция работает; после fence — PASS. Пробы не пишут в БД: `POST` к
+`/api/auth/login` не используется, потому что живой обработчик изредка запускает
+очистку rate-limit.
 
 ### T−48 часов: DNS readiness
 
@@ -431,6 +466,29 @@ ModSecurity до решения не меняются.
    (production env доступен только на старом сервере); косвенно: production stocks-only
    синк успешно читает FTPS с обязательной проверкой сертификата, а сертификат FTPS этого
    хоста валиден только для технического hostname — сверить значение при переносе env.
+
+## 6a. Оставшиеся действия (на 2026-12-09)
+
+Владелец (Plesk UI):
+1. Новый Plesk → Scheduled Tasks: создать три задачи раздела 4 **выключенными**
+   (`<APP_ROOT>` — абсолютный путь каталога приложения в подписке).
+2. Старый Plesk: read-only inventory включённых Scheduled Tasks (T−7, шаг 7), если ещё не снят.
+3. Старый Plesk: определить и проверить без выполнения органы write-fence production-vhost
+   (Dedicated IIS Application Pool → Stop; автозапуск не включён) и порядок его снятия.
+4. Назначить окно T0 не раньше 2026-12-10 20:45 EET, ответственных и rollback-доступ.
+
+Хостер: глобальная директива `PassengerPreStart https://<production-domain>:7081/robots.txt`
+(раздел 6, вопрос 1); можно добавить заранее — без включённого Node.js она безвредна.
+
+По отдельному разрешению владельца, в окне cutover:
+5. Включить Node.js на production-vhost нового сервера («Skip to Node.js settings»:
+   Node 24, Application Root/Document Root `…/public`, `server.js`, `production`,
+   `CLIENT_IP_SOURCE=passenger`); `cutover-check.sh new`; проверка ModSecurity для
+   webhook/`/api/v1` (раздел 6, вопрос 2).
+6. T−30 → T0 по разделу 2 с проверками `jobs` → `old` → `dns` → `new`; затем вернуть
+   исходные fence-флаги (`GRINS_STOCK_SYNC_ENABLED=true`, `GRINS_CLIENTS_SYNC_ENABLED=true`,
+   `SYNC_PULL_ENABLED=false`), Restart App и только после этого включить три задачи.
+7. После DNS: перевыпуск сертификата с HTTP-01 для автопродления.
 
 ## 7. Короткий go/no-go checklist
 

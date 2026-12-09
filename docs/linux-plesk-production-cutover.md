@@ -292,9 +292,23 @@ webroot, рядом с application root в домашнем каталоге п�
 `now`, outbox без окна, код возврата, timeout (124), пропуск при overlap, неизвестная
 задача (exit 2). С настоящими путями вне окна задача выходит с 0, ничего не запуская.
 
-Plesk → Websites & Domains → Scheduled Tasks → Add Task, для каждой задачи: тип
-«Run a command», cron-style schedule, **Active выключен** до окна, Notify — «Do not
-notify» (sync сам шлёт alert'ы, журнал есть в `task-logs`).
+**Управление задачами — пользовательский crontab, не Plesk UI.** `plesk bin scheduler`
+требует root, а crontab пользователя подписки доступен по SSH. Операторский скрипт
+`cron-tasks.sh` (рядом с обёрткой) держит три строки в выделенном блоке crontab между
+маркерами; выключенная задача — закомментированная строка. Команды: `status`,
+`install` (блок со всеми задачами **выключенными**), `enable|disable
+stocks|clients|outbox|all`, `verify`. Перед каждым изменением предыдущий crontab
+сохраняется в бэкап; строки вне блока (`MAILTO=""`, записанный Plesk) не меняются.
+Проверено 2026-12-09: логика на stub-crontab; cron действительно исполняет задачи
+пользователя (временная проба, удалена); блок установлен, все три задачи выключены.
+
+Ограничение: Plesk хранит Scheduled Tasks в своей БД и пересобирает crontab пользователя
+при изменении его задач в панели, приостановке подписки или восстановлении из бэкапа —
+блок может пропасть. Поэтому Scheduled Tasks этой подписки в Plesk UI **не создавать и
+не редактировать** (в панели эти задачи не видны — это ожидаемо). `cutover-check.sh jobs`
+проверяет целостность блока (`verify`). Эксплуатационные правила, обязательные
+проверки и восстановление блока — [`production-runbooks.md`](./production-runbooks.md#фоновые-задачи-на-linuxplesk-после-переноса). Уведомления cron отключены `MAILTO=""`; sync шлёт свои alert'ы, журнал — в
+`task-logs`.
 
 ### 4.1 GrinS stocks-only — переносится
 
@@ -491,8 +505,8 @@ Europe/Riga. Старый A target записан вне репозитория.
 
 | # | Кто | Действие |
 |---|---|---|
-| 1 | В | Новый Plesk: создать три задачи раздела 4 с **Active выключенным** |
-| 2 | А | `crontab -l` пользователя подписки: выключенные задачи не исполняются |
+| 1 | А | Сделано 2026-12-09: три задачи раздела 4 установлены в crontab выключенными, `verify` PASS |
+| 2 | — | Scheduled Tasks подписки в новом Plesk UI не трогать (раздел 4) |
 | 3 | В | Старый Plesk, только чтение: список Scheduled Tasks (подписка и Tools & Settings) — имя, команда, расписание, Active |
 | 4 | А | Сверить inventory с разделом 4; неизвестная активная задача — NO-GO до решения |
 | 5 | В | Старый Plesk, только чтение: у production-домена есть Dedicated IIS Application Pool с кнопками Stop/Start; какие сайты подписки в этом пуле |
@@ -516,7 +530,7 @@ Europe/Riga. Старый A target записан вне репозитория.
 | 21:02 | В | Старая DNS-зона: A apex → `<NEW_IP>`; больше ничего | — |
 | 21:03–21:10 | А | `cutover-check dns`: authoritative → новый IP; публичные резолверы сходятся ≤ 5 мин; `cutover-check new` по публичному DNS; раздел 6, п. 1–3 | PASS |
 | 21:05 | В | Вход в `/admin` (MFA) | ок; А видит реальный IP в audit |
-| ≈21:12 | В | Новый Plesk: активировать три задачи | А: строки в crontab |
+| ≈21:12 | А | `cron-tasks.sh enable all` | `status`: три задачи `on` |
 | 21:15–21:30 | А | Первый outbox (21:15/21:30) rc=0; первый stocks 21:20 → `SyncRun completed`/безопасный `skipped`; `task-logs` | PASS |
 | 21:30–22:30 | А | Наблюдение: health, 5xx, Passenger/OOM, memory, alert'ы sync/SMTP | — |
 
@@ -542,7 +556,7 @@ NO-GO до T0 (магазин не прерывался): А — `new-fence on`;
 Триггеры — раздел 5. Порядок, исключающий два пишущих web-приложения:
 
 1. А: `new-fence on` — новое приложение больше не принимает запросы (403).
-2. В: новый Plesk — деактивировать три задачи; А: дождаться `jobs` PASS (идущий run
+2. А: `cron-tasks.sh disable all`; дождаться `jobs` PASS (идущий run
    завершится сам; lock исключает параллель).
 3. В: старая DNS-зона — A apex обратно на прежний target; А: `dns`.
 4. В: старый Plesk — Dedicated IIS Application Pool → **Start**; А: старый сайт отвечает,
@@ -554,10 +568,9 @@ NO-GO до T0 (магазин не прерывался): А — `new-fence on`;
 
 ### Оставшиеся блокеры
 
-1. В: создать три задачи на новом сервере выключенными (до окна).
-2. В: inventory задач старого сервера и подтверждение Stop/Start Dedicated IIS
+1. В: inventory задач старого сервера и подтверждение Stop/Start Dedicated IIS
    Application Pool (только чтение).
-3. В: доступ к старому Plesk (пул, DNS-зона) в окне и 48 часов после.
+2. В: доступ к старому Plesk (пул, DNS-зона) в окне и 48 часов после.
 
 ## 7. Короткий go/no-go checklist
 
@@ -566,7 +579,7 @@ NO-GO до T0 (магазин не прерывался): А — `new-fence on`;
 - [ ] Production env перенесён защищённо; имена сверены; `CLIENT_IP_SOURCE=passenger` задан в Plesk Node.js env (значение из `.env.local` `server.js` не видит: он читает переменную до загрузки env Next) и виден в процессе приложения.
 - [ ] Сертификат apex + `www` валиден на новом vhost до DNS switch.
 - [ ] Старый DNS TTL истёк, фактический TTL = 300; old/new DNS targets записаны вне репозитория.
-- [ ] Inventory enabled tasks совпал с разделом 4; новые tasks созданы disabled.
+- [ ] Inventory enabled tasks совпал с разделом 4; новые tasks установлены в crontab выключенными (`cutover-check.sh jobs`).
 - [ ] Старые consumer tasks остановлены, активных runs/lock нет; source exporters остаются включены.
 - [ ] Обратимый write-fence старого application pool/Node app подготовлен и проверен без остановки DNS; порядок rollback исключает одновременный запуск old/new web writers.
 - [ ] FTPS/client preflight для tested SHA/env подтверждён без повторного полного теста.

@@ -25,7 +25,7 @@ describe('parseMailDocument', () => {
 
   it.each([
     ['unknown top-level key', { ...FULL_DOCUMENT, html: '<b>x</b>' }, ''],
-    ['unknown block key', doc([{ ...text('x'), style: 'color:red' } as MailBlock]), 'blocks.0'],
+    ['unknown block key', doc([{ ...text('x'), style: 'color:red' } as unknown as MailBlock]), 'blocks.0'],
     ['unknown inline key', doc([{ id: 't', type: 'text', content: [{ type: 'paragraph', children: [{ text: 'x', color: 'red' }] }] } as unknown as MailBlock]), 'blocks.0.content.0.children.0'],
     ['unknown block type (raw HTML)', doc([{ id: 'h', type: 'html', html: '<script>alert(1)</script>' } as unknown as MailBlock]), 'blocks.0.type'],
     ['wrong version', { ...FULL_DOCUMENT, version: 2 }, 'version'],

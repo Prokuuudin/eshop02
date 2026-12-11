@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   queue: Promise.resolve() as Promise<unknown>,
   appendServerAudit: vi.fn(),
   findAsset: vi.fn(),
+  findAssets: vi.fn(),
 }))
 
 vi.mock('@/lib/marketing-suppression', async () => (await import('@/tests/helpers/marketing-suppression-mock')).marketingSuppressionPassthrough())
@@ -39,7 +40,7 @@ vi.mock('@/lib/admin/broadcast-audience', () => ({
 }))
 vi.mock('@/lib/prisma', () => ({
   prisma: {
-    mediaAsset: { findUnique: h.findAsset },
+    mediaAsset: { findUnique: h.findAsset, findMany: h.findAssets },
     $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
       const previous = h.queue
       let release = (): void => undefined
@@ -68,6 +69,7 @@ vi.mock('@/lib/prisma', () => ({
 import { sendEmail } from '@/lib/mailer'
 import { getMarketingConsentedSet, getMarketingOptedOutSet, marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
 import { requireAdmin } from '@/lib/server-auth'
+import { getSiteUrl } from '@/lib/site-url'
 import { POST } from './route'
 import { getBroadcastAudienceCount, getBroadcastRecipients } from '@/lib/admin/broadcast-audience'
 
@@ -99,6 +101,8 @@ beforeEach(() => {
   h.queue = Promise.resolve()
   h.appendServerAudit.mockImplementation(writeAudit)
   h.findAsset.mockResolvedValue({ size: 128, mimeType: 'image/png' })
+  h.findAssets.mockImplementation(async ({ where }: { where: { name: { in: string[] } } }) =>
+    where.name.in.map((name) => ({ name, size: 128, mimeType: name.endsWith('.jpg') ? 'image/jpeg' : 'image/png' })))
   vi.mocked(requireAdmin).mockResolvedValue({ id: 'admin', email: 'admin@test.com' } as never)
   vi.mocked(getMarketingOptedOutSet).mockResolvedValue(new Set())
   // Everyone consented unless a test says otherwise.
@@ -512,5 +516,111 @@ describe('POST /api/admin/broadcast — marketing consent', () => {
 
     expect(await res.json()).toEqual({ ok: true, sent: 1, failed: 0, skipped: 1, optedOut: 0, noConsent: 1, failedEmails: [] })
     expect(vi.mocked(suppression.sendMarketingEmail).mock.calls[0]?.[3]).toEqual({ category: 'broadcast', consent: 'user_or_newsletter' })
+  })
+})
+
+describe('MailDocument content (stage 3a)', () => {
+  const IMAGE = 'broadcast-banner-00000000-0000-4000-8000-000000000001.png'
+  const content = {
+    version: 1,
+    preheader: 'Preview line',
+    blocks: [
+      { id: 't', type: 'text', content: [
+        { type: 'heading', level: 2, children: [{ text: 'Hi {first_name}' }] },
+        { type: 'paragraph', children: [{ text: 'See ' }, { text: 'catalog', link: '/lv/catalog', bold: true }] },
+      ] },
+      { id: 'i', type: 'image', asset: IMAGE, alt: 'Banner', link: 'https://partner.example/x' },
+      { id: 'b', type: 'button', label: 'Open {first_name}', link: '/lv/sale', align: 'center' },
+    ],
+  }
+  const withContent = (extra: Record<string, unknown> = {}) => send({ recipients: [THREE[2]], subject: 'Offer for {first_name}', content, ...extra })
+
+  it('renders the document per recipient with the unsubscribe footer and List-Unsubscribe', async () => {
+    const res = await withContent()
+    expect(res.status).toBe(200)
+    expect(h.findAssets).toHaveBeenCalledWith(expect.objectContaining({ where: { name: { in: [IMAGE] } } }))
+    const [to, subject, html, options] = vi.mocked(sendEmail).mock.calls[0]
+    expect(to).toBe('ok@test.com')
+    expect(subject).toBe('Offer for Ok')
+    expect(html).toMatch(/<h2 style="[^"]*">Hi Ok<\/h2>/u)
+    expect(html).toContain('href="https://shop.test/lv/catalog"')
+    expect(html).toContain(`<a href="https://partner.example/x"><img src="https://shop.test/api/media/${IMAGE}"`)
+    // Variables only in text and subject, never in button labels or links.
+    expect(html).toContain('>Open {first_name}</a>')
+    expect(html).toContain('>Отписаться от рекламных писем</a>')
+    expect(options).toMatchObject({ listUnsubscribeUrl: expect.stringContaining('token=signed'), text: expect.stringContaining('Hi Ok') })
+    expect(options?.text).toContain('Open {first_name}: https://shop.test/lv/sale')
+  })
+
+  it('keeps consent and opt-out rules for document letters', async () => {
+    vi.mocked(getMarketingOptedOutSet).mockResolvedValue(new Set(['opted@test.com']))
+    vi.mocked(getMarketingConsentedSet).mockResolvedValue(new Set(['ok@test.com']))
+    const res = await send({ recipients: THREE, subject: 'S', content })
+    expect(await res.json()).toMatchObject({ sent: 1, optedOut: 1, noConsent: 1 })
+    expect(vi.mocked(sendEmail).mock.calls.map(([address]) => address)).toEqual(['ok@test.com'])
+  })
+
+  it.each([
+    ['invalid structure', { ...content, blocks: [{ id: 'x', type: 'html', html: '<script>x</script>' }] }, 'invalid_document'],
+    ['unsafe link', { ...content, blocks: [{ id: 'b', type: 'button', label: 'Go', link: 'javascript:alert(1)', align: 'left' }] }, 'invalid_document'],
+    ['image-only letter', { version: 1, blocks: [{ id: 'i', type: 'image', asset: IMAGE, alt: 'A' }] }, 'body_required'],
+  ])('refuses %s without sending or claiming the send', async (_, bad, error) => {
+    const res = await send({ recipients: [THREE[2]], subject: 'S', content: bad })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe(error)
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(h.audits).toHaveLength(0)
+  })
+
+  it('reports where the document is wrong', async () => {
+    const res = await send({ recipients: [THREE[2]], subject: 'S', content: { ...content, blocks: [content.blocks[0], { id: 'i', type: 'image', asset: IMAGE, alt: '' }] } })
+    expect(await res.json()).toMatchObject({ error: 'invalid_document', path: 'blocks.1.alt', reason: 'required' })
+  })
+
+  it('refuses old and new fields together', async () => {
+    const res = await withContent({ body: 'Old text' })
+    expect(await res.json()).toMatchObject({ error: 'invalid_document', reason: 'mixed_fields' })
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('accepts only existing mailing images', async () => {
+    h.findAssets.mockResolvedValue([])
+    const missing = await withContent()
+    expect(await missing.json()).toEqual({ error: 'invalid_image_asset' })
+    h.findAssets.mockResolvedValue([{ name: IMAGE, size: 2 * 1024 * 1024, mimeType: 'image/png' }])
+    expect((await withContent()).status).toBe(400)
+    h.findAssets.mockResolvedValue([{ name: IMAGE, size: 10, mimeType: 'image/gif' }])
+    expect((await withContent()).status).toBe(400)
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('does not send images over http', async () => {
+    vi.mocked(getSiteUrl).mockReturnValueOnce('http://shop.test')
+    const res = await withContent()
+    expect(res.status).toBe(503)
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('refuses a document over 64 KB and a subject over 150 characters (also in the old form)', async () => {
+    const huge = { version: 1, blocks: Array.from({ length: 20 }, (_, i) => ({ id: `t${i}`, type: 'text', content: [{ type: 'paragraph', children: [{ text: 'x'.repeat(4000) }] }] })) }
+    expect(await (await send({ recipients: [THREE[2]], subject: 'S', content: huge })).json()).toMatchObject({ error: 'document_too_large', max: 65536 })
+    expect(await (await send({ recipients: [THREE[2]], subject: 'x'.repeat(151), content })).json()).toEqual({ error: 'subject_too_long', max: 150 })
+    expect(await (await send({ recipients: [THREE[2]], subject: 'x'.repeat(151), body: 'Old' })).json()).toEqual({ error: 'subject_too_long', max: 150 })
+    expect((await send({ recipients: [THREE[2]], subject: 'x'.repeat(150), body: 'Old' })).status).toBe(200)
+  })
+
+  it('refuses an old-form body over the text limits instead of cutting it', async () => {
+    const res = await send({ recipients: [THREE[2]], subject: 'S', body: 'x'.repeat(5001) })
+    expect(await res.json()).toMatchObject({ error: 'invalid_document', reason: 'too_long' })
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('refuses a letter whose final HTML (personalisation included) exceeds 90 KB, before claiming the send', async () => {
+    const longName = 'N'.repeat(320)
+    const many = { version: 1, blocks: Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, type: 'text', content: [{ type: 'paragraph', children: Array.from({ length: 10 }, () => ({ text: '{first_name}' })) }] })) }
+    const res = await send({ recipients: [{ email: 'big@test.com', firstName: longName, lastName: '' }], subject: 'S', content: many })
+    expect(await res.json()).toEqual({ error: 'rendered_too_large', max: 92160 })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(h.audits).toHaveLength(0)
   })
 })

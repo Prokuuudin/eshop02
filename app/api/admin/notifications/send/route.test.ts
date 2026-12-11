@@ -474,3 +474,95 @@ describe('POST /api/admin/notifications/send — promo: marketing email separate
     expect(audit.appendServerAudit).not.toHaveBeenCalled()
   })
 })
+
+describe('POST /api/admin/notifications/send — separate email and account views (stage 3a)', () => {
+  const IMAGE = 'broadcast-banner-00000000-0000-4000-8000-000000000001.png'
+  const content = {
+    version: 1,
+    blocks: [
+      { id: 't', type: 'text', content: [{ type: 'heading', level: 2, children: [{ text: 'Spring offer' }] }, { type: 'paragraph', children: [{ text: 'Rich text ' }, { text: 'here', italic: true }] }] },
+      { id: 'i', type: 'image', asset: IMAGE, alt: 'Banner' },
+      { id: 'b', type: 'button', label: 'Shop', link: '/lv/sale', align: 'left' },
+    ],
+  }
+  const both = { id: 'u1', email: 'u1@example.com', notificationChannel: 'both', notificationsSubscribed: true, marketingConsent: true }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    unsub.available = true
+    getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
+    sendEmailMock.mockResolvedValue(undefined)
+    notificationCreateManyMock.mockResolvedValue({ count: 1 })
+    userFindManyMock.mockResolvedValue([both])
+    mediaFindManyMock.mockImplementation(async ({ where }: { where: { name: { in: string[] } } }) =>
+      where.name.in.map((name) => ({ name, size: 128, mimeType: 'image/png', data: new Uint8Array([1]) })))
+  })
+
+  it('sends the document by email and stores the account card from `app`', async () => {
+    const res = await POST(makeRequest({
+      userIds: ['u1'], type: 'info', channel: 'both',
+      email: { subject: 'Email subject', content },
+      app: { title: 'Card title', message: 'Short card text', link: '/lv/sale', image: IMAGE },
+    }))
+    expect(res.status).toBe(200)
+    expect(notificationCreateManyMock).toHaveBeenCalledWith({ data: [expect.objectContaining({ title: 'Card title', message: 'Short card text', link: '/lv/sale', imageUrl: `/api/media/${IMAGE}` })] })
+    const [to, subject, html, options] = sendEmailMock.mock.calls[0]!
+    expect(to).toBe('u1@example.com')
+    expect(subject).toBe('Email subject')
+    expect(html).toMatch(/<h2 style="[^"]*">Spring offer<\/h2>/u)
+    expect(html).toContain(`<img src="https://shop.test/api/media/${IMAGE}"`)
+    expect(html).not.toContain('Short card text')
+    expect(html).not.toContain('Unsubscribe')
+    expect(options.text).toContain('Shop: ')
+  })
+
+  it('promo document letters keep consent, the unsubscribe footer and List-Unsubscribe', async () => {
+    await POST(makeRequest({ userIds: ['u1'], type: 'promo', channel: 'email', title: 'Sale', email: { content } }))
+    const suppression = await import('@/lib/marketing-suppression')
+    expect(vi.mocked(suppression.sendMarketingEmail)).toHaveBeenCalledWith('u1@example.com', 'Sale', expect.stringContaining('>Отписаться от рекламных писем</a>'),
+      expect.objectContaining({ consent: 'user_or_newsletter' }), expect.objectContaining({ listUnsubscribeUrl: expect.stringContaining('token=signed') }))
+    expect(sendEmailMock.mock.calls[0]![2]).toContain('border-top:4px solid #7c3aed')
+  })
+
+  it('does not require the account text for an email-only document, but does when a card is created', async () => {
+    expect((await POST(makeRequest({ userIds: ['u1'], type: 'info', channel: 'email', title: 'T', email: { content } }))).status).toBe(200)
+    expect(notificationCreateManyMock).not.toHaveBeenCalled()
+    const res = await POST(makeRequest({ userIds: ['u1'], type: 'info', channel: 'both', title: 'T', email: { content } }))
+    expect(await res.json()).toMatchObject({ error: 'message_required' })
+  })
+
+  it.each([
+    ['an invalid document', { email: { content: { version: 1, blocks: [{ id: 'x', type: 'html' }] } } }, 'invalid_document'],
+    ['a subject over 150 characters', { email: { subject: 'x'.repeat(151), content } }, 'subject_too_long'],
+    ['an app image that is not a mailing image', { app: { title: 'T', message: 'M', image: 'logo.png' } }, 'invalid_app_image'],
+    ['a non-object email field', { email: 'html' }, 'invalid_email'],
+  ])('refuses %s before creating or sending anything', async (_, extra, error) => {
+    const res = await POST(makeRequest({ userIds: ['u1'], type: 'info', title: 'T', message: 'M', ...extra }))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe(error)
+    expect(notificationCreateManyMock).not.toHaveBeenCalled()
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses images that do not exist as mailing images', async () => {
+    mediaFindManyMock.mockResolvedValue([])
+    const res = await POST(makeRequest({ userIds: ['u1'], type: 'info', title: 'T', message: 'M', email: { content } }))
+    expect(await res.json()).toEqual({ error: 'invalid_image_asset' })
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the old form: title, message and internal link become heading, text and an open button', async () => {
+    const previous = process.env.NEXT_PUBLIC_SITE_URL
+    process.env.NEXT_PUBLIC_SITE_URL = 'https://shop.test'
+    try {
+      await POST(makeRequest({ userIds: ['u1'], type: 'info', channel: 'email', title: 'Order', message: 'Shipped', link: '/lv/account/orders' }))
+    } finally {
+      if (previous === undefined) delete process.env.NEXT_PUBLIC_SITE_URL
+      else process.env.NEXT_PUBLIC_SITE_URL = previous
+    }
+    const [, subject, html, options] = sendEmailMock.mock.calls[0]!
+    expect(subject).toBe('Order')
+    expect(html).toMatch(/<a href="https:\/\/shop\.test\/lv\/account\/orders" style="[^"]*">Открыть \/ Open \/ Atvērt<\/a>/u)
+    expect(options.text).toBe('Order\n\nShipped\n\nОткрыть / Open / Atvērt: https://shop.test/lv/account/orders')
+  })
+})

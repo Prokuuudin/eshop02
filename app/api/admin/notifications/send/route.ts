@@ -7,7 +7,11 @@ import { newsletterSubscriberUserIds, sendMarketingEmail, suppressedUserIds } fr
 import { marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
 import { getSiteUrl } from '@/lib/site-url'
 import { NOTIFICATION_TYPES, countPlans, isNotificationChannelChoice, narrowPlan, planRecipient, type NotificationChannelChoice, type NotificationType } from '@/lib/notification-eligibility'
-import { renderNotificationEmail } from '@/lib/mailings/render-email'
+import { NOTIFICATION_ACCENT, OPEN_LINK_TEXT } from '@/lib/mailings/render-email'
+import { MAIL_LIMITS, documentHasText, documentImageAssets, legacyNotificationDocument, parseMailDocument, type MailDocument } from '@/lib/mailings/document'
+import { htmlByteLength, renderMailDocument } from '@/lib/mailings/render-document'
+import { mailImageSrc, verifyMailImages } from '@/lib/mailings/document-assets'
+import { isBroadcastBannerName } from '@/lib/broadcast-banner'
 
 export const runtime = 'nodejs'
 const MAX_RECIPIENTS = 500
@@ -20,6 +24,8 @@ function isSafeInternalPath(value: string): boolean {
   return /^\/(?!\/)/u.test(value) && !/[\u0000-\u001f\u007f]/u.test(value)
 }
 type AssetInput = { path: string; name: string }
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const trimmed = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 function assetName(value: string): string | null {
   const match = /^\/api\/media\/([^/?#]+)$/u.exec(value)
   try { return match ? decodeURIComponent(match[1]) : null } catch { return null }
@@ -28,7 +34,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   try {
     const caller = await requireAdminPermission('marketing.manage')
     if (!caller || caller instanceof NextResponse || caller.platformRole !== 'admin') return caller instanceof NextResponse ? caller : NextResponse.json({ error: 'forbidden' }, { status: 403 })
-    const body = await req.json().catch(() => null) as { userIds?: unknown; title?: unknown; message?: unknown; type?: unknown; link?: unknown; attachments?: unknown; dryRun?: unknown; channel?: unknown } | null
+    const body = await req.json().catch(() => null) as { userIds?: unknown; title?: unknown; message?: unknown; type?: unknown; link?: unknown; attachments?: unknown; dryRun?: unknown; channel?: unknown; email?: unknown; app?: unknown } | null
     const userIds = [...new Set(Array.isArray(body?.userIds) ? body.userIds.filter((id): id is string => typeof id === 'string' && id.length > 0) : [])]
     const type: AllowedType = NOTIFICATION_TYPES.includes(body?.type as AllowedType) ? body?.type as AllowedType : 'info'
     const dryRun = body?.dryRun === true
@@ -76,13 +82,36 @@ export async function POST(req: NextRequest): Promise<Response> {
       return NextResponse.json({ ok: true, dryRun: true, type, channel, selected: userIds.length, ineligibleSkipped, ...counts, channelNotChosen, unreachableIds, unsubscribeAvailable: !unsubscribeRequired || unsubscribeAvailable })
     }
 
-    const title = typeof body?.title === 'string' ? body.title.trim() : ''
-    const message = typeof body?.message === 'string' ? body.message.trim() : ''
-    const rawLink = typeof body?.link === 'string' ? body.link.trim() : ''
+    // Stage 3: `email` ({ subject, content: MailDocument }) and `app` ({ title, message, link, image },
+    // the account card) are separate views of one notification. The old title/message/link stay
+    // accepted and, when the new fields are absent, are used for both as before.
+    if (body?.email !== undefined && !isRecord(body.email)) return NextResponse.json({ error: 'invalid_email' }, { status: 400 })
+    if (body?.app !== undefined && !isRecord(body.app)) return NextResponse.json({ error: 'invalid_app' }, { status: 400 })
+    const emailInput = body?.email as Record<string, unknown> | undefined
+    const appInput = body?.app as Record<string, unknown> | undefined
+    const title = trimmed(appInput?.title ?? body?.title)
+    const message = trimmed(appInput?.message ?? body?.message)
+    const rawLink = trimmed(appInput?.link ?? body?.link)
+    const appImage = appInput?.image
+    const hasDocument = emailInput?.content !== undefined
+    // The account text is needed when an account card is created, or when it is also the email (old form).
+    const needsAppText = !hasDocument || planned.some((entry) => entry.plan.app)
     const attachments = Array.isArray(body?.attachments) ? body.attachments.filter((item): item is AssetInput => typeof item === 'object' && item !== null && typeof (item as AssetInput).path === 'string' && typeof (item as AssetInput).name === 'string') : []
     if (!title || title.length > TITLE_MAX) return NextResponse.json({ error: !title ? 'title_required' : 'title_too_long', max: TITLE_MAX }, { status: 400 })
-    if (!message || message.length > MESSAGE_MAX) return NextResponse.json({ error: !message ? 'message_required' : 'message_too_long', max: MESSAGE_MAX }, { status: 400 })
+    if ((needsAppText && !message) || message.length > MESSAGE_MAX) return NextResponse.json({ error: !message ? 'message_required' : 'message_too_long', max: MESSAGE_MAX }, { status: 400 })
     if (rawLink && !isSafeInternalPath(rawLink)) return NextResponse.json({ error: 'invalid_link' }, { status: 400 })
+    if (appImage !== undefined && (typeof appImage !== 'string' || !isBroadcastBannerName(appImage))) return NextResponse.json({ error: 'invalid_app_image' }, { status: 400 })
+    const emailSubject = emailInput?.subject !== undefined ? trimmed(emailInput.subject) : title
+    if (!emailSubject || emailSubject.length > MAIL_LIMITS.subject) return NextResponse.json({ error: !emailSubject ? 'subject_required' : 'subject_too_long', max: MAIL_LIMITS.subject }, { status: 400 })
+    // The email content: the document, or the old title/message/link converted to one. Same limits.
+    const parsed = parseMailDocument(hasDocument ? emailInput?.content : legacyNotificationDocument(title, message, rawLink || null, OPEN_LINK_TEXT))
+    if (!parsed.ok) return NextResponse.json({ error: parsed.error, path: parsed.path, reason: parsed.reason, max: parsed.max }, { status: 400 })
+    const doc: MailDocument = parsed.doc
+    if (!documentHasText(doc)) return NextResponse.json({ error: 'body_required' }, { status: 400 })
+    const imageAssets = documentImageAssets(doc)
+    if (!await verifyMailImages([...imageAssets, ...(typeof appImage === 'string' ? [appImage] : [])])) return NextResponse.json({ error: 'invalid_image_asset' }, { status: 400 })
+    const assetSrc = mailImageSrc(getSiteUrl())
+    if (imageAssets.length && !assetSrc) return NextResponse.json({ error: 'image_https_unavailable' }, { status: 503 })
     if (attachments.length > 3 || attachments.some((item) => !assetName(item.path) || !item.name.trim() || item.name.length > 150)) return NextResponse.json({ error: 'invalid_attachments', max: 3 }, { status: 400 })
     if (unsubscribeRequired && !unsubscribeAvailable) {
       logApiError('admin_notification_unsubscribe_secret_missing')
@@ -104,24 +133,31 @@ export async function POST(req: NextRequest): Promise<Response> {
       emailAddresses.add(address)
       return true
     })
+    // One letter per address; promo carries the recipient's signed unsubscribe link.
+    const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? ''
+    const baseUrl = type === 'promo' ? getSiteUrl() : ''
+    const letterFor = (u: typeof emailRecipients[number]) => {
+      const unsubUrl = type === 'promo' ? marketingUnsubUrl(u.email, baseUrl) : null
+      return { unsubUrl, letter: renderMailDocument(doc, { siteUrl, assetSrc: assetSrc ?? (() => ''), unsubUrl, accent: NOTIFICATION_ACCENT[type] }) }
+    }
+    // Final HTML size (footer included), checked before anything is delivered.
+    if (emailRecipients.some((u) => htmlByteLength(letterFor(u).letter.html) > MAIL_LIMITS.renderedHtmlBytes)) {
+      return NextResponse.json({ error: 'rendered_too_large', max: MAIL_LIMITS.renderedHtmlBytes }, { status: 400 })
+    }
     const now = new Date()
-    if (appRecipients.length) await prisma.userNotification.createMany({ data: appRecipients.map((u) => ({ userId: u.id, type, title, message, link, attachments, channel: u.notificationChannel, createdAt: now })) })
+    const imageUrl = typeof appImage === 'string' ? `/api/media/${appImage}` : undefined
+    if (appRecipients.length) await prisma.userNotification.createMany({ data: appRecipients.map((u) => ({ userId: u.id, type, title, message, link, ...(imageUrl ? { imageUrl } : {}), attachments, channel: u.notificationChannel, createdAt: now })) })
     let emailsSent = 0; let emailsFailed = 0; let stoppedOptedOut = 0; let stoppedNoConsent = 0
     if (emailRecipients.length) {
-      const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? ''
-      const baseUrl = type === 'promo' ? getSiteUrl() : ''
-      const fullLink = link ? `${siteUrl.replace(/\/$/u, '')}${link}` : null
       const emailAttachments = attachmentAssets.map(({ item, asset }) => ({ filename: item.name, content: Buffer.from(asset.data), contentType: asset.mimeType }))
       const sendOne = (u: typeof emailRecipients[number]) => {
+        const { unsubUrl, letter } = letterFor(u)
         if (type !== 'promo') {
-          const letter = renderNotificationEmail({ title, message, type, link: fullLink, unsubUrl: null })
-          return sendMarketingEmail(u.email, title, letter.html, { category: 'admin_notification', userId: u.id }, { attachments: emailAttachments, text: letter.text })
+          return sendMarketingEmail(u.email, emailSubject, letter.html, { category: 'admin_notification', userId: u.id }, { attachments: emailAttachments, text: letter.text })
         }
         // Promo is a marketing email: the basis (account consent or a confirmed newsletter
         // sign-up, as for broadcasts) and the opt-out are re-read right before SMTP.
-        const unsubUrl = marketingUnsubUrl(u.email, baseUrl)
-        const letter = renderNotificationEmail({ title, message, type, link: fullLink, unsubUrl })
-        return sendMarketingEmail(u.email, title, letter.html, { category: 'admin_notification', userId: u.id, consent: 'user_or_newsletter' }, { attachments: emailAttachments, listUnsubscribeUrl: unsubUrl, text: letter.text })
+        return sendMarketingEmail(u.email, emailSubject, letter.html, { category: 'admin_notification', userId: u.id, consent: 'user_or_newsletter' }, { attachments: emailAttachments, listUnsubscribeUrl: unsubUrl ?? undefined, text: letter.text })
       }
       for (let i = 0; i < emailRecipients.length; i += EMAIL_CONCURRENCY) {
         const results = await Promise.allSettled(emailRecipients.slice(i, i + EMAIL_CONCURRENCY).map(sendOne))

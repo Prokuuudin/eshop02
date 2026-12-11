@@ -3,7 +3,7 @@ import { countPlans, planRecipient, type RecipientFlags } from '@/lib/notificati
 
 const client = (overrides: Partial<RecipientFlags> = {}): RecipientFlags => ({
   email: 'client@example.com', notificationsSubscribed: false, notificationChannel: 'app',
-  marketingConsent: false, marketingSuppressed: false, ...overrides,
+  marketingConsent: false, newsletterSubscribed: false, marketingSuppressed: false, ...overrides,
 })
 
 describe('planRecipient — promo', () => {
@@ -16,6 +16,11 @@ describe('planRecipient — promo', () => {
     ['consent but opted out: nothing (the opt-out overrides consent on both channels)', { marketingConsent: true, notificationsSubscribed: true, marketingSuppressed: true }, false, false, 'opted_out', 'opted_out'],
     ['no consent, notifications on: nothing', { notificationsSubscribed: true, notificationChannel: 'both' }, false, false, 'no_consent', 'no_consent'],
     ['consent, invalid email', { marketingConsent: true, email: 'broken' }, false, false, 'notifications_off', 'invalid_email'],
+    // A confirmed newsletter sign-up is a basis for the email, never for the in-app promo.
+    ['newsletter only: email, no in-app', { newsletterSubscribed: true, notificationsSubscribed: true, notificationChannel: 'both' }, false, true, 'no_consent', null],
+    ['newsletter only, notifications off: email', { newsletterSubscribed: true }, false, true, 'no_consent', null],
+    ['newsletter but opted out: nothing', { newsletterSubscribed: true, marketingSuppressed: true }, false, false, 'no_consent', 'opted_out'],
+    ['newsletter, invalid email: nothing', { newsletterSubscribed: true, email: 'broken' }, false, false, 'no_consent', 'invalid_email'],
   ] as const)('%s', (_label, flags, app, email, appReason, emailReason) => {
     expect(planRecipient('promo', client(flags))).toEqual({ app, email, appReason, emailReason })
   })
@@ -24,6 +29,7 @@ describe('planRecipient — promo', () => {
 describe('planRecipient — other types keep following the notification settings', () => {
   it.each(['info', 'success', 'warning'] as const)('%s ignores marketing consent', (type) => {
     expect(planRecipient(type, client({ marketingConsent: true }))).toMatchObject({ app: false, email: false, emailReason: 'notifications_off' })
+    expect(planRecipient(type, client({ newsletterSubscribed: true }))).toMatchObject({ app: false, email: false, emailReason: 'notifications_off' })
     expect(planRecipient(type, client({ notificationsSubscribed: true, notificationChannel: 'both' }))).toMatchObject({ app: true, email: true })
     expect(planRecipient(type, client({ notificationsSubscribed: true, notificationChannel: 'app' }))).toMatchObject({ app: true, email: false, emailReason: 'channel' })
     expect(planRecipient(type, client({ notificationsSubscribed: true, notificationChannel: 'email', marketingSuppressed: true }))).toMatchObject({ email: false, emailReason: 'opted_out' })

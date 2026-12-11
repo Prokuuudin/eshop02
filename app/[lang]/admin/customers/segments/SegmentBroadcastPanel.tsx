@@ -3,9 +3,10 @@
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { Checkbox } from '@/components/ui/checkbox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import ConfirmActionDialog from '@/components/ConfirmActionDialog';
-import { renderPreview, type BroadcastAudienceChoice } from './segment-model';
+import { BROADCAST_MAX_RECIPIENTS, renderPreview, type BroadcastAudienceChoice } from './segment-model';
 import { MarketingAudienceSummary } from './MarketingAudienceSummary';
 import type { useCustomerSegmentsPage } from './useCustomerSegmentsPage';
 
@@ -16,12 +17,16 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
         l, segmentLabel, sampleVars, unsubscribeText, counts, activeTab, showBroadcast,
         setShowBroadcast, bSubject, setBSubject, bBody, setBBody, bTab, setBTab, bResult,
         setBResult, broadcastRecipientCount, sendBroadcast, sendButtonLabel, canSend,
-        bAudience, setBAudience, audienceSummary, broadcastAudienceCount,
+        bAudience, setBAudience, audienceSummary, broadcastCountReady,
+        manualList, manualError, manualSelected, toggleManual, selectAllManual, clearManual,
     } = state;
 
     const audienceLabel = (choice: BroadcastAudienceChoice): string => {
         if (choice === 'marketing_all') {
             return l('Все доступные подписчики рекламных писем', 'All available promotional email subscribers', 'Visi pieejamie reklāmas e-pastu abonenti');
+        }
+        if (choice === 'manual') {
+            return l('Выбрать вручную', 'Pick recipients by hand', 'Izvēlēties manuāli');
         }
         if (choice === 'subscribers_no_account') {
             return l('Подписчики без аккаунта', 'Subscribers without an account', 'Abonenti bez konta');
@@ -30,9 +35,37 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
             ? l('Сегмент «Все клиенты»', 'Segment “All customers”', 'Segments “Visi klienti”')
             : `${l('Сегмент', 'Segment', 'Segments')} «${segmentLabel(activeTab)}»`;
     };
-    const audienceChoices: BroadcastAudienceChoice[] = ['segment', 'marketing_all', 'subscribers_no_account'];
+    /** The chosen audience as a summary (header, counter, confirmation). */
+    const audienceSummaryLabel = (choice: BroadcastAudienceChoice): string =>
+        choice === 'manual'
+            ? l('Выбранные вручную получатели', 'Recipients picked by hand', 'Manuāli izvēlētie saņēmēji')
+            : audienceLabel(choice);
+
+    const audienceChoices: BroadcastAudienceChoice[] = ['marketing_all', 'manual', 'subscribers_no_account', 'segment'];
     const choiceCount = (choice: BroadcastAudienceChoice) =>
-        audienceSummary?.audiences[choice === 'segment' ? activeTab : choice] ?? null;
+        choice === 'manual' ? null : (audienceSummary?.audiences[choice === 'segment' ? activeTab : choice] ?? null);
+    const choiceHint = (choice: BroadcastAudienceChoice): string => {
+        if (choice === 'manual') {
+            const available = audienceSummary?.audiences.marketing_all.eligible;
+            return available === undefined
+                ? '…'
+                : l(
+                      `— выбрано ${manualSelected.size} из ${available}`,
+                      `— ${manualSelected.size} of ${available} picked`,
+                      `— izvēlēti ${manualSelected.size} no ${available}`
+                  );
+        }
+        const count = choiceCount(choice);
+        return count
+            ? l(
+                  `— получат ${count.eligible} из ${count.candidates}`,
+                  `— ${count.eligible} of ${count.candidates} will get it`,
+                  `— saņems ${count.eligible} no ${count.candidates}`
+              )
+            : '…';
+    };
+    const manualListed = manualList?.recipients.length ?? 0;
+    const allManualSelected = manualListed > 0 && manualSelected.size === manualListed;
 
     if (!Object.values(counts).some(Boolean)) return null;
 
@@ -58,9 +91,9 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                             )}
                                         </span>
                                         <span className="rounded-full bg-primary/10 dark:bg-primary/40 px-2.5 py-0.5 text-xs font-medium text-primary dark:text-primary">
-                                            {broadcastAudienceCount ? broadcastRecipientCount : '…'}{' '}
+                                            {broadcastCountReady ? broadcastRecipientCount : '…'}{' '}
                                             {l('получателей', 'recipients', 'saņēmēji')}
-                                            {` · ${audienceLabel(bAudience)}`}
+                                            {` · ${audienceSummaryLabel(bAudience)}`}
                                         </span>
                                     </div>
                                     <span className="text-muted-foreground text-xs">
@@ -84,7 +117,6 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                                 className="grid gap-2"
                                             >
                                                 {audienceChoices.map((choice) => {
-                                                    const count = choiceCount(choice);
                                                     return (
                                                         <label
                                                             key={choice}
@@ -95,13 +127,7 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                                             <span>
                                                                 {audienceLabel(choice)}
                                                                 <span className="ml-1 text-xs text-muted-foreground">
-                                                                    {count
-                                                                        ? l(
-                                                                              `— получат ${count.eligible} из ${count.candidates}`,
-                                                                              `— ${count.eligible} of ${count.candidates} will get it`,
-                                                                              `— saņems ${count.eligible} no ${count.candidates}`
-                                                                          )
-                                                                        : '…'}
+                                                                    {choiceHint(choice)}
                                                                 </span>
                                                             </span>
                                                         </label>
@@ -118,14 +144,121 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                                 </p>
                                             )}
                                         </fieldset>
+                                        {bAudience === 'manual' && (
+                                            <div className="broadcast-manual space-y-2 rounded-md border border-border p-3">
+                                                <p className="broadcast-manual__hint text-[11px] text-muted-foreground">
+                                                    {l(
+                                                        'Список — все адреса, которым разрешена рекламная рассылка: клиенты с согласием и подписчики newsletter, в том числе без аккаунта. Перед отправкой сервер ещё раз проверит каждый адрес.',
+                                                        'The list holds every address that may receive marketing email: clients with consent and newsletter subscribers, including those without an account. The server checks every address again before sending.',
+                                                        'Sarakstā ir visas adreses, kurām atļauts sūtīt reklāmas e-pastus: klienti ar piekrišanu un jaunumu abonenti, arī bez konta. Pirms nosūtīšanas serveris vēlreiz pārbauda katru adresi.'
+                                                    )}
+                                                </p>
+                                                {manualError ? (
+                                                    <p className="broadcast-manual__error text-xs text-red-700 dark:text-red-300">
+                                                        {l(
+                                                            'Не удалось загрузить список получателей.',
+                                                            'Could not load the recipient list.',
+                                                            'Neizdevās ielādēt saņēmēju sarakstu.'
+                                                        )}
+                                                    </p>
+                                                ) : !manualList ? (
+                                                    <p className="text-xs text-muted-foreground">
+                                                        {l('Загрузка…', 'Loading…', 'Ielādē…')}
+                                                    </p>
+                                                ) : (
+                                                    <>
+                                                        <div className="broadcast-manual__toolbar flex flex-wrap items-center gap-2 text-xs">
+                                                            <Button
+                                                                type="button"
+                                                                variant="outline"
+                                                                size="sm"
+                                                                disabled={manualListed === 0 || allManualSelected}
+                                                                onClick={selectAllManual}
+                                                            >
+                                                                {l('Выбрать все', 'Select all', 'Atlasīt visus')}
+                                                            </Button>
+                                                            <Button
+                                                                type="button"
+                                                                variant="outline"
+                                                                size="sm"
+                                                                disabled={manualSelected.size === 0}
+                                                                onClick={clearManual}
+                                                            >
+                                                                {l('Снять все', 'Clear all', 'Noņemt visus')}
+                                                            </Button>
+                                                            <span
+                                                                className={`broadcast-manual__counter rounded-full px-2.5 py-0.5 font-medium ${
+                                                                    manualSelected.size > BROADCAST_MAX_RECIPIENTS
+                                                                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
+                                                                        : 'bg-primary/10 text-primary'
+                                                                }`}
+                                                                aria-live="polite"
+                                                            >
+                                                                {l(
+                                                                    `Выбрано: ${manualSelected.size} из ${manualListed} (максимум ${BROADCAST_MAX_RECIPIENTS})`,
+                                                                    `Selected: ${manualSelected.size} of ${manualListed} (maximum ${BROADCAST_MAX_RECIPIENTS})`,
+                                                                    `Atlasīti: ${manualSelected.size} no ${manualListed} (ne vairāk kā ${BROADCAST_MAX_RECIPIENTS})`
+                                                                )}
+                                                            </span>
+                                                        </div>
+                                                        {manualList.truncated && (
+                                                            <p className="broadcast-manual__truncated text-xs text-amber-700 dark:text-amber-400">
+                                                                {l(
+                                                                    `Показаны первые ${manualListed} из ${manualList.eligible} допустимых адресов.`,
+                                                                    `Showing the first ${manualListed} of ${manualList.eligible} eligible addresses.`,
+                                                                    `Parādītas pirmās ${manualListed} no ${manualList.eligible} atļautajām adresēm.`
+                                                                )}
+                                                            </p>
+                                                        )}
+                                                        {manualListed === 0 ? (
+                                                            <p className="text-xs text-muted-foreground">
+                                                                {l(
+                                                                    'Нет адресов, которым разрешена рекламная рассылка.',
+                                                                    'No address may receive marketing email.',
+                                                                    'Nav adrešu, kurām atļauts sūtīt reklāmas e-pastus.'
+                                                                )}
+                                                            </p>
+                                                        ) : (
+                                                            <div className="broadcast-manual__list max-h-72 divide-y divide-border overflow-y-auto rounded-md border border-border">
+                                                                {manualList.recipients.map((recipient) => {
+                                                                    const name = `${recipient.firstName} ${recipient.lastName}`.trim();
+                                                                    return (
+                                                                        <label
+                                                                            key={recipient.email}
+                                                                            className="broadcast-manual__item flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-muted/50"
+                                                                        >
+                                                                            <Checkbox
+                                                                                checked={manualSelected.has(recipient.email)}
+                                                                                onCheckedChange={() => toggleManual(recipient.email)}
+                                                                            />
+                                                                            <span className="min-w-0 flex-1">
+                                                                                <span className="block truncate font-mono text-sm">{recipient.email}</span>
+                                                                                {name && (
+                                                                                    <span className="block truncate text-xs text-muted-foreground">{name}</span>
+                                                                                )}
+                                                                            </span>
+                                                                            <span className="broadcast-manual__kind shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
+                                                                                {recipient.hasAccount
+                                                                                    ? l('аккаунт', 'account', 'konts')
+                                                                                    : l('без аккаунта', 'no account', 'bez konta')}
+                                                                            </span>
+                                                                        </label>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        )}
+                                                    </>
+                                                )}
+                                            </div>
+                                        )}
                                         {/* Recipients info */}
                                         <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
                                             <span>
                                                 {l('Получатели:', 'Recipients:', 'Saņēmēji:')}{' '}
                                                 <strong className="text-foreground">
-                                                    {broadcastAudienceCount ? broadcastRecipientCount : '…'}
+                                                    {broadcastCountReady ? broadcastRecipientCount : '…'}
                                                 </strong>
-                                                {` · ${audienceLabel(bAudience)}`}
+                                                {` · ${audienceSummaryLabel(bAudience)}`}
                                             </span>
                                             <span className="text-muted-foreground">·</span>
                                             <span>
@@ -258,9 +391,9 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                                     'Apstipriniet izsūtni'
                                                 )}
                                                 description={l(
-                                                    `Отправить письмо: ${audienceLabel(bAudience)} (${broadcastRecipientCount})? Получат только адреса с согласием на рекламу или подтверждённой подпиской и без отписки. Это действие нельзя отменить.`,
-                                                    `Send the email: ${audienceLabel(bAudience)} (${broadcastRecipientCount})? Only addresses with marketing consent or a confirmed sign-up and no opt-out receive it. This cannot be undone.`,
-                                                    `Nosūtīt e-pastu: ${audienceLabel(bAudience)} (${broadcastRecipientCount})? To saņems tikai adreses ar piekrišanu reklāmai vai apstiprinātu abonementu un bez atteikuma. Šo darbību nevar atsaukt.`
+                                                    `Отправить письмо: ${audienceSummaryLabel(bAudience)} (${broadcastRecipientCount})? Получат только адреса с согласием на рекламу или подтверждённой подпиской и без отписки. Это действие нельзя отменить.`,
+                                                    `Send the email: ${audienceSummaryLabel(bAudience)} (${broadcastRecipientCount})? Only addresses with marketing consent or a confirmed sign-up and no opt-out receive it. This cannot be undone.`,
+                                                    `Nosūtīt e-pastu: ${audienceSummaryLabel(bAudience)} (${broadcastRecipientCount})? To saņems tikai adreses ar piekrišanu reklāmai vai apstiprinātu abonementu un bez atteikuma. Šo darbību nevar atsaukt.`
                                                 )}
                                                 confirmLabel={l('Отправить', 'Send', 'Nosūtīt')}
                                                 cancelLabel={l('Отмена', 'Cancel', 'Atcelt')}
@@ -290,13 +423,19 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                                     'E-pastu saņems tikai adreses ar piekrišanu reklāmai (vai apstiprinātu abonementu) un bez atteikuma, viena vēstule katrai adresei.'
                                                 )}
                                             </span>
-                                            {broadcastRecipientCount > 500 && (
+                                            {broadcastRecipientCount > BROADCAST_MAX_RECIPIENTS && (
                                                 <span className="text-xs text-amber-700 dark:text-amber-400">
-                                                    {l(
-                                                        'В одной рассылке допустимо не более 500 получателей. Выберите более узкую аудиторию.',
-                                                        'A broadcast can have at most 500 recipients. Select a narrower audience.',
-                                                        'Vienā izsūtnē drīkst būt ne vairāk kā 500 saņēmēju. Izvēlieties šaurāku auditoriju.'
-                                                    )}
+                                                    {bAudience === 'manual'
+                                                        ? l(
+                                                              `В одной рассылке допустимо не более ${BROADCAST_MAX_RECIPIENTS} получателей. Снимите часть отметок.`,
+                                                              `A broadcast can have at most ${BROADCAST_MAX_RECIPIENTS} recipients. Unpick some addresses.`,
+                                                              `Vienā izsūtnē drīkst būt ne vairāk kā ${BROADCAST_MAX_RECIPIENTS} saņēmēju. Noņemiet daļu atzīmju.`
+                                                          )
+                                                        : l(
+                                                              `В одной рассылке допустимо не более ${BROADCAST_MAX_RECIPIENTS} получателей. Выберите более узкую аудиторию.`,
+                                                              `A broadcast can have at most ${BROADCAST_MAX_RECIPIENTS} recipients. Select a narrower audience.`,
+                                                              `Vienā izsūtnē drīkst būt ne vairāk kā ${BROADCAST_MAX_RECIPIENTS} saņēmēju. Izvēlieties šaurāku auditoriju.`
+                                                          )}
                                                 </span>
                                             )}
                                         </div>
@@ -334,6 +473,15 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                                             `Пропущено: нет согласия на рекламу — ${bResult.noConsent ?? 0}; отписаны — ${bResult.optedOut ?? 0}`,
                                                             `Skipped: no marketing consent — ${bResult.noConsent ?? 0}; unsubscribed — ${bResult.optedOut ?? 0}`,
                                                             `Izlaisti: nav piekrišanas reklāmai — ${bResult.noConsent ?? 0}; atteikušies — ${bResult.optedOut ?? 0}`
+                                                        )}
+                                                    </p>
+                                                )}
+                                                {(bResult.notEligible ?? 0) > 0 && (
+                                                    <p className="text-xs text-muted-foreground mt-1">
+                                                        {l(
+                                                            `Не отправлено выбранным адресам, которые уже недоступны для рассылки: ${bResult.notEligible}`,
+                                                            `Not sent to picked addresses that may no longer receive it: ${bResult.notEligible}`,
+                                                            `Nav nosūtīts atlasītajām adresēm, kuras vairs nav pieejamas izsūtnei: ${bResult.notEligible}`
                                                         )}
                                                     </p>
                                                 )}

@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { requireAdminPermission } from '@/lib/server-auth'
 import { logApiError } from '@/lib/observability'
 import { parseOffsetPagination } from '@/lib/pagination'
-import { suppressedUserIds } from '@/lib/marketing-suppression'
+import { newsletterSubscriberUserIds, suppressedUserIds } from '@/lib/marketing-suppression'
 
 const DELIVERY_FILTERS = ['all', 'email', 'app', 'both', 'disabled', 'promo_email', 'promo_app'] as const
 
@@ -17,13 +17,15 @@ export async function GET(req: NextRequest): Promise<Response> {
       return NextResponse.json({ error: 'invalid_delivery_filter' }, { status: 400 })
     }
     const { skip, take } = parseOffsetPagination(req.nextUrl.searchParams, { defaultTake: 50, maxTake: 100 })
-    // promo_email: marketing consent and no opt-out, regardless of notification settings.
-    // promo_app: the same effective consent plus in-app notifications switched on.
+    // promo_email: a marketing basis (account consent or a confirmed newsletter sign-up) and no
+    // opt-out, regardless of notification settings. promo_app: the account's own consent, no
+    // opt-out and in-app notifications switched on (a newsletter sign-up is an email basis only).
     const blockedIds = delivery === 'promo_email' || delivery === 'promo_app' ? await suppressedUserIds(prisma) : []
+    const subscriberIds = delivery === 'promo_email' ? await newsletterSubscriberUserIds(prisma) : []
     const deliveryWhere =
       delivery === 'disabled' ? { notificationsSubscribed: false }
         : delivery === 'all' ? {}
-          : delivery === 'promo_email' ? { marketingConsent: true, ...(blockedIds.length ? { id: { notIn: blockedIds } } : {}) }
+          : delivery === 'promo_email' ? { AND: [{ OR: [{ marketingConsent: true }, ...(subscriberIds.length ? [{ id: { in: subscriberIds } }] : [])] }], ...(blockedIds.length ? { id: { notIn: blockedIds } } : {}) }
             : delivery === 'promo_app' ? { marketingConsent: true, notificationsSubscribed: true, notificationChannel: { in: ['app', 'both'] }, ...(blockedIds.length ? { id: { notIn: blockedIds } } : {}) }
               : { notificationsSubscribed: true, notificationChannel: delivery }
     // Imported cardholders remain dormant until they complete registration.
@@ -45,8 +47,12 @@ export async function GET(req: NextRequest): Promise<Response> {
       prisma.user.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip, take, select: { id: true, email: true, name: true, phone: true, cardNumber: true, notificationChannel: true, notificationsSubscribed: true, marketingConsent: true } }),
       prisma.user.count({ where }),
     ])
-    const suppressed = new Set(await suppressedUserIds(prisma, rows.map((u) => u.id)))
-    const users = rows.map((u) => ({ ...u, marketingSuppressed: suppressed.has(u.id) }))
+    const ids = rows.map((u) => u.id)
+    const [suppressed, subscribed] = await Promise.all([
+      suppressedUserIds(prisma, ids).then((list) => new Set(list)),
+      newsletterSubscriberUserIds(prisma, ids).then((list) => new Set(list)),
+    ])
+    const users = rows.map((u) => ({ ...u, marketingSuppressed: suppressed.has(u.id), newsletterSubscribed: subscribed.has(u.id) }))
     return NextResponse.json({ users, total, skip, take })
   } catch (error) {
     logApiError('[admin/notifications/recipients]', error)

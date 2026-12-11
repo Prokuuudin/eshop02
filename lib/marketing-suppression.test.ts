@@ -74,6 +74,7 @@ import {
   removeMarketingSuppression,
   sendMarketingEmail,
   suppressedUserIds,
+  newsletterSubscriberUserIds,
 } from '@/lib/marketing-suppression'
 import {
   getMarketingConsentedSet,
@@ -226,6 +227,20 @@ describe('suppressedUserIds on real SQL (PGlite)', () => {
   it('a re-imported (deleted and recreated) client with the same address is still blocked', async () => {
     await pg.exec(`DELETE FROM "User" WHERE id IN ('u1','u2'); INSERT INTO "User" VALUES ('u9','ANNA@EXAMPLE.LV');`)
     expect(await suppressedUserIds(sqlDb, ['u9', 'u3'])).toEqual(['u9'])
+  })
+
+  it('newsletterSubscriberUserIds: accounts whose address has a confirmed sign-up, never a pending request', async () => {
+    await pg.exec(`
+      INSERT INTO "User" VALUES ('u4','waiting@example.lv');
+      INSERT INTO "KeyValueSetting" VALUES ('newsletter:subscriber:other@example.lv', '{"source":"footer"}'),
+        ('newsletter:pending:waiting@example.lv', '{"tokenHash":"h"}');
+    `)
+    expect(await newsletterSubscriberUserIds(sqlDb)).toEqual(['u3'])
+    expect(await newsletterSubscriberUserIds(sqlDb, ['u1', 'u4'])).toEqual([])
+    expect(await newsletterSubscriberUserIds(sqlDb, ['u3', 'u4'])).toEqual(['u3'])
+    expect(await newsletterSubscriberUserIds(sqlDb, [])).toEqual([])
+    await pg.exec(`INSERT INTO "KeyValueSetting" VALUES ('newsletter:subscriber:anna@example.lv', '{}')`)
+    expect((await newsletterSubscriberUserIds(sqlDb)).sort()).toEqual(['u1', 'u2', 'u3'])
   })
 })
 

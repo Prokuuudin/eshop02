@@ -10,6 +10,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { reportAdminError } from '@/lib/admin-ui-errors'
 import { useAdminLocale } from '@/lib/use-admin-locale'
 import { ChevronDown, Info } from 'lucide-react'
+import LocalizedLink from '@/components/LocalizedLink'
 import { planRecipient, type AppExclusion, type DeliveryCounts, type EmailExclusion, type NotificationType } from '@/lib/notification-eligibility'
 
 type DbUser = {
@@ -21,10 +22,14 @@ type DbUser = {
   notificationChannel: 'app' | 'email' | 'both'
   notificationsSubscribed: boolean
   marketingConsent: boolean
+  /** Confirmed newsletter sign-up for the address: a basis for promo email, not for in-app promo. */
+  newsletterSubscribed: boolean
   marketingSuppressed: boolean
 }
 
 type DeliveryFilter = 'all' | 'email' | 'app' | 'both' | 'disabled' | 'promo_email' | 'promo_app'
+/** The promo filters list who may receive promo: they only make sense with the type promo. */
+const isPromoFilter = (filter: DeliveryFilter): boolean => filter === 'promo_email' || filter === 'promo_app'
 type UploadedAsset = { path: string; name: string; size: number; mimeType: string }
 
 type SendResult = {
@@ -79,7 +84,7 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
   const [previewErrorKey, setPreviewErrorKey] = useState('')
 
   const emailReasonText = (reason: EmailExclusion): string => ({
-    no_consent: l('нет согласия на рекламу', 'no marketing consent', 'nav piekrišanas reklāmai'),
+    no_consent: l('нет согласия на рекламу и подписки newsletter', 'no marketing consent or newsletter sign-up', 'nav piekrišanas reklāmai un jaunumu abonementa'),
     opted_out: l('отписан от рассылок', 'unsubscribed from mailings', 'atteicies no sūtījumiem'),
     invalid_email: l('некорректный email', 'invalid email', 'nederīgs e-pasts'),
     notifications_off: l('уведомления не включены', 'notifications not enabled', 'paziņojumi nav ieslēgti'),
@@ -318,7 +323,7 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
             <div>
               <p className="font-semibold">4. {l('Проверьте доставку', 'Review delivery', 'Pārbaudiet piegādi')}</p>
               <p className="mt-1 text-xs leading-relaxed text-sky-800/80 dark:text-sky-200/75">
-                {l('Канал выбирает клиент в своём кабинете. Рекламный email (тип promo) уходит только клиентам с согласием на рекламу и без отписки, независимо от настроек уведомлений. Счётчик под списком показывает точное число получателей.', 'Clients choose their channel in their account. A marketing email (type promo) goes only to clients with marketing consent and no opt-out, regardless of notification settings. The counter below the list shows the exact number of recipients.', 'Klients izvēlas kanālu savā kontā. Reklāmas e-pasts (tips promo) tiek sūtīts tikai klientiem ar piekrišanu reklāmai un bez atteikuma neatkarīgi no paziņojumu iestatījumiem. Skaitītājs zem saraksta rāda precīzu saņēmēju skaitu.')}
+                {l('Канал выбирает клиент в своём кабинете. Рекламный email (тип promo) уходит только клиентам с согласием на рекламу или подтверждённой подпиской newsletter и без отписки, независимо от настроек уведомлений; promo в кабинете — только при согласии на рекламу в аккаунте. Счётчик под списком показывает точное число получателей.', 'Clients choose their channel in their account. A marketing email (type promo) goes only to clients with marketing consent or a confirmed newsletter sign-up and no opt-out, regardless of notification settings; promo in the account needs the account\'s own marketing consent. The counter below the list shows the exact number of recipients.', 'Klients izvēlas kanālu savā kontā. Reklāmas e-pasts (tips promo) tiek sūtīts tikai klientiem ar piekrišanu reklāmai vai apstiprinātu jaunumu abonementu un bez atteikuma neatkarīgi no paziņojumu iestatījumiem; promo kontā — tikai ar piekrišanu reklāmai kontā. Skaitītājs zem saraksta rāda precīzu saņēmēju skaitu.')}
               </p>
             </div>
           </div>}
@@ -345,7 +350,13 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
               </label>
               <Select
                 value={deliveryFilter}
-                onValueChange={(value) => { setDeliveryFilter(value as DeliveryFilter); setPage(0) }}
+                onValueChange={(value) => {
+                  const next = value as DeliveryFilter
+                  setDeliveryFilter(next)
+                  setPage(0)
+                  // A promo filter lists who may receive promo: the message type follows it.
+                  if (isPromoFilter(next)) setType('promo')
+                }}
               >
                 <SelectTrigger className="w-full">
                   <SelectValue />
@@ -360,6 +371,13 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
                   <SelectItem value="promo_app">{l('Promo: доступно в кабинете', 'Promo: allowed in account', 'Promo: atļauts kontā')}</SelectItem>
                 </SelectContent>
               </Select>
+              <p className="notifications-send__audience-hint mt-2 text-xs text-muted-foreground">
+                {l('Здесь только клиенты с аккаунтом. Вся маркетинговая аудитория, включая подписчиков newsletter без аккаунта, с выбором всех или отдельных получателей — в разделе ', 'Only clients with an account are listed here. The whole marketing audience, including newsletter subscribers without an account, with all or individual recipients to pick, is in ', 'Šeit ir tikai klienti ar kontu. Visa mārketinga auditorija, arī jaunumu abonenti bez konta, ar iespēju izvēlēties visus vai atsevišķus saņēmējus, ir sadaļā ')}
+                <LocalizedLink href="/admin/customers/segments" className="font-medium text-primary underline-offset-2 hover:underline">
+                  {l('Клиенты → Сегменты → Рассылка', 'Customers → Segments → Broadcast', 'Klienti → Segmenti → Izsūtne')}
+                </LocalizedLink>
+                .
+              </p>
             </div>
 
             {/* Select all / Deselect all controls */}
@@ -536,17 +554,29 @@ export default function AdminNotificationsSendPage(): React.ReactElement {
               <label className="block text-sm font-medium mb-1">
                 {t('admin.notifications.form.type')}
               </label>
-              <Select value={type} onValueChange={(v) => setType(v as NotificationType)}>
+              <Select
+                value={type}
+                onValueChange={(v) => {
+                  // A promo filter and a non-promo type contradict each other: not selectable.
+                  if (isPromoFilter(deliveryFilter) && v !== 'promo') return
+                  setType(v as NotificationType)
+                }}
+              >
                 <SelectTrigger className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="info">info</SelectItem>
-                  <SelectItem value="success">success</SelectItem>
-                  <SelectItem value="warning">warning</SelectItem>
+                  <SelectItem value="info" disabled={isPromoFilter(deliveryFilter)}>info</SelectItem>
+                  <SelectItem value="success" disabled={isPromoFilter(deliveryFilter)}>success</SelectItem>
+                  <SelectItem value="warning" disabled={isPromoFilter(deliveryFilter)}>warning</SelectItem>
                   <SelectItem value="promo">promo</SelectItem>
                 </SelectContent>
               </Select>
+              {isPromoFilter(deliveryFilter) && (
+                <p className="notifications-send__type-hint mt-1 text-xs text-muted-foreground">
+                  {l('Фильтр «Promo» показывает получателей рекламы, поэтому тип — promo. Для сообщения другого типа выберите другой канал доставки.', 'The «Promo» filter lists who may receive promo, so the type is promo. For another type, choose another delivery channel.', 'Filtrs «Promo» rāda reklāmas saņēmējus, tāpēc tips ir promo. Cita tipa ziņai izvēlieties citu piegādes kanālu.')}
+                </p>
+              )}
             </div>
 
             {/* Link */}

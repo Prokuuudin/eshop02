@@ -9,9 +9,17 @@ export interface CustomerRow extends Omit<ApiCustomerRow, 'segment'> {
     segment: Segment;
 }
 
-export type BroadcastResult = { sent: number; failed: number; failedEmails: string[]; optedOut?: number; noConsent?: number };
-/** Broadcast audience: the selected segment tab, or a list of everyone with a marketing basis. */
-export type BroadcastAudienceChoice = 'segment' | 'marketing_all' | 'subscribers_no_account';
+export type BroadcastResult = { sent: number; failed: number; failedEmails: string[]; optedOut?: number; noConsent?: number; notEligible?: number };
+/**
+ * Broadcast audience: a list of everyone with a marketing basis (the default), addresses picked
+ * by hand from that list, subscribers without an account, or the selected segment tab.
+ */
+export type BroadcastAudienceChoice = 'marketing_all' | 'manual' | 'subscribers_no_account' | 'segment';
+/** An eligible recipient of «all subscribers», for picking by hand (api/admin/broadcast/recipients). */
+export type BroadcastRecipientOption = { email: string; firstName: string; lastName: string; hasAccount: boolean };
+export type BroadcastRecipientList = { recipients: BroadcastRecipientOption[]; eligible: number; truncated: boolean; max: number };
+/** The broadcast limit (api/admin/broadcast): a larger audience or selection is refused, never cut. */
+export const BROADCAST_MAX_RECIPIENTS = 500;
 /** Addresses of an audience and how many the broadcast may send to (lib/admin/broadcast-audience.ts). */
 export type BroadcastAudienceCount = { candidates: number; noBasis: number; optedOut: number; undeliverable: number; eligible: number };
 export type MarketingAudienceSummaryData = {
@@ -22,7 +30,7 @@ export type MarketingAudienceSummaryData = {
     pendingConfirmations: number;
     excludedByOptOut: number;
     optOuts: { admin: number; selfService: number; erasure: number };
-    audiences: Record<FilterTab | Exclude<BroadcastAudienceChoice, 'segment'>, BroadcastAudienceCount>;
+    audiences: Record<FilterTab | Exclude<BroadcastAudienceChoice, 'segment' | 'manual'>, BroadcastAudienceCount>;
 };
 export type SegmentAnalytics = {
     previousCounts: Record<Segment, number>;

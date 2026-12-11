@@ -20,11 +20,15 @@ import { MARKETING_SUPPRESSION_PREFIX, NEWSLETTER_SUBSCRIBER_PREFIX } from '@/li
  */
 export const BROADCAST_LISTS = ['marketing_all', 'subscribers_no_account'] as const
 export type BroadcastList = (typeof BROADCAST_LISTS)[number]
-export type BroadcastAudience = { segment?: CustomerSegment } | { list: BroadcastList }
+/**
+ * `emails` narrows a list to addresses the admin picked by hand: the same rules still decide who
+ * is eligible, a picked address outside the list's eligible recipients is simply not selected.
+ */
+export type BroadcastAudience = { segment?: CustomerSegment } | { list: BroadcastList; emails?: string[] }
 export type BroadcastAudienceKey = 'all' | CustomerSegment | BroadcastList
 export const BROADCAST_AUDIENCE_KEYS: readonly BroadcastAudienceKey[] = ['all', ...CUSTOMER_SEGMENTS, ...BROADCAST_LISTS]
 
-export type BroadcastRecipient = { email: string; firstName: string; lastName: string }
+export type BroadcastRecipient = { email: string; firstName: string; lastName: string; hasAccount: boolean }
 /** Addresses of the audience, and where they dropped out. eligible = what the broadcast may send to. */
 export type BroadcastAudienceCount = { candidates: number; noBasis: number; optedOut: number; undeliverable: number; eligible: number }
 
@@ -87,11 +91,14 @@ function memberOf(key: BroadcastAudienceKey): Prisma.Sql {
 
 /** The audience's eligible recipients, by address, at most `limit` (ask for 501 to detect > 500). */
 export async function getBroadcastRecipients(audience: BroadcastAudience, limit: number): Promise<BroadcastRecipient[]> {
-  const rows = await prisma.$queryRaw<Array<{ address: string; firstName: string; lastName: string }>>(Prisma.sql`${universe}
-    SELECT address, "firstName", "lastName" FROM universe
-    WHERE ${memberOf(broadcastAudienceKey(audience))} AND ${eligible}
+  const picked = 'list' in audience && audience.emails ? [...new Set(audience.emails.map((e) => e.trim().toLowerCase()))] : null
+  if (picked && picked.length === 0) return []
+  const pickedOnly = picked ? Prisma.sql`AND address IN (${Prisma.join(picked)})` : Prisma.empty
+  const rows = await prisma.$queryRaw<Array<{ address: string; firstName: string; lastName: string; has_account: boolean }>>(Prisma.sql`${universe}
+    SELECT address, "firstName", "lastName", has_account FROM universe
+    WHERE ${memberOf(broadcastAudienceKey(audience))} AND ${eligible} ${pickedOnly}
     ORDER BY address LIMIT ${limit}`)
-  return rows.map((row) => ({ email: row.address, firstName: row.firstName, lastName: row.lastName }))
+  return rows.map((row) => ({ email: row.address, firstName: row.firstName, lastName: row.lastName, hasAccount: row.has_account }))
 }
 
 type CountRow = Record<string, bigint>

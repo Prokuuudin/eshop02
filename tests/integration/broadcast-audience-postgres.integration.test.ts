@@ -182,6 +182,38 @@ suite('broadcast audience (isolated Postgres)', () => {
     expect(sentTo()).toEqual([mail('kept')])
   })
 
+  it('sends only to hand-picked addresses that the list rules still select, and lists them for picking', async () => {
+    await seed({
+      orders: [proOrder(mail('buyer'))],
+      users: [user(mail('member'), true), user(mail('nobasis'), false), user('picked@client.local', true)],
+      kv: [subscriber(mail('guest')), subscriber(mail('gone')), optOut(mail('gone'), 'self_service'), pending(mail('waiting'))],
+    })
+    const listed = await audienceLib.getBroadcastRecipients({ list: 'marketing_all' }, 100)
+    expect(listed.map((r) => [r.email, r.hasAccount])).toEqual([[mail('guest'), false], [mail('member'), true]])
+
+    const picked = [' Guest@Example.invalid ', mail('gone'), mail('nobasis'), mail('waiting'), mail('buyer'), 'picked@client.local', mail('stranger')]
+    expect(await selected({ list: 'marketing_all', emails: picked })).toEqual([mail('guest')])
+
+    const res = await send({ list: 'marketing_all', emails: picked })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ sent: 1, notEligible: 6 })
+    expect(sentTo()).toEqual([mail('guest')])
+    const audit = await prisma.auditLog.findFirst({ where: { action: 'broadcast.prepared' } })
+    expect(audit?.after).toMatchObject({ audience: 'list', list: 'marketing_all', selection: 'manual', selected: 7, recipients: 1, notEligible: 6 })
+    expect(JSON.stringify(audit?.after)).not.toContain('@example.invalid')
+  })
+
+  it('finds the accounts whose address has a confirmed newsletter sign-up (never a pending request)', async () => {
+    const member = user(' Member@Example.invalid', false)
+    const waiting = user(mail('waiting'), false)
+    const other = user(mail('other'), true)
+    await seed({ users: [member, waiting, other], kv: [subscriber(mail('member')), pending(mail('waiting'))] })
+    const { newsletterSubscriberUserIds } = await import('@/lib/marketing-suppression')
+    expect(await newsletterSubscriberUserIds(prisma)).toEqual([member.id])
+    expect(await newsletterSubscriberUserIds(prisma, [waiting.id, other.id])).toEqual([])
+    expect(await newsletterSubscriberUserIds(prisma, [member.id, other.id])).toEqual([member.id])
+  })
+
   it('sends one email per address when bases and records overlap', async () => {
     await seed({
       orders: [legacyOrder(' DUP@Example.invalid '), proOrder(mail('dup')), legacyOrder(mail('solo'))],

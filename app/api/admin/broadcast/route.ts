@@ -50,7 +50,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   try {
     const body = (await request.json()) as {
       recipients?: Recipient[]
-      audience?: { segment?: CustomerSegment; list?: BroadcastList }
+      audience?: { segment?: CustomerSegment; list?: BroadcastList; emails?: unknown }
       subject?: string
       body?: string
     }
@@ -79,14 +79,29 @@ export async function POST(request: NextRequest): Promise<Response> {
     if (requestedList !== undefined && (!BROADCAST_LISTS.includes(requestedList) || requestedSegment)) {
       return NextResponse.json({ error: 'invalid_audience' }, { status: 400 })
     }
+    // Addresses picked by hand from a list: only a narrowing of that list. The server still
+    // selects by the list's rules, so a picked address that is not (or no longer) eligible is
+    // left out and counted, never sent to. More than the limit is refused, never cut down.
+    const requestedEmails = body.audience?.emails
+    if (requestedEmails !== undefined && (!requestedList || !Array.isArray(requestedEmails)
+      || requestedEmails.some((email) => typeof email !== 'string' || email.length > 320))) {
+      return NextResponse.json({ error: 'invalid_audience' }, { status: 400 })
+    }
+    const pickedEmails = Array.isArray(requestedEmails)
+      ? [...new Set((requestedEmails as string[]).map((email) => email.trim().toLowerCase()).filter(Boolean))]
+      : null
+    if (pickedEmails && pickedEmails.length === 0) return NextResponse.json({ error: 'no_recipients' }, { status: 400 })
+    if (pickedEmails && pickedEmails.length > MAX_RECIPIENTS) {
+      return NextResponse.json({ error: 'too_many_recipients', max: MAX_RECIPIENTS, selected: pickedEmails.length }, { status: 400 })
+    }
     const audience: BroadcastAudience | null = body.audience
-      ? (requestedList ? { list: requestedList } : { segment: requestedSegment })
+      ? (requestedList ? { list: requestedList, ...(pickedEmails ? { emails: pickedEmails } : {}) } : { segment: requestedSegment })
       : null
     // An audience is selected on the server (lib/admin/broadcast-audience.ts): segment, then a
     // marketing basis, then no opt-out, one per address, and only then the limit. A segment with
     // thousands of order addresses but few with consent can be sent to.
     const [serverRecipients, audienceCount] = audience
-      ? await Promise.all([getBroadcastRecipients(audience, MAX_RECIPIENTS + 1), getBroadcastAudienceCount(audience)])
+      ? await Promise.all([getBroadcastRecipients(audience, MAX_RECIPIENTS + 1), pickedEmails ? null : getBroadcastAudienceCount(audience)])
       : [Array.isArray(body.recipients) ? body.recipients : [], null]
     // One email per address: several accounts or bases for the same address (consent and a
     // newsletter sign-up, or the same address in different case) never mean two copies.
@@ -98,7 +113,9 @@ export async function POST(request: NextRequest): Promise<Response> {
       seen.add(address)
       return true
     })
-    if (recipients.length === 0) return NextResponse.json({ error: 'no_recipients' }, { status: 400 })
+    // Picked addresses the list's rules did not select (no basis, opt-out, undeliverable, not in it).
+    const notEligible = pickedEmails ? pickedEmails.length - recipients.length : 0
+    if (recipients.length === 0) return NextResponse.json({ error: 'no_recipients', ...(pickedEmails ? { notEligible } : {}) }, { status: 400 })
     if (recipients.length > MAX_RECIPIENTS)
       return NextResponse.json({ error: 'too_many_recipients', max: MAX_RECIPIENTS, eligible: audienceCount?.eligible ?? recipients.length }, { status: 400 })
 
@@ -125,7 +142,21 @@ export async function POST(request: NextRequest): Promise<Response> {
     const target = { entityType: 'broadcast', entityId: batchId }
     const claim = await prepareAuditedDelivery({
       request, actor, batchId, actions: BROADCAST_EVENTS, target,
-      after: audience && audienceCount
+      after: pickedEmails && audience && 'list' in audience
+        ? {
+            channel: 'email',
+            audience: 'list',
+            segment: null,
+            list: audience.list,
+            selection: 'manual',
+            // Counts only: how many were picked and why some were left out.
+            selected: pickedEmails.length,
+            recipients: recipients.length,
+            notEligible,
+            optedOut: optedOutCount,
+            noConsent: noConsentCount,
+          }
+        : audience && audienceCount
         ? {
             channel: 'email',
             audience: 'list' in audience ? 'list' : 'segment',
@@ -200,7 +231,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       result: { channel: 'email', sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped } satisfies BroadcastResult,
     })
 
-    return NextResponse.json({ ok: true, sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped, failedEmails })
+    return NextResponse.json({ ok: true, sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped, failedEmails, ...(pickedEmails ? { notEligible } : {}) })
   } catch (err) {
     logApiError("[broadcast]", err)
     return NextResponse.json({ error: 'internal_error' }, { status: 500 })

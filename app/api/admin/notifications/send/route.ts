@@ -8,7 +8,7 @@ import { marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-sto
 import { getSiteUrl } from '@/lib/site-url'
 import { NOTIFICATION_TYPES, countPlans, isNotificationChannelChoice, narrowPlan, planRecipient, type NotificationChannelChoice, type NotificationType } from '@/lib/notification-eligibility'
 import { NOTIFICATION_ACCENT, OPEN_LINK_TEXT } from '@/lib/mailings/render-email'
-import { MAIL_LIMITS, documentHasText, documentImageAssets, legacyNotificationDocument, parseMailDocument, type MailDocument } from '@/lib/mailings/document'
+import { MAIL_LIMITS, accountMailVars, applyDocumentVars, documentHasText, documentImageAssets, legacyNotificationDocument, parseMailDocument, renderVars, type MailDocument } from '@/lib/mailings/document'
 import { htmlByteLength, renderMailDocument } from '@/lib/mailings/render-document'
 import { mailImageSrc, verifyMailImages } from '@/lib/mailings/document-assets'
 import { isBroadcastBannerName } from '@/lib/broadcast-banner'
@@ -56,7 +56,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           { email: { endsWith: '@deleted.invalid', mode: 'insensitive' } },
         ],
       },
-      select: { id: true, email: true, notificationChannel: true, notificationsSubscribed: true, marketingConsent: true },
+      select: { id: true, email: true, name: true, notificationChannel: true, notificationsSubscribed: true, marketingConsent: true },
     })
     const userIdsFound = users.map((u) => u.id)
     const [suppressedIds, subscribedIds] = await Promise.all([
@@ -79,7 +79,9 @@ export async function POST(req: NextRequest): Promise<Response> {
       // Selected ids that would receive nothing (not eligible at all, or no channel for this type).
       const reachable = new Set(planned.filter((entry) => entry.plan.app || entry.plan.email).map((entry) => entry.u.id))
       const unreachableIds = userIds.filter((id) => !reachable.has(id))
-      return NextResponse.json({ ok: true, dryRun: true, type, channel, selected: userIds.length, ineligibleSkipped, ...counts, channelNotChosen, unreachableIds, unsubscribeAvailable: !unsubscribeRequired || unsubscribeAvailable })
+      // Letters actually sent: one per address, even if several planned accounts share it.
+      const emailAddresses = new Set(planned.filter((entry) => entry.plan.email).map((entry) => entry.u.email.trim().toLowerCase())).size
+      return NextResponse.json({ ok: true, dryRun: true, type, channel, selected: userIds.length, ineligibleSkipped, ...counts, emailAddresses, channelNotChosen, unreachableIds, unsubscribeAvailable: !unsubscribeRequired || unsubscribeAvailable })
     }
 
     // Stage 3: `email` ({ subject, content: MailDocument }) and `app` ({ title, message, link, image },
@@ -138,7 +140,14 @@ export async function POST(req: NextRequest): Promise<Response> {
     const baseUrl = type === 'promo' ? getSiteUrl() : ''
     const letterFor = (u: typeof emailRecipients[number]) => {
       const unsubUrl = type === 'promo' ? marketingUnsubUrl(u.email, baseUrl) : null
-      return { unsubUrl, letter: renderMailDocument(doc, { siteUrl, assetSrc: assetSrc ?? (() => ''), unsubUrl, accent: NOTIFICATION_ACCENT[type] }) }
+      // A document (stage 3) is personalised like a broadcast: {first_name} {last_name} {email} in
+      // the subject and text. The old form is sent as written, as before.
+      const vars = hasDocument ? accountMailVars(u.name, u.email) : null
+      return {
+        unsubUrl,
+        subject: vars ? renderVars(emailSubject, vars) : emailSubject,
+        letter: renderMailDocument(vars ? applyDocumentVars(doc, vars) : doc, { siteUrl, assetSrc: assetSrc ?? (() => ''), unsubUrl, accent: NOTIFICATION_ACCENT[type] }),
+      }
     }
     // Final HTML size (footer included), checked before anything is delivered.
     if (emailRecipients.some((u) => htmlByteLength(letterFor(u).letter.html) > MAIL_LIMITS.renderedHtmlBytes)) {
@@ -151,13 +160,13 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (emailRecipients.length) {
       const emailAttachments = attachmentAssets.map(({ item, asset }) => ({ filename: item.name, content: Buffer.from(asset.data), contentType: asset.mimeType }))
       const sendOne = (u: typeof emailRecipients[number]) => {
-        const { unsubUrl, letter } = letterFor(u)
+        const { unsubUrl, subject, letter } = letterFor(u)
         if (type !== 'promo') {
-          return sendMarketingEmail(u.email, emailSubject, letter.html, { category: 'admin_notification', userId: u.id }, { attachments: emailAttachments, text: letter.text })
+          return sendMarketingEmail(u.email, subject, letter.html, { category: 'admin_notification', userId: u.id }, { attachments: emailAttachments, text: letter.text })
         }
         // Promo is a marketing email: the basis (account consent or a confirmed newsletter
         // sign-up, as for broadcasts) and the opt-out are re-read right before SMTP.
-        return sendMarketingEmail(u.email, emailSubject, letter.html, { category: 'admin_notification', userId: u.id, consent: 'user_or_newsletter' }, { attachments: emailAttachments, listUnsubscribeUrl: unsubUrl ?? undefined, text: letter.text })
+        return sendMarketingEmail(u.email, subject, letter.html, { category: 'admin_notification', userId: u.id, consent: 'user_or_newsletter' }, { attachments: emailAttachments, listUnsubscribeUrl: unsubUrl ?? undefined, text: letter.text })
       }
       for (let i = 0; i < emailRecipients.length; i += EMAIL_CONCURRENCY) {
         const results = await Promise.allSettled(emailRecipients.slice(i, i + EMAIL_CONCURRENCY).map(sendOne))

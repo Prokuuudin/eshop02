@@ -212,6 +212,16 @@ export function applyDocumentVars(doc: MailDocument, vars: Record<string, string
   }
 }
 
+/**
+ * Personalisation values of a client account: the account name split as the broadcast audience
+ * splits it when an order contact has no name (first word, the rest), and the address.
+ */
+export function accountMailVars(name: string | null | undefined, email: string): Record<string, string> {
+  const full = (name ?? '').trim().replace(/\s+/gu, ' ')
+  const space = full.indexOf(' ')
+  return { first_name: space < 0 ? full : full.slice(0, space), last_name: space < 0 ? '' : full.slice(space + 1), email }
+}
+
 /** Replaces {name} placeholders; unknown placeholders stay as written. */
 export function renderVars(template: string, vars: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (_, key: string) => vars[key] ?? `{${key}}`)

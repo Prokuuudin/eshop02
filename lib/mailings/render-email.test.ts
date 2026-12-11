@@ -32,22 +32,24 @@ describe('renderBroadcastEmail', () => {
 
   it('renders an unlinked banner as a plain image', () => {
     const { html } = renderBroadcastEmail({ body: 'Body', banner: { src: '/api/media/x.png', alt: 'x', link: '' }, unsubUrl })
-    expect(html).toContain('<div style="margin-top:20px"><img src="/api/media/x.png"')
+    expect(html).toContain('<img src="/api/media/x.png" alt="x" width="552"')
+    expect(html).not.toContain('<a href="/api/media')
   })
 })
 
 describe('renderNotificationEmail', () => {
   it('has no unsubscribe footer for a non-promo notification', () => {
     const { html, text } = renderNotificationEmail({ title: 'T <1>', message: 'M & N', type: 'info', link: 'https://shop.test/orders', unsubUrl: null })
-    expect(html).toContain('<h2>T &lt;1&gt;</h2><p>M &amp; N</p>')
-    expect(html).toContain('<a href="https://shop.test/orders">Открыть / Open / Atvērt</a>')
+    expect(html).toMatch(/<h2 style="[^"]*">T &lt;1&gt;<\/h2><p style="[^"]*">M &amp; N<\/p>/)
+    expect(html).toMatch(/<a href="https:\/\/shop\.test\/orders" style="[^"]*">Открыть \/ Open \/ Atvērt<\/a>/)
+    expect(html).toContain('border-top:4px solid #4f46e5')
     expect(html).not.toContain('Unsubscribe')
     expect(text).toBe('T <1>\n\nM & N\n\nОткрыть / Open / Atvērt: https://shop.test/orders')
   })
 
   it('adds the same unsubscribe footer as broadcasts to promo', () => {
     const { html, text } = renderNotificationEmail({ title: 'Sale', message: 'M', type: 'promo', link: null, unsubUrl })
-    expect(html).toContain('border-left:4px solid #7c3aed')
+    expect(html).toContain('border-top:4px solid #7c3aed')
     expect(html).toContain('>Отписаться от рекламных писем</a>')
     expect(html).not.toContain(OPEN_LINK_TEXT)
     expect(text.endsWith(`${UNSUBSCRIBE_TEXT}: ${unsubUrl}`)).toBe(true)

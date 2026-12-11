@@ -9,12 +9,16 @@ import { BROADCAST_LISTS, broadcastAudienceKey, getBroadcastAudienceCount, getBr
 import { invitationBatchId } from '@/lib/invitation-dispatch'
 import { prepareAuditedDelivery, recordAuditedDelivery } from '@/lib/audited-delivery'
 import { prisma } from '@/lib/prisma'
-import { mediaPath } from '@/lib/media-asset-store'
 import {
   BROADCAST_BANNER_ALT_MAX_LENGTH, BROADCAST_BANNER_MAX_BYTES,
   broadcastBannerLink, broadcastBannerMime, isBroadcastBannerName,
 } from '@/lib/broadcast-banner'
-import { renderBroadcastEmail, renderVars, type EmailBanner } from '@/lib/mailings/render-email'
+import {
+  MAIL_LIMITS, applyDocumentVars, documentHasText, documentImageAssets, legacyBroadcastDocument, parseMailDocument, renderVars,
+  type MailDocument,
+} from '@/lib/mailings/document'
+import { htmlByteLength, renderMailDocument } from '@/lib/mailings/render-document'
+import { mailImageSrc, verifyMailImages } from '@/lib/mailings/document-assets'
 
 export const runtime = 'nodejs'
 
@@ -24,6 +28,41 @@ const BROADCAST_EVENTS = { prepared: 'broadcast.prepared', recorded: 'broadcast.
 type BroadcastResult = { channel: 'email'; sent: number; failed: number; skipped: number; optedOut?: number; noConsent?: number }
 
 type Recipient = { email: string; firstName: string; lastName: string }
+
+/**
+ * The old request form (plain text `body`, optional `banner`) as a MailDocument, with the old
+ * error codes. It goes through the same document limits: content is never cut down silently.
+ */
+async function legacyDocument(rawBody: unknown, rawBanner: unknown): Promise<MailDocument | NextResponse> {
+  const bodyText = typeof rawBody === 'string' ? rawBody.trim() : ''
+  if (!bodyText) return NextResponse.json({ error: 'body_required' }, { status: 400 })
+
+  let banner: { asset: string; alt: string; link: string } | null = null
+  if (rawBanner !== undefined) {
+    if (!rawBanner || typeof rawBanner !== 'object' || Array.isArray(rawBanner)) {
+      return NextResponse.json({ error: 'invalid_banner' }, { status: 400 })
+    }
+    const { name, alt, link } = rawBanner as Record<string, unknown>
+    if (typeof name !== 'string' || !isBroadcastBannerName(name) ||
+        typeof alt !== 'string' || !alt.trim() || alt.length > BROADCAST_BANNER_ALT_MAX_LENGTH ||
+        (link !== undefined && typeof link !== 'string')) {
+      return NextResponse.json({ error: 'invalid_banner' }, { status: 400 })
+    }
+    const target = broadcastBannerLink(link ?? '')
+    if (target === null) return NextResponse.json({ error: 'invalid_banner_link' }, { status: 400 })
+
+    // Only immutable assets produced by the broadcast upload can be referenced.
+    const asset = await prisma.mediaAsset.findUnique({ where: { name }, select: { size: true, mimeType: true } })
+    if (!asset || asset.size <= 0 || asset.size > BROADCAST_BANNER_MAX_BYTES ||
+        !broadcastBannerMime(asset.mimeType) || !name.endsWith(asset.mimeType === 'image/jpeg' ? '.jpg' : '.png')) {
+      return NextResponse.json({ error: 'invalid_banner_asset' }, { status: 400 })
+    }
+    banner = { asset: name, alt: alt.trim(), link: target }
+  }
+  const parsed = parseMailDocument(legacyBroadcastDocument(bodyText, banner))
+  if (!parsed.ok) return NextResponse.json({ error: parsed.error, path: parsed.path, reason: parsed.reason, max: parsed.max }, { status: 400 })
+  return parsed.doc
+}
 
 export async function POST(request: NextRequest): Promise<Response> {
   const actor = await requireAdmin()
@@ -36,6 +75,8 @@ export async function POST(request: NextRequest): Promise<Response> {
       subject?: string
       body?: string
       banner?: unknown
+      /** MailDocument v1 (stage 3). Replaces `body` + `banner`, which stay accepted. */
+      content?: unknown
     }
     const batchId = invitationBatchId(request, actor.id, 'broadcast')
     if (!batchId) return NextResponse.json({ error: 'invalid_idempotency_key' }, { status: 400 })
@@ -46,36 +87,27 @@ export async function POST(request: NextRequest): Promise<Response> {
       return NextResponse.json({ error: 'unsubscribe_unavailable' }, { status: 503 })
     }
 
-    const subject = body.subject?.trim() ?? ''
-    const bodyText = body.body?.trim() ?? ''
+    const subject = typeof body.subject === 'string' ? body.subject.trim() : ''
     if (!subject)           return NextResponse.json({ error: 'subject_required' }, { status: 400 })
-    if (!bodyText)          return NextResponse.json({ error: 'body_required' },    { status: 400 })
+    if (subject.length > MAIL_LIMITS.subject) return NextResponse.json({ error: 'subject_too_long', max: MAIL_LIMITS.subject }, { status: 400 })
 
-    let banner: EmailBanner | null = null
-    if (body.banner !== undefined) {
-      if (!body.banner || typeof body.banner !== 'object' || Array.isArray(body.banner)) {
-        return NextResponse.json({ error: 'invalid_banner' }, { status: 400 })
-      }
-      const { name, alt, link } = body.banner as Record<string, unknown>
-      if (typeof name !== 'string' || !isBroadcastBannerName(name) ||
-          typeof alt !== 'string' || !alt.trim() || alt.length > BROADCAST_BANNER_ALT_MAX_LENGTH ||
-          (link !== undefined && typeof link !== 'string')) {
-        return NextResponse.json({ error: 'invalid_banner' }, { status: 400 })
-      }
-      const target = broadcastBannerLink(link ?? '')
-      if (target === null) return NextResponse.json({ error: 'invalid_banner_link' }, { status: 400 })
-
-      // Only immutable assets produced by the broadcast upload can be referenced.
-      const asset = await prisma.mediaAsset.findUnique({ where: { name }, select: { size: true, mimeType: true } })
-      if (!asset || asset.size <= 0 || asset.size > BROADCAST_BANNER_MAX_BYTES ||
-          !broadcastBannerMime(asset.mimeType) || !name.endsWith(asset.mimeType === 'image/jpeg' ? '.jpg' : '.png')) {
-        return NextResponse.json({ error: 'invalid_banner_asset' }, { status: 400 })
-      }
-      const src = new URL(mediaPath(name), getSiteUrl())
-      if (src.protocol !== 'https:' || src.username || src.password) {
-        return NextResponse.json({ error: 'banner_https_unavailable' }, { status: 503 })
-      }
-      banner = { src: src.href, alt: alt.trim(), link: target }
+    let doc: MailDocument
+    if (body.content !== undefined) {
+      // A document replaces the old fields; both at once would leave it unclear what is sent.
+      if (body.body !== undefined || body.banner !== undefined) return NextResponse.json({ error: 'invalid_document', reason: 'mixed_fields' }, { status: 400 })
+      const parsed = parseMailDocument(body.content)
+      if (!parsed.ok) return NextResponse.json({ error: parsed.error, path: parsed.path, reason: parsed.reason, max: parsed.max }, { status: 400 })
+      if (!documentHasText(parsed.doc)) return NextResponse.json({ error: 'body_required' }, { status: 400 })
+      if (!await verifyMailImages(documentImageAssets(parsed.doc))) return NextResponse.json({ error: 'invalid_image_asset' }, { status: 400 })
+      doc = parsed.doc
+    } else {
+      const legacy = await legacyDocument(body.body, body.banner)
+      if (legacy instanceof NextResponse) return legacy
+      doc = legacy
+    }
+    const assetSrc = mailImageSrc(getSiteUrl())
+    if (documentImageAssets(doc).length && !assetSrc) {
+      return NextResponse.json({ error: 'banner_https_unavailable' }, { status: 503 })
     }
 
     if (body.audience !== undefined && (typeof body.audience !== 'object' || body.audience === null || Array.isArray(body.audience))) {
@@ -129,13 +161,24 @@ export async function POST(request: NextRequest): Promise<Response> {
     if (recipients.length > MAX_RECIPIENTS)
       return NextResponse.json({ error: 'too_many_recipients', max: MAX_RECIPIENTS, eligible: audienceCount?.eligible ?? recipients.length }, { status: 400 })
 
+    // One letter per recipient: personalised text, the recipient's signed unsubscribe link.
+    const baseUrl = getSiteUrl()
+    const letterFor = (recipient: Recipient) => {
+      const vars: Record<string, string> = { first_name: recipient.firstName, last_name: recipient.lastName, email: recipient.email }
+      const unsubUrl = marketingUnsubUrl(recipient.email, baseUrl)
+      return {
+        unsubUrl,
+        subject: renderVars(subject, vars),
+        letter: renderMailDocument(applyDocumentVars(doc, vars), { siteUrl: baseUrl, assetSrc: assetSrc ?? (() => ''), unsubUrl }),
+      }
+    }
+
     let sent = 0
     let failed = 0
     let skipped = 0
     let optedOutSkipped = 0
     let noConsentSkipped = 0
     const failedEmails: string[] = []
-    const baseUrl = getSiteUrl()
 
     // Honour prior opt-outs — never mail an address that unsubscribed (GDPR Art. 7(3)).
     // For an audience these re-check the selection (a change meanwhile still applies).
@@ -145,6 +188,11 @@ export async function POST(request: NextRequest): Promise<Response> {
     // consent or a newsletter sign-up) receive it; the rest are skipped and counted.
     const consented = await getMarketingConsentedSet(recipients.map((r) => r.email))
     const noConsentCount = recipients.filter((r) => !optedOut.has(r.email.toLowerCase()) && !consented.has(r.email.trim().toLowerCase())).length
+    // The final HTML of every letter (personalisation and footer included) must fit the limit;
+    // checked before the send is claimed, so nothing is half sent.
+    const tooLarge = recipients.some((r) => !optedOut.has(r.email.toLowerCase()) && consented.has(r.email.trim().toLowerCase())
+      && htmlByteLength(letterFor(r).letter.html) > MAIL_LIMITS.renderedHtmlBytes)
+    if (tooLarge) return NextResponse.json({ error: 'rendered_too_large', max: MAIL_LIMITS.renderedHtmlBytes }, { status: 400 })
 
     // Audit the send before SMTP (counts only — no addresses, subject or body).
     // A technical retry with the same Idempotency-Key replays the recorded
@@ -207,14 +255,7 @@ export async function POST(request: NextRequest): Promise<Response> {
         continue
       }
 
-      const vars: Record<string, string> = {
-        first_name: recipient.firstName,
-        last_name: recipient.lastName,
-        email: recipient.email,
-      }
-      const unsubUrl = marketingUnsubUrl(recipient.email, baseUrl)
-      const personalSubject = renderVars(subject, vars)
-      const letter = renderBroadcastEmail({ body: renderVars(bodyText, vars), banner, unsubUrl })
+      const { unsubUrl, subject: personalSubject, letter } = letterFor(recipient)
 
       try {
         // Re-checked right before SMTP: a block set while this broadcast runs still applies.

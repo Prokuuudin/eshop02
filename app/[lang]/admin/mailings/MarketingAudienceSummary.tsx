@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { useAdminLocale } from '@/lib/use-admin-locale';
-import type { MarketingAudienceSummaryData } from './segment-model';
+import type { MarketingAudienceSummaryData } from '../customers/segments/segment-model';
 
 /**
  * Promotional email audience at a glance (unique addresses, counted by the same rules as the

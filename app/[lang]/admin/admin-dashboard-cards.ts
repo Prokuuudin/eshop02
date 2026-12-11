@@ -183,18 +183,18 @@ export function getAdminDashboardCards({ t, l, tl }: DashboardCardTranslations):
             linkText: l('Открыть', 'Open', 'Atvērt'),
         },
         {
-            id: 'notifications-broadcast',
-            href: '/admin/notifications/send',
+            id: 'mailings',
+            href: '/admin/mailings',
             adminOnly: true,
             bg: 'bg-primary/5 dark:bg-primary/10',
             border: 'border-l-primary/60',
-            title: l('Рассылка уведомлений', 'Notification Broadcast', 'Paziņojumu izsūtīšana'),
+            title: l('Рассылки', 'Mailings', 'Izsūtnes'),
             description: l(
-                'Отправка уведомлений выбранным пользователям в кабинет, email или оба канала',
-                'Send notifications to selected users via in-cabinet, email, or both channels',
-                'Nosūtiet paziņojumus izvēlētajiem lietotājiem kontā, e-pastā vai abos kanālos'
+                'Рекламные письма подписчикам и уведомления клиентам: получатели, предпросмотр и отправка в одном месте',
+                'Marketing emails to subscribers and notifications to customers: recipients, preview and sending in one place',
+                'Reklāmas e-pasti abonentiem un paziņojumi klientiem: saņēmēji, priekšskatījums un nosūtīšana vienuviet'
             ),
-            linkText: l('Открыть рассылку', 'Open broadcast', 'Atvērt izsūtīšanu'),
+            linkText: l('Открыть рассылки', 'Open mailings', 'Atvērt izsūtnes'),
         },
     ];
 }

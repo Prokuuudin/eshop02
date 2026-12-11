@@ -7,11 +7,15 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SEGMENT_CARD_COLORS, SEGMENT_COLORS, segmentReason, type Segment } from './segment-model';
 import { useCustomerSegmentsPage } from './useCustomerSegmentsPage';
-import { SegmentBroadcastPanel } from './SegmentBroadcastPanel';
+import { useAuthStore } from '@/lib/auth-store';
+import { mailingCapabilities } from '@/lib/mailings/capabilities';
+import { segmentMailingHref } from '../../mailings/mailing-model';
 import StickyTableHead from '@/components/admin/StickyTableHead';
 
 export default function AdminCustomerSegmentsPage(): React.ReactElement {
     const segmentsState = useCustomerSegmentsPage();
+    // A hint only: the centre and its APIs check the rights again on the server.
+    const canMarketingEmail = mailingCapabilities(useAuthStore((state) => state.user)).canMarketingEmail;
     const {
         locale,
         l,
@@ -30,7 +34,6 @@ export default function AdminCustomerSegmentsPage(): React.ReactElement {
         setActiveTab,
         search,
         setSearch,
-        setBResult,
         changeSort,
         sortMark,
         tabs,
@@ -153,7 +156,6 @@ export default function AdminCustomerSegmentsPage(): React.ReactElement {
                                         onClick={() => {
                                             setActiveTab(tab);
                                             setPage(1);
-                                            setBResult(null);
                                         }}
                                         className={`px-3 py-1.5 rounded-md text-sm font-medium border transition-colors ${
                                             activeTab === tab
@@ -180,7 +182,30 @@ export default function AdminCustomerSegmentsPage(): React.ReactElement {
                             />
                         </div>
 
-                        <SegmentBroadcastPanel state={segmentsState} />
+                        {canMarketingEmail && (
+                            <div className="segments-mailing flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
+                                <p className="text-sm text-muted-foreground">
+                                    {activeTab === 'all'
+                                        ? l(
+                                              'Рекламные письма создаются в разделе «Рассылки».',
+                                              'Marketing emails are created in Mailings.',
+                                              'Reklāmas e-pasti tiek veidoti sadaļā «Izsūtnes».'
+                                          )
+                                        : l(
+                                              `Рекламное письмо сегменту «${segmentLabel(activeTab)}» создаётся в разделе «Рассылки».`,
+                                              `A marketing email to the «${segmentLabel(activeTab)}» segment is created in Mailings.`,
+                                              `Reklāmas e-pasts segmentam «${segmentLabel(activeTab)}» tiek veidots sadaļā «Izsūtnes».`
+                                          )}
+                                </p>
+                                <Button asChild size="sm">
+                                    <Link href={segmentMailingHref(activeTab)}>
+                                        {activeTab === 'all'
+                                            ? l('Создать рассылку', 'Create a mailing', 'Izveidot izsūtni')
+                                            : l('Создать рассылку для сегмента', 'Create a mailing for the segment', 'Izveidot izsūtni segmentam')}
+                                    </Link>
+                                </Button>
+                            </div>
+                        )}
 
                         {/* Table */}
                         {Object.values(counts).every((value) => value === 0) ? (

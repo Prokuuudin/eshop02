@@ -12,7 +12,7 @@ import { useAdminLocale } from '@/lib/use-admin-locale';
 import { BROADCAST_BANNER_ACCEPT, BROADCAST_BANNER_ALT_MAX_LENGTH, BROADCAST_BANNER_URL_MAX_LENGTH } from '@/lib/broadcast-banner';
 import { renderBroadcastEmail, renderVars } from '@/lib/mailings/render-email';
 import { BROADCAST_MAX_RECIPIENTS, getSegmentLabel } from '../customers/segments/segment-model';
-import { MarketingAudienceSummary } from '../customers/segments/MarketingAudienceSummary';
+import { MarketingAudienceSummary } from './MarketingAudienceSummary';
 import { EmailPreview } from './EmailPreview';
 import { MAILING_SEGMENTS, type MarketingAudienceChoice, type MarketingSegmentChoice } from './mailing-model';
 import type { MarketingEmailComposerState } from './useMarketingEmailComposer';

@@ -59,3 +59,26 @@ export function parseMailingStart(query: Query, caps: MailingCapabilities): Mail
 
   return { scenario, audience, segment, type, filter }
 }
+
+/** Where the centre is (unprefixed; localize it with the current language). */
+export const MAILINGS_PATH = '/admin/mailings'
+
+/**
+ * The old notification page address (/admin/notifications/send) leads to the centre with the
+ * notification scenario; its presets (type, filter) are kept, other parameters dropped.
+ */
+export function notificationRedirectQuery(query: Query): string {
+  const params = new URLSearchParams({ scenario: 'notification' })
+  for (const key of ['type', 'filter'] as const) {
+    const value = one(query[key])
+    if (value) params.set(key, value)
+  }
+  return params.toString()
+}
+
+/** The Segments page link: a marketing email to the selected segment tab («all» = the default audience). */
+export function segmentMailingHref(tab: MarketingSegmentChoice): string {
+  const params = new URLSearchParams({ scenario: 'marketing' })
+  if (tab !== 'all') params.set('segment', tab)
+  return `${MAILINGS_PATH}?${params.toString()}`
+}

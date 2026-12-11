@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { UNSUBSCRIBE_TEXT, renderBroadcastEmail, renderNotificationEmail, renderVars } from './render-email'
+import { OPEN_LINK_TEXT, UNSUBSCRIBE_TEXT, renderBroadcastEmail, renderNotificationEmail, renderVars } from './render-email'
 
 const unsubUrl = 'https://shop.test/api/newsletter/unsubscribe?email=a%40b.lv&token=signed'
 
@@ -40,16 +40,16 @@ describe('renderNotificationEmail', () => {
   it('has no unsubscribe footer for a non-promo notification', () => {
     const { html, text } = renderNotificationEmail({ title: 'T <1>', message: 'M & N', type: 'info', link: 'https://shop.test/orders', unsubUrl: null })
     expect(html).toContain('<h2>T &lt;1&gt;</h2><p>M &amp; N</p>')
-    expect(html).toContain('<a href="https://shop.test/orders">Open</a>')
+    expect(html).toContain('<a href="https://shop.test/orders">Открыть / Open / Atvērt</a>')
     expect(html).not.toContain('Unsubscribe')
-    expect(text).toBe('T <1>\n\nM & N\n\nhttps://shop.test/orders')
+    expect(text).toBe('T <1>\n\nM & N\n\nОткрыть / Open / Atvērt: https://shop.test/orders')
   })
 
   it('adds the same unsubscribe footer as broadcasts to promo', () => {
     const { html, text } = renderNotificationEmail({ title: 'Sale', message: 'M', type: 'promo', link: null, unsubUrl })
     expect(html).toContain('border-left:4px solid #7c3aed')
     expect(html).toContain('>Отписаться от рекламных писем</a>')
-    expect(html).not.toContain('>Open</a>')
+    expect(html).not.toContain(OPEN_LINK_TEXT)
     expect(text.endsWith(`${UNSUBSCRIBE_TEXT}: ${unsubUrl}`)).toBe(true)
   })
 })

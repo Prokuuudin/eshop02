@@ -8,7 +8,7 @@ import { getBroadcastAudienceCounts, type BroadcastAudienceCount, type Broadcast
 /**
  * Aggregate counts of the promotional email audience for the admin, by unique normalized
  * address. They follow the server's selection rules, not a separate definition:
- * - promo email (admin/notifications/send, promo_email filter): active customer accounts
+ * - promo email (admin/mailings notification scenario, promo_email filter): active customer accounts
  *   (customer role, onboarding finished, no synthetic address) with marketing consent, a valid
  *   address and no opt-out;
  * - broadcast (api/admin/broadcast): every audience counted by lib/admin/broadcast-audience.ts,

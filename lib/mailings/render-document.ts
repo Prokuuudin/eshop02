@@ -3,10 +3,13 @@
  * routes and by the admin preview (through lib/mailings/render-email.ts), so the preview is the
  * letter that is sent. Pure: no I/O, safe in client bundles.
  *
- * Email layout follows common client limits: a 600 px table, inline styles only, absolute https
- * images with width and alt, a table-cell button, no scripts, forms, background images, flex/grid,
- * external CSS or web fonts. Every value from the document is escaped here; the document itself
- * is validated by lib/mailings/document.ts before it reaches this function.
+ * Email layout follows common client limits: a fluid table column of at most 600 px (a fixed
+ * 600 px table inside an Outlook-only conditional comment, since Word-based Outlook ignores
+ * max-width), inline styles only, absolute https images with width and alt, a table-cell button,
+ * no scripts, forms, background images, flex/grid, external CSS or web fonts. Long words and links
+ * wrap, so no content can widen the letter past a narrow screen. Every value from the document is
+ * escaped here; the document itself is validated by lib/mailings/document.ts before it reaches
+ * this function.
  */
 import { escapeHtml } from '@/lib/escape-html'
 import { documentPlainText, type MailBlock, type MailDocument, type MailInline, type MailTextNode } from '@/lib/mailings/document'
@@ -36,6 +39,9 @@ const FONT = 'font-family:Arial,Helvetica,sans-serif'
 const DEFAULT_ACCENT = '#4f46e5'
 const CONTENT_WIDTH = 552
 const SAFE_COLOR = /^#[0-9a-f]{6}$/iu
+const MAX_WIDTH = 600
+// Long words, links and button labels break instead of widening the column.
+const WRAP = 'overflow-wrap:anywhere;word-wrap:break-word;word-break:break-word'
 const SPACER = '<tr><td style="height:16px;font-size:0;line-height:0">&nbsp;</td></tr>'
 
 export function resolveMailLink(link: string, siteUrl: string): string {
@@ -68,7 +74,7 @@ function textNodeHtml(node: MailTextNode, options: RenderOptions, accent: string
 }
 
 const row = (inner: string, padding = '8px 24px'): string =>
-  `<tr><td style="padding:${padding};${FONT};font-size:15px;line-height:1.6;color:#111827">${inner}</td></tr>`
+  `<tr><td style="padding:${padding};${FONT};font-size:15px;line-height:1.6;color:#111827;${WRAP}">${inner}</td></tr>`
 
 function blockHtml(block: MailBlock, options: RenderOptions, accent: string): string {
   if (block.type === 'text') return row(block.content.map((node) => textNodeHtml(node, options, accent)).join(''))
@@ -78,9 +84,9 @@ function blockHtml(block: MailBlock, options: RenderOptions, accent: string): st
   }
   if (block.type === 'button') {
     const align = block.align === 'center' ? 'center' : 'left'
-    const button = `<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="${align}" style="border-collapse:separate"><tr>`
+    const button = `<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="${align}" style="border-collapse:separate;max-width:100%"><tr>`
       + `<td bgcolor="${accent}" style="border-radius:6px;background:${accent}">`
-      + `<a href="${escapeHtml(resolveMailLink(block.link, options.siteUrl))}" style="display:inline-block;padding:12px 24px;${FONT};font-size:15px;font-weight:bold;line-height:1.2;color:#ffffff;text-decoration:none;border-radius:6px">${escapeHtml(block.label)}</a>`
+      + `<a href="${escapeHtml(resolveMailLink(block.link, options.siteUrl))}" style="display:inline-block;padding:12px 24px;${FONT};font-size:15px;font-weight:bold;line-height:1.2;color:#ffffff;text-decoration:none;border-radius:6px;${WRAP}">${escapeHtml(block.label)}</a>`
       + '</td></tr></table>'
     return row(button, '12px 24px')
   }
@@ -91,7 +97,7 @@ function footerHtml(unsubUrl: string | null): string {
   if (!unsubUrl) return SPACER
   const href = escapeHtml(unsubUrl)
   const links = UNSUBSCRIBE_LABELS.map((label) => `<a href="${href}" style="color:#6b7280">${label}</a>`).join(' / ')
-  return `<tr><td style="padding:20px 24px 24px;border-top:1px solid #e5e7eb;${FONT};font-size:12px;line-height:1.5;color:#9ca3af"><p style="margin:0">${links}</p></td></tr>`
+  return `<tr><td style="padding:20px 24px 24px;border-top:1px solid #e5e7eb;${FONT};font-size:12px;line-height:1.5;color:#9ca3af;${WRAP}"><p style="margin:0">${links}</p></td></tr>`
 }
 
 export function renderMailDocument(doc: MailDocument, options: RenderOptions): RenderedEmail {
@@ -103,10 +109,15 @@ export function renderMailDocument(doc: MailDocument, options: RenderOptions): R
   const blocks = doc.blocks.map((block) => blockHtml(block, options, accent)).join('')
   const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
     + `<body style="margin:0;padding:0;background:#f3f4f6">${preheader}`
-    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f4f6"><tr><td align="center" style="padding:24px 12px">'
-    + `<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:100%;background:#ffffff;border-collapse:collapse;${topBar}">`
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#f3f4f6"><tr><td align="center" style="padding:24px 12px">'
+    // Outlook for Windows (Word engine) ignores max-width: it gets a fixed 600 px table instead.
+    + `<!--[if mso]><table role="presentation" width="${MAX_WIDTH}" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td width="${MAX_WIDTH}"><![endif]-->`
+    + `<div style="width:100%;max-width:${MAX_WIDTH}px;margin:0 auto">`
+    + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:${MAX_WIDTH}px;margin:0 auto;table-layout:fixed;background:#ffffff;border-collapse:collapse;${topBar}">`
     + `${SPACER}${blocks}${footerHtml(options.unsubUrl)}`
-    + '</table></td></tr></table></body></html>'
+    + '</table></div>'
+    + '<!--[if mso]></td></tr></table><![endif]-->'
+    + '</td></tr></table></body></html>'
   const text = [
     documentPlainText(doc, (link) => resolveMailLink(link, options.siteUrl)),
     options.unsubUrl ? `${UNSUBSCRIBE_TEXT}: ${options.unsubUrl}` : '',

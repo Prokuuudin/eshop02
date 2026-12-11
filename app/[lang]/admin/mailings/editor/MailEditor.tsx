@@ -10,7 +10,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import { BROADCAST_BANNER_ACCEPT } from '@/lib/broadcast-banner';
 import { MAIL_LIMITS, isMailLink, type MailBlock, type MailDocument } from '@/lib/mailings/document';
-import { blockAllowance, documentTextLength, duplicateBlock, insertBlock, moveBlock, removeBlock, type MailBlockType, type MailDocumentUpdate } from './mail-editor-model';
+import { blockAllowance, createBlockDrag, documentTextLength, duplicateBlock, insertBlock, moveBlock, removeBlock, type MailBlockType, type MailDocumentUpdate } from './mail-editor-model';
 import type { MailImages } from './useMailImages';
 
 // Tiptap runs only in the browser and only on this page.
@@ -192,6 +192,8 @@ export function MailEditor({ doc, onChange, images, disabled, errorBlock }: {
     errorBlock?: number | null;
 }): React.ReactElement {
     const { l } = useAdminLocale();
+    // The handlers read the drag synchronously; the state only styles the dragged block.
+    const [drag] = useState(createBlockDrag);
     const [dragIndex, setDragIndex] = useState<number | null>(null);
     const [dropIndex, setDropIndex] = useState<number | null>(null);
     const setBlocks = (change: (blocks: MailBlock[]) => MailBlock[]) => onChange((current) => ({ ...current, blocks: change(current.blocks) }));
@@ -213,13 +215,13 @@ export function MailEditor({ doc, onChange, images, disabled, errorBlock }: {
                     const highlighted = errorBlock === index;
                     return (
                         <li key={block.id}
-                            onDragOver={(event) => { if (dragIndex !== null) { event.preventDefault(); setDropIndex(index); } }}
+                            onDragOver={(event) => { if (drag.over()) { event.preventDefault(); setDropIndex(index); } }}
                             onDragLeave={() => setDropIndex((current) => (current === index ? null : current))}
                             onDrop={(event) => {
-                                if (dragIndex === null) return;
+                                const move = drag.drop(index);
+                                if (!move) return;
                                 event.preventDefault();
-                                const from = dragIndex;
-                                setBlocks((blocks) => moveBlock(blocks, from, index));
+                                setBlocks((blocks) => moveBlock(blocks, move.from, move.to));
                                 setDragIndex(null);
                                 setDropIndex(null);
                             }}
@@ -228,8 +230,8 @@ export function MailEditor({ doc, onChange, images, disabled, errorBlock }: {
                                 <span draggable={!disabled} role="button" tabIndex={-1}
                                     aria-label={l('Перетащите, чтобы изменить порядок', 'Drag to reorder', 'Velciet, lai mainītu secību')}
                                     title={l('Перетащите, чтобы изменить порядок', 'Drag to reorder', 'Velciet, lai mainītu secību')}
-                                    onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', block.id); setDragIndex(index); }}
-                                    onDragEnd={() => { setDragIndex(null); setDropIndex(null); }}
+                                    onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', block.id); drag.start(index); setDragIndex(index); }}
+                                    onDragEnd={() => { drag.end(); setDragIndex(null); setDropIndex(null); }}
                                     className="cursor-grab rounded p-1 text-muted-foreground hover:bg-muted active:cursor-grabbing">
                                     <GripVertical className="h-4 w-4" />
                                 </span>

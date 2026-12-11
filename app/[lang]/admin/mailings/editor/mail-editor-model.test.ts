@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MAIL_LIMITS, parseMailDocument, type MailBlock, type MailDocument, type MailTextNode } from '@/lib/mailings/document';
 import { renderMailDocument } from '@/lib/mailings/render-document';
 import {
-    blockAllowance, draftHasContent, duplicateBlock, emptyMailDocument, errorBlockIndex, insertBlock, mailErrorMessage, moveBlock, newBlock,
+    blockAllowance, createBlockDrag, draftHasContent, duplicateBlock, emptyMailDocument, errorBlockIndex, insertBlock, mailErrorMessage, moveBlock, newBlock,
     previewMailHtml, removeBlock, textNodesToTiptap, tiptapToTextNodes, validateForSend, type TiptapNode,
 } from './mail-editor-model';
 
@@ -119,6 +119,33 @@ describe('block operations', () => {
         expect((duplicated[1] as Extract<MailBlock, { type: 'text' }>).content).not.toBe((blocks[0] as Extract<MailBlock, { type: 'text' }>).content);
         expect(removeBlock(blocks, 1).map((b) => b.id)).toEqual(['a', 'c']);
         expect(insertBlock(blocks, 'image', 1, 'i')).toEqual([blocks[0], { id: 'i', type: 'image', asset: '', alt: '' }, blocks[1], blocks[2]]);
+    });
+
+    it('drag: the first dragover after dragstart allows the drop; moves down and up', () => {
+        const drag = createBlockDrag();
+        expect(drag.over()).toBe(false);
+        drag.start(0);
+        expect(drag.over()).toBe(true); // synchronously, before any re-render
+        const down = drag.drop(2);
+        expect(down).toEqual({ from: 0, to: 2 });
+        expect(moveBlock(blocks, down!.from, down!.to).map((b) => b.id)).toEqual(['b', 'c', 'a']);
+        expect(drag.over()).toBe(false);
+        drag.end();
+        drag.start(2);
+        const up = drag.drop(0);
+        expect(moveBlock(blocks, up!.from, up!.to).map((b) => b.id)).toEqual(['c', 'a', 'b']);
+    });
+
+    it('drag: a cancelled drag resets, and a drop without a drag does nothing', () => {
+        const drag = createBlockDrag();
+        expect(drag.drop(1)).toBeNull();
+        drag.start(1);
+        drag.end(); // Escape or released outside the list
+        expect(drag.over()).toBe(false);
+        expect(drag.drop(0)).toBeNull();
+        drag.start(1);
+        const same = drag.drop(1);
+        expect(moveBlock(blocks, same!.from, same!.to)).toBe(blocks);
     });
 
     it('new block ids pass the schema', () => {

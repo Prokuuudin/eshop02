@@ -65,9 +65,9 @@ const articles: KnowledgeArticle[] = [
     },
     {
         icon: '📧',
-        title: 'Рассылка по сегментам',
+        title: 'Сегменты клиентов',
         description:
-            'Отправьте письмо нужной группе клиентов прямо из раздела сегментов. Переменные {first_name}, {last_name}, {email} подставляются персонально. Вкладка «Превью» покажет как письмо будет выглядеть до отправки.',
+            'Группы клиентов по заказам и выручке: VIP, постоянные, новые, неактивные. Кнопка «Создать рассылку для сегмента» открывает раздел «Рассылки» с уже выбранным сегментом.',
         href: '/admin/customers/segments',
         linkLabel: 'Открыть сегменты',
     },
@@ -137,11 +137,11 @@ const articles: KnowledgeArticle[] = [
     },
     {
         icon: '🔔',
-        title: 'Рассылка уведомлений',
+        title: 'Рассылки',
         description:
-            'Отправка уведомлений выбранным пользователям. Три канала: «В кабинете» (появляется при следующем входе), «Email» (на адрес из профиля), «Оба канала» сразу. Поиск получателей по имени или email — можно выбрать одного или сразу всех. Поддерживаются типы: info, success, warning, promo. Можно добавить ссылку — клиент попадёт прямо в нужный раздел.',
-        href: '/admin/notifications/send',
-        linkLabel: 'Открыть рассылку',
+            'Единое место ручных рассылок (Маркетинг → Рассылки). «Рекламное письмо» — подписчикам с согласием, в том числе без аккаунта: вся аудитория, сегмент или выбранные адреса, переменные {first_name}, {last_name}, {email} и баннер. «Уведомление клиентам» — в кабинет и/или на email по настройкам клиента; выбор канала только сужает доставку. Перед отправкой проверьте число получателей и предпросмотр.',
+        href: '/admin/mailings',
+        linkLabel: 'Открыть рассылки',
     },
     {
         icon: '📇',
@@ -280,8 +280,8 @@ const articlesEn: ArticleTranslation[] = [
         'Open discounts',
     ],
     [
-        'Segment campaigns',
-        'Email a selected customer segment with personalized variables and preview the message before sending.',
+        'Customer segments',
+        'Customer groups by orders and revenue: VIP, regular, new, inactive. «Create a mailing for the segment» opens Mailings with the segment already selected.',
         'Open segments',
     ],
     [
@@ -325,9 +325,9 @@ const articlesEn: ArticleTranslation[] = [
         'Open backup',
     ],
     [
-        'Notification campaign',
-        'Send in-app or email notifications to one or many users, with a type and optional destination link.',
-        'Open notifications',
+        'Mailings',
+        'The one place for manual mailings (Marketing → Mailings). «Marketing email» goes to subscribers with consent, including those without an account: the whole audience, a segment or picked addresses, with variables and a banner. «Customer notification» goes to the account and/or email by each customer\'s settings; the channel choice only narrows delivery. Check the recipient count and preview before sending.',
+        'Open mailings',
     ],
     [
         'Customer cards',
@@ -428,8 +428,8 @@ const articlesLv: ArticleTranslation[] = [
         'Atvērt atlaides',
     ],
     [
-        'Segmentu kampaņas',
-        'Nosūtiet personalizētu e-pastu izvēlētam klientu segmentam un pirms nosūtīšanas apskatiet priekšskatījumu.',
+        'Klientu segmenti',
+        'Klientu grupas pēc pasūtījumiem un ieņēmumiem: VIP, pastāvīgie, jaunie, neaktīvie. «Izveidot izsūtni segmentam» atver sadaļu «Izsūtnes» ar jau izvēlētu segmentu.',
         'Atvērt segmentus',
     ],
     [
@@ -473,9 +473,9 @@ const articlesLv: ArticleTranslation[] = [
         'Atvērt rezerves kopijas',
     ],
     [
-        'Paziņojumu kampaņa',
-        'Nosūtiet paziņojumus lietotnē vai e-pastā vienam vai vairākiem lietotājiem un pievienojiet mērķa saiti.',
-        'Atvērt paziņojumus',
+        'Izsūtnes',
+        'Vienota vieta manuālām izsūtnēm (Mārketings → Izsūtnes). «Reklāmas e-pasts» — abonentiem ar piekrišanu, arī bez konta: visa auditorija, segments vai izvēlētas adreses, ar mainīgajiem un baneri. «Paziņojums klientiem» — kontā un/vai e-pastā pēc klienta iestatījumiem; kanāla izvēle tikai sašaurina piegādi. Pirms nosūtīšanas pārbaudiet saņēmēju skaitu un priekšskatījumu.',
+        'Atvērt izsūtnes',
     ],
     [
         'Klientu kartes',

@@ -103,9 +103,9 @@ const steps: OnboardingStep[] = [
         id: 18,
         group: 'week1',
         icon: '🔔',
-        text: 'Изучите выбор получателей и каналов уведомлений. Тестовое уведомление отправляйте только себе через канал «В кабинете»',
-        href: '/admin/notifications/send',
-        linkLabel: 'Рассылка',
+        text: 'Изучите раздел «Рассылки»: выбор получателей, каналы уведомлений и предпросмотр. Тестовое уведомление отправляйте только себе, канал «Только личный кабинет»',
+        href: '/admin/mailings?scenario=notification',
+        linkLabel: 'Рассылки',
     },
 
     // Первый месяц
@@ -262,8 +262,8 @@ const stepsEn = toStepTranslations([
         'Email templates',
     ],
     [
-        'Review notification recipients and channels. Send test notifications only to yourself through the in-app channel',
-        'Notifications',
+        'Explore Mailings: recipient selection, notification channels and preview. Send test notifications only to yourself, channel «Account only»',
+        'Mailings',
     ],
     [
         'Process real orders according to procedure: verify payment and delivery before changing status and use bulk actions only for matching orders',
@@ -362,8 +362,8 @@ const stepsLv = toStepTranslations([
         'E-pasta veidnes',
     ],
     [
-        'Izpētiet paziņojumu saņēmējus un kanālus. Testa paziņojumu sūtiet tikai sev lietotnes kanālā',
-        'Paziņojumi',
+        'Izpētiet sadaļu «Izsūtnes»: saņēmēju izvēli, paziņojumu kanālus un priekšskatījumu. Testa paziņojumu sūtiet tikai sev, kanāls «Tikai konts»',
+        'Izsūtnes',
     ],
     [
         'Apstrādājiet pasūtījumus pēc noteiktās kārtības: pirms statusa maiņas pārbaudiet apmaksu un piegādi un grupveida darbības lietojiet tikai vienādai atlasei',

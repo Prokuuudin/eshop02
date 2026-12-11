@@ -14,9 +14,9 @@ export type BroadcastResult = { sent: number; failed: number; failedEmails: stri
  * Broadcast audience: a list of everyone with a marketing basis (the default), addresses picked
  * by hand from that list, subscribers without an account, or the selected segment tab.
  */
-export type BroadcastAudienceChoice = 'marketing_all' | 'manual' | 'subscribers_no_account' | 'segment';
+type BroadcastAudienceChoice = 'marketing_all' | 'manual' | 'subscribers_no_account' | 'segment';
 /** An eligible recipient of «all subscribers», for picking by hand (api/admin/broadcast/recipients). */
-export type BroadcastRecipientOption = { email: string; firstName: string; lastName: string; hasAccount: boolean };
+type BroadcastRecipientOption = { email: string; firstName: string; lastName: string; hasAccount: boolean };
 export type BroadcastRecipientList = { recipients: BroadcastRecipientOption[]; eligible: number; truncated: boolean; max: number };
 /** The broadcast limit (api/admin/broadcast): a larger audience or selection is refused, never cut. */
 export const BROADCAST_MAX_RECIPIENTS = 500;
@@ -61,10 +61,6 @@ export const EMPTY_ANALYTICS: SegmentAnalytics = {
     becameInactive: 0,
     comparisonDays: 30,
 };
-
-export function renderPreview(text: string, vars: Record<string, string>): string {
-    return text.replace(/\{(\w+)\}/g, (_, key) => vars[key] ?? `{${key}}`);
-}
 
 export function getSegmentLabel(segment: Segment | 'all', l: Localize): string {
     if (segment === 'all') return l('Все', 'All', 'Visi');

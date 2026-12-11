@@ -17,6 +17,13 @@ export const UNSUBSCRIBE_LABELS = [
 ] as const
 export const UNSUBSCRIBE_TEXT = UNSUBSCRIBE_LABELS.join(' / ')
 
+/**
+ * Label of the link in a notification email. The send has no per-recipient language, so it is
+ * written in all three, like the unsubscribe footer.
+ */
+export const OPEN_LINK_LABELS = ['Открыть', 'Open', 'Atvērt'] as const
+export const OPEN_LINK_TEXT = OPEN_LINK_LABELS.join(' / ')
+
 export type RenderedEmail = { html: string; text: string }
 export type EmailBanner = { src: string; alt: string; link: string }
 
@@ -79,8 +86,8 @@ export function renderNotificationEmail(input: {
 }): RenderedEmail {
   const accent = NOTIFICATION_ACCENT[input.type]
   const card = `<div style="border-left:4px solid ${accent};padding:16px 20px;background:#f9fafb;border-radius:0 8px 8px 0;margin-bottom:16px"><h2>${escapeHtml(input.title)}</h2><p>${escapeHtml(input.message)}</p></div>`
-  const open = input.link ? `<a href="${escapeHtml(input.link)}">Open</a>` : ''
+  const open = input.link ? `<a href="${escapeHtml(input.link)}">${OPEN_LINK_TEXT}</a>` : ''
   const html = shell(`${card}${open}${footerHtml(input.unsubUrl)}`)
-  const text = joinText([input.title, input.message, input.link ?? '', footerText(input.unsubUrl)])
+  const text = joinText([input.title, input.message, input.link ? `${OPEN_LINK_TEXT}: ${input.link}` : '', footerText(input.unsubUrl)])
   return { html, text }
 }

@@ -25,10 +25,11 @@ function expectEmailSafe(html: string): void {
     expect(image).toContain('border:0')
   }
   for (const [, href] of html.matchAll(/\shref="([^"]*)"/gu)) expect(href).toMatch(/^https:\/\//u)
-  // Layout tables are marked as presentation; the content column is 600 px and shrinks on mobile.
+  // Layout tables are marked as presentation; the column is fluid up to 600 px (fixed 600 px only for Outlook).
   for (const [table] of html.matchAll(/<table\b[^>]*>/gu)) expect(table).toContain('role="presentation"')
-  expect(html).toContain('width="600"')
-  expect(html).toContain('max-width:100%')
+  expect(html).toContain('max-width:600px')
+  expect(html).not.toMatch(/(^|[;"\s])width:\s*600px/u)
+  expect(html).toContain('<!--[if mso]><table role="presentation" width="600"')
   expect(htmlByteLength(html)).toBeLessThanOrEqual(MAIL_LIMITS.renderedHtmlBytes)
 }
 
@@ -105,6 +106,37 @@ describe('renderMailDocument', () => {
 
   it('respects common email client limits', () => {
     expectEmailSafe(html)
+  })
+
+  it('is fluid up to 600 px, with a fixed 600 px table only inside the Outlook conditional', () => {
+    const open = '<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td width="600"><![endif]-->'
+    const close = '<!--[if mso]></td></tr></table><![endif]-->'
+    const column = '<div style="width:100%;max-width:600px;margin:0 auto"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;margin:0 auto;table-layout:fixed;'
+    expect(html.indexOf(open)).toBeGreaterThan(0)
+    expect(html.indexOf(column)).toBe(html.indexOf(open) + open.length)
+    expect(html.indexOf(close)).toBeGreaterThan(html.lastIndexOf('token=signed'))
+    // The only fixed 600 px width is the Outlook one; nothing else pins the column.
+    expect(html.replace(open, '').replace(close, '')).not.toContain('600"')
+  })
+
+  it('wraps long words, links and button labels instead of widening the letter', () => {
+    const long = 'x'.repeat(300)
+    const out = renderMailDocument({ version: 1, blocks: [
+      { id: 't', type: 'text', content: [{ type: 'paragraph', children: [{ text: long, link: `https://partner.example/${long}` }] }] },
+      { id: 'b', type: 'button', label: long.slice(0, 80), link: '/go', align: 'center' },
+    ] }, options).html
+    const wrap = 'overflow-wrap:anywhere;word-wrap:break-word;word-break:break-word'
+    for (const [cell] of out.matchAll(/<td style="padding:[^"]*"/gu)) expect(cell).toContain(wrap)
+    expect(out).toMatch(new RegExp(`<a href="https://shop\\.test/go" style="[^"]*${wrap}">`, 'u'))
+    expect(out).toContain('align="center" style="border-collapse:separate;max-width:100%"')
+  })
+
+  it('scales images to the column and keeps their proportions', () => {
+    for (const [image] of html.matchAll(/<img\b[^>]*>/gu)) {
+      expect(image).toContain('width="552"')
+      expect(image).toContain('width:100%;max-width:100%;height:auto')
+      expect(image).not.toMatch(/\sheight="/u)
+    }
   })
 })
 

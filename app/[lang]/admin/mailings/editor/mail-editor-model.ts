@@ -43,6 +43,36 @@ export function moveBlock(blocks: MailBlock[], from: number, to: number): MailBl
     return next;
 }
 
+/**
+ * Index of the block being dragged, read synchronously by the dragover/drop handlers. React state
+ * is not enough: the first dragover can fire before the re-render after dragstart, and a drop
+ * target that does not cancel dragover never receives the drop.
+ */
+export type BlockDrag = {
+    start(index: number): void;
+    /** True while a block is dragged: the handler must call preventDefault to allow the drop. */
+    over(): boolean;
+    /** The move to apply, or null without an active drag; ends the drag. */
+    drop(to: number): { from: number; to: number } | null;
+    /** dragend: after a drop or a cancelled drag (Escape, released outside). */
+    end(): void;
+};
+
+export function createBlockDrag(): BlockDrag {
+    let index: number | null = null;
+    return {
+        start(next) { index = next; },
+        over() { return index !== null; },
+        drop(to) {
+            if (index === null) return null;
+            const from = index;
+            index = null;
+            return { from, to };
+        },
+        end() { index = null; },
+    };
+}
+
 export function duplicateBlock(blocks: MailBlock[], index: number, id = newBlockId()): MailBlock[] {
     if (!blocks[index]) return blocks;
     const copy = { ...structuredClone(blocks[index]), id };

@@ -3,6 +3,10 @@
 import { useEffect, useState } from 'react';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import {
+    BROADCAST_BANNER_MAX_BYTES, broadcastBannerLink, broadcastBannerMime, isBroadcastBannerName,
+    type BroadcastBanner,
+} from '@/lib/broadcast-banner';
+import {
     BROADCAST_MAX_RECIPIENTS, EMPTY_ANALYTICS, getSegmentDescription, getSegmentLabel,
     type BroadcastAudienceChoice, type BroadcastRecipientList, type BroadcastResult, type CustomerRow,
     type MarketingAudienceSummaryData, type CustomerSort, type FilterTab,
@@ -18,11 +22,7 @@ function useCustomerSegmentsPageState() {
         last_name: l('Петров', 'Smith', 'Bērziņš'),
         email: 'customer@example.com',
     };
-    const unsubscribeText = l(
-        'Чтобы отписаться от рассылки, ответьте на это письмо с пометкой «Отписаться».',
-        'To unsubscribe, reply to this email with “Unsubscribe”.',
-        'Lai atteiktos no jaunumiem, atbildiet uz šo e-pastu ar norādi “Atteikt”.'
-    );
+    const unsubscribeText = 'Отписаться от рассылки / Unsubscribe / Atteikties no jaunumiem';
     const [customers, setCustomers] = useState<CustomerRow[]>([]);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
@@ -48,6 +48,10 @@ function useCustomerSegmentsPageState() {
     const [bSubject, setBSubject] = useState('');
     const [bBody, setBBody] = useState('');
     const [bTab, setBTab] = useState<'edit' | 'preview'>('edit');
+    const [bBanner, setBBanner] = useState<BroadcastBanner | null>(null);
+    const [bannerUploading, setBannerUploading] = useState(false);
+    const [bannerError, setBannerError] = useState<'size' | 'format' | 'upload' | null>(null);
+    const [mobilePreview, setMobilePreview] = useState(false);
     const [bSending, setBSending] = useState(false);
     const [bResult, setBResult] = useState<BroadcastResult | null>(null);
     // A marketing broadcast goes to everyone with a marketing basis unless the admin narrows it.
@@ -181,8 +185,49 @@ function useCustomerSegmentsPageState() {
 
     const tabs: FilterTab[] = ['all', 'vip', 'regular', 'new', 'inactive'];
 
+    const uploadBanner = async (file: File) => {
+        setBannerError(null);
+        if (file.size > BROADCAST_BANNER_MAX_BYTES) {
+            setBannerError('size');
+            return;
+        }
+        if (!broadcastBannerMime(file.type) || !file.size) {
+            setBannerError('format');
+            return;
+        }
+        setBannerUploading(true);
+        try {
+            const form = new FormData();
+            form.append('file', file);
+            form.append('purpose', 'broadcast-banner');
+            const response = await fetch('/api/admin/content/upload', { method: 'POST', body: form });
+            const result = await response.json();
+            if (!response.ok || typeof result.name !== 'string' || !isBroadcastBannerName(result.name)) {
+                setBannerError(result.error === 'unsupported_file_type' ? 'format' : 'upload');
+                return;
+            }
+            selectBanner(result.name);
+        } catch {
+            setBannerError('upload');
+        } finally {
+            setBannerUploading(false);
+        }
+    };
+
+    const selectBanner = (name: string) => {
+        setBBanner((previous) => ({ name, alt: previous?.alt ?? '', link: previous?.link ?? '' }));
+        setBannerError(null);
+    };
+
+    const removeBanner = () => {
+        setBBanner(null);
+        setBannerError(null);
+    };
+    const bannerLink = bBanner ? broadcastBannerLink(bBanner.link) : '';
+    const bannerReady = !bannerUploading && (!bBanner || (!!bBanner.alt.trim() && bannerLink !== null));
+
     const sendBroadcast = async () => {
-        if (!bSubject.trim() || !bBody.trim()) return;
+        if (!bSubject.trim() || !bBody.trim() || !bannerReady) return;
 
         setBSending(true);
         setBResult(null);
@@ -199,6 +244,7 @@ function useCustomerSegmentsPageState() {
                           : { list: bAudience },
                     subject: bSubject,
                     body: bBody,
+                    ...(bBanner ? { banner: bBanner } : {}),
                 }),
             });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -226,6 +272,7 @@ function useCustomerSegmentsPageState() {
 
     const canSend =
         !bSending &&
+        bannerReady &&
         !!bSubject.trim() &&
         !!bBody.trim() &&
         broadcastCountReady &&
@@ -274,6 +321,16 @@ function useCustomerSegmentsPageState() {
         setBBody,
         bTab,
         setBTab,
+        bBanner,
+        setBBanner,
+        bannerUploading,
+        bannerError,
+        bannerLink,
+        uploadBanner,
+        selectBanner,
+        removeBanner,
+        mobilePreview,
+        setMobilePreview,
         bSending,
         setBSending,
         bResult,

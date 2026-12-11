@@ -40,6 +40,9 @@ export async function POST(request: NextRequest): Promise<Response> {
     if (result === 'not_found') {
       return NextResponse.json({ error: 'not_found' }, { status: 404 })
     }
+    if (result === 'protected') {
+      return NextResponse.json({ error: 'protected_media' }, { status: 409 })
+    }
 
     return NextResponse.json({ ok: true, path: mediaPath(name) })
   } catch {

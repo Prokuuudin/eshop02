@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextRequest, NextResponse } from 'next/server'
+import sharp from 'sharp'
+import { BROADCAST_BANNER_MAX_BYTES, isBroadcastBannerName } from '@/lib/broadcast-banner'
 
 const { mediaCreateMock, requireAdminMock } = vi.hoisted(() => ({
   mediaCreateMock: vi.fn(),
@@ -19,9 +21,10 @@ import { POST } from './route'
 
 const ADMIN_USER = { id: 'admin-1', email: 'admin@test.com', platformRole: 'admin' }
 
-function makeRequest(file: File | null): NextRequest {
+function makeRequest(file: File | null, purpose?: string): NextRequest {
   const fd = new FormData()
   if (file) fd.set('file', file)
+  if (purpose) fd.set('purpose', purpose)
   return new NextRequest('http://localhost/api/admin/content/upload', {
     method: 'POST',
     body: fd,
@@ -35,8 +38,42 @@ const MP4_BYTES = new Uint8Array([0, 0, 0, 16, 0x66, 0x74, 0x79, 0x70, 0x69, 0x7
 const WEBM_BYTES = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x87, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d])
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  vi.resetAllMocks()
   requireAdminMock.mockResolvedValue(ADMIN_USER)
+})
+
+describe('broadcast banner upload', () => {
+  it.each(['jpeg', 'png'] as const)('stores a valid %s with a unique, protected name', async (format) => {
+    const bytes = await sharp({ create: { width: 4, height: 2, channels: 3, background: '#edc' } })
+      .toFormat(format).toBuffer()
+    const file = new File([new Uint8Array(bytes)], 'photo', { type: `image/${format}` })
+    const responses = await Promise.all([
+      POST(makeRequest(file, 'broadcast-banner')),
+      POST(makeRequest(file, 'broadcast-banner')),
+    ])
+    expect(responses.map((response) => response.status)).toEqual([200, 200])
+    const [first, second] = await Promise.all(responses.map((response) => response.json()))
+    expect(isBroadcastBannerName(first.name)).toBe(true)
+    expect(isBroadcastBannerName(second.name)).toBe(true)
+    expect(first.name).not.toBe(second.name)
+    expect(first.path).toBe(`/api/media/${first.name}`)
+    expect(mediaCreateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ name: first.name, mimeType: `image/${format}`, size: bytes.length }),
+      expect.objectContaining({ actor: ADMIN_USER }),
+    )
+  })
+
+  it.each([
+    ['image/png', PNG_BYTES, 'unsupported_file_type'],
+    ['image/jpeg', MP4_BYTES, 'unsupported_file_type'],
+    ['video/mp4', MP4_BYTES, 'unsupported_file_type'],
+    ['image/png', new Uint8Array(BROADCAST_BANNER_MAX_BYTES + 1), 'file_too_large'],
+  ] as const)('rejects invalid %s content before storage (%s)', async (mime, bytes, error) => {
+    const response = await POST(makeRequest(new File([bytes], 'file', { type: mime }), 'broadcast-banner'))
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error })
+    expect(mediaCreateMock).not.toHaveBeenCalled()
+  })
 })
 
 describe('POST /api/admin/content/upload', () => {

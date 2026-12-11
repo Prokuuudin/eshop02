@@ -47,6 +47,7 @@ type SendEmailOptions = {
   /** Absolute URL that unsubscribes the recipient. Adds RFC 8058 one-click headers
    *  so mail clients can surface a native "Unsubscribe" control for marketing mail. */
   listUnsubscribeUrl?: string
+  text?: string
   correlationId?: string
   attachments?: Array<{ filename: string; content: Buffer; contentType: string }>
 }
@@ -79,7 +80,7 @@ export async function sendEmail(
     to,
     subject,
     html,
-    text: htmlToText(html),
+    text: options.text ?? htmlToText(html),
     headers: Object.keys(headers).length ? headers : undefined,
     attachments: options.attachments?.length ? options.attachments : undefined,
   }

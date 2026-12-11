@@ -245,7 +245,14 @@ export function validateForSend(subject: string, doc: MailDocument): MailHint | 
  * here instead of being rendered: images not chosen, links that are not https or a shop path.
  * Returns null while there is nothing to show.
  */
-export function previewMailHtml(doc: MailDocument, vars: Record<string, string>, siteUrl: string): string | null {
+export function previewMailHtml(
+    doc: MailDocument,
+    vars: Record<string, string>,
+    siteUrl: string,
+    // As the send renders it: the type colour of a notification, and the unsubscribe footer of a
+    // marketing letter (a service notification has none). Default: a broadcast.
+    options: { accent?: string; unsubscribe?: boolean } = {},
+): string | null {
     const safeInlines = (list: MailInline[]): MailInline[] => list.map(({ link, ...rest }) => (link && isMailLink(link) ? { ...rest, link } : rest));
     const blocks = doc.blocks.flatMap((b): MailBlock[] => {
         if (b.type === 'image') {
@@ -263,7 +270,12 @@ export function previewMailHtml(doc: MailDocument, vars: Record<string, string>,
     });
     const shown: MailDocument = { ...doc, blocks };
     if (!documentHasText(shown) && !blocks.some((b) => b.type === 'image')) return null;
-    return renderMailDocument(applyDocumentVars(shown, vars), { siteUrl, assetSrc: (asset) => `/api/media/${asset}`, unsubUrl: '#' }).html;
+    return renderMailDocument(applyDocumentVars(shown, vars), {
+        siteUrl,
+        assetSrc: (asset) => `/api/media/${asset}`,
+        unsubUrl: options.unsubscribe === false ? null : '#',
+        accent: options.accent,
+    }).html;
 }
 
 type Translate = (ru: string, en: string, lv: string) => string;
@@ -286,10 +298,26 @@ export function mailErrorMessage(error: { error?: string; path?: string; reason?
         case 'document_too_large': return l('Письмо слишком большое (больше 64 КБ данных). Сократите текст или число блоков.', 'The letter is too large (over 64 KB of data). Shorten the text or remove blocks.', 'Vēstule ir pārāk liela (vairāk nekā 64 KB datu). Saīsiniet tekstu vai noņemiet blokus.');
         case 'rendered_too_large': return l('Готовое письмо больше 90 КБ (почтовые программы его обрежут). Сократите текст или число блоков.', 'The finished letter exceeds 90 KB (mail programs would cut it). Shorten the text or remove blocks.', 'Gatavā vēstule pārsniedz 90 KB (pasta programmas to apgrieztu). Saīsiniet tekstu vai noņemiet blokus.');
         case 'invalid_image_asset': return l('Одно из изображений недоступно. Выберите его заново из медиатеки.', 'One of the images is not available. Choose it again from the library.', 'Viens no attēliem nav pieejams. Izvēlieties to vēlreiz no bibliotēkas.');
-        case 'banner_https_unavailable': return l('Изображения сейчас нельзя отправить: адрес сайта не https.', 'Images cannot be sent now: the site address is not https.', 'Attēlus pašlaik nevar nosūtīt: vietnes adrese nav https.');
+        case 'banner_https_unavailable':
+        case 'image_https_unavailable': return l('Изображения сейчас нельзя отправить: адрес сайта не https.', 'Images cannot be sent now: the site address is not https.', 'Attēlus pašlaik nevar nosūtīt: vietnes adrese nav https.');
         case 'unsubscribe_unavailable': return l('Отправка недоступна: не настроена ссылка отписки.', 'Sending is unavailable: the unsubscribe link is not configured.', 'Sūtīšana nav pieejama: nav iestatīta atteikšanās saite.');
         case 'no_recipients': return l('Нет получателей, которым можно отправить это письмо.', 'No recipient may receive this letter.', 'Nav saņēmēju, kuriem drīkst sūtīt šo vēstuli.');
         case 'too_many_recipients': return l(`Больше ${error.max ?? 500} получателей. Выберите более узкую аудиторию.`, `More than ${error.max ?? 500} recipients. Select a narrower audience.`, `Vairāk nekā ${error.max ?? 500} saņēmēju. Izvēlieties šaurāku auditoriju.`);
+        // notifications/send: the account card and attachments.
+        case 'title_required': return l('Введите заголовок для личного кабинета.', 'Enter the account title.', 'Ievadiet virsrakstu kontam.');
+        case 'title_too_long': return l(`Заголовок для кабинета длиннее ${error.max ?? 150} символов.`, `The account title is longer than ${error.max ?? 150} characters.`, `Konta virsraksts ir garāks par ${error.max ?? 150} rakstzīmēm.`);
+        case 'message_required': return l('Введите текст для личного кабинета.', 'Enter the account text.', 'Ievadiet tekstu kontam.');
+        case 'message_too_long': return l(`Текст для кабинета длиннее ${error.max ?? 5000} символов.`, `The account text is longer than ${error.max ?? 5000} characters.`, `Konta teksts ir garāks par ${error.max ?? 5000} rakstzīmēm.`);
+        case 'card_variables': return l('В тексте для кабинета переменные не подставляются: уберите {first_name}, {last_name}, {email}.', 'Variables are not filled in the account text: remove {first_name}, {last_name}, {email}.', 'Konta tekstā mainīgie netiek aizstāti: noņemiet {first_name}, {last_name}, {email}.');
+        case 'invalid_link': return l('Ссылка для кабинета — только внутренний путь, начинающийся с / (например /lv/catalog).', 'The account link must be an internal path beginning with / (for example /lv/catalog).', 'Konta saitei jābūt iekšējam ceļam, kas sākas ar / (piemēram /lv/catalog).');
+        case 'invalid_app_image': return l('Изображение для кабинета недоступно. Выберите его заново.', 'The account image is not available. Choose it again.', 'Konta attēls nav pieejams. Izvēlieties to vēlreiz.');
+        case 'invalid_attachments':
+        case 'asset_not_found': return l('Вложение недоступно. Удалите его и загрузите заново (не больше 3 файлов).', 'An attachment is not available. Remove it and upload it again (at most 3 files).', 'Pielikums nav pieejams. Noņemiet to un augšupielādējiet vēlreiz (ne vairāk kā 3 faili).');
+        case 'attachments_too_large': return l('Вложения больше 20 МБ вместе.', 'The attachments exceed 20 MB together.', 'Pielikumi kopā pārsniedz 20 MB.');
+        case 'channel_empty': return l('Выбранным получателям по этому каналу ничего не будет доставлено.', 'Nothing will be delivered to the selected recipients through this channel.', 'Izvēlētajiem saņēmējiem pa šo kanālu nekas netiks piegādāts.');
+        case 'service_confirm': return l('Подтвердите, что это служебное сообщение, а не реклама.', 'Confirm that this is a service message, not advertising.', 'Apstipriniet, ka šī ir servisa ziņa, nevis reklāma.');
+        case 'forbidden':
+        case 'unauthorized': return l('Нет прав на эту отправку.', 'You have no permission for this send.', 'Jums nav tiesību uz šo sūtīšanu.');
         case 'in_progress': return l('Эта рассылка уже выполняется.', 'This mailing is already being sent.', 'Šī izsūtne jau tiek sūtīta.');
         // The request may have been processed: part of the letters may already be sent.
         case 'network':

@@ -1,37 +1,38 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { MailDocument } from '@/lib/mailings/document';
+import { useEffect, useRef, useState } from 'react';
 import {
     BROADCAST_MAX_RECIPIENTS,
     type BroadcastRecipientList, type BroadcastResult, type MarketingAudienceSummaryData,
 } from '../customers/segments/segment-model';
-import type { MarketingAudienceChoice, MarketingSegmentChoice } from './mailing-model';
-import { draftHasContent, emptyMailDocument, validateForSend, type MailDocumentUpdate, type MailHint } from './editor/mail-editor-model';
-import { useMailImages } from './editor/useMailImages';
+import type { MarketingAudienceChoice, MarketingSegmentChoice, PromoFilter } from './mailing-model';
+import type { MailHint } from './editor/mail-editor-model';
+import { useMailDraft } from './editor/useMailDraft';
+import { useAccountSend } from './useAccountSend';
 
-type ComposerStart = { audience: MarketingAudienceChoice; segment: MarketingSegmentChoice };
+type ComposerStart = { audience: MarketingAudienceChoice; segment: MarketingSegmentChoice; promoFilter: PromoFilter };
 /** A refusal of the send (server response or a check before it), shown as a message. */
 export type MailSendError = MailHint;
 
 /**
- * State of the «Рекламное письмо» scenario. Same requests and rules as before:
- * /api/admin/marketing-audience for counts, /api/admin/broadcast/recipients for picking by hand,
- * /api/admin/broadcast (with an Idempotency-Key per click) for the send. The content is a
- * MailDocument (stage 3b), sent as `content`; the server validates and renders it again.
+ * State of «Рекламная рассылка». The audience decides the existing mechanism (Р2), the
+ * administrator does not choose it: the broadcast audiences go to /api/admin/broadcast (email
+ * only, an Idempotency-Key per click; counts from /api/admin/marketing-audience, picking by hand
+ * from /api/admin/broadcast/recipients), «клиенты с аккаунтом» to /api/admin/notifications/send
+ * with type promo (email and/or the account, attachments). One send uses one mechanism.
  */
-function useMarketingEmailComposerState(start: ComposerStart) {
-    const [subject, setSubjectState] = useState('');
-    const [doc, setDocState] = useState<MailDocument>(emptyMailDocument);
-    // The draft last sent successfully (subject + content), so leaving after a send does not ask.
-    const [sentDraft, setSentDraft] = useState<string | null>(null);
-    const [sendError, setSendError] = useState<MailSendError | null>(null);
-    const images = useMailImages();
+function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail: boolean) {
+    const draft = useMailDraft();
+    const [audience, setAudience] = useState<MarketingAudienceChoice>(start.audience);
+    const viaAccounts = audience === 'accounts';
+    const account = useAccountSend({ type: 'promo', draft, initialFilter: start.promoFilter, active: viaAccounts });
+
+    // A refusal is shown while the content it was about is unchanged.
+    const [sendError, setSendError] = useState<{ hint: MailSendError; key: string } | null>(null);
     const [sending, setSending] = useState(false);
     // State updates are async: a ref stops a second click that lands before the re-render.
     const sendingRef = useRef(false);
     const [result, setResult] = useState<BroadcastResult | null>(null);
-    const [audience, setAudience] = useState<MarketingAudienceChoice>(start.audience);
     const [segment, setSegment] = useState<MarketingSegmentChoice>(start.segment);
     const [summary, setSummary] = useState<MarketingAudienceSummaryData | null>(null);
     const [version, setVersion] = useState(0);
@@ -50,7 +51,7 @@ function useMarketingEmailComposerState(start: ComposerStart) {
     }, [version]);
 
     useEffect(() => {
-        if (audience !== 'manual') return;
+        if (audience !== 'manual' || !canMarketingEmail) return;
         let cancelled = false;
         fetch('/api/admin/broadcast/recipients?list=marketing_all')
             .then((res) => {
@@ -66,7 +67,7 @@ function useMarketingEmailComposerState(start: ComposerStart) {
             })
             .catch(() => { if (!cancelled) setManualError(true); });
         return () => { cancelled = true; };
-    }, [audience, version]);
+    }, [audience, canMarketingEmail, version]);
 
     const toggleManual = (email: string) => {
         setManualSelected((prev) => {
@@ -80,27 +81,17 @@ function useMarketingEmailComposerState(start: ComposerStart) {
     const selectAllManual = () => setManualSelected(new Set(manualList?.recipients.map((r) => r.email) ?? []));
     const clearManual = () => setManualSelected(new Set());
 
-    const audienceKey = audience === 'segment' ? segment : audience === 'manual' ? 'marketing_all' : audience;
+    const audienceKey = audience === 'segment' ? segment : audience === 'manual' || audience === 'accounts' ? 'marketing_all' : audience;
     const audienceCount = summary?.audiences[audienceKey] ?? null;
     const recipientCount = audience === 'manual' ? manualSelected.size : (audienceCount?.eligible ?? 0);
     const countReady = audience === 'manual' ? manualList !== null : audienceCount !== null;
+    const inputKey = `${draft.key}|${audience}|${segment}|${[...manualSelected].sort().join(',')}`;
+    const shownError = sendError?.key === inputKey ? sendError.hint : null;
 
-    const setSubject = (value: string) => { setSubjectState(value); setSendError(null); };
-    const setDoc = (value: MailDocumentUpdate) => { setDocState(value); setSendError(null); };
-    // Empty preheader is left out of the document that is sent.
-    const docForSend = useMemo<MailDocument>(() => {
-        const { preheader, ...rest } = doc;
-        return preheader?.trim() ? { ...rest, preheader: preheader.trim() } : rest;
-    }, [doc]);
-    const validation = useMemo(() => validateForSend(subject, docForSend), [subject, docForSend]);
-    const draftKey = useMemo(() => JSON.stringify([subject.trim(), docForSend]), [subject, docForSend]);
-    // Unsent content: leaving the page asks first. An empty form or the letter just sent is not.
-    const dirty = draftHasContent(subject, docForSend) && draftKey !== sentDraft;
-
-    const send = async () => {
+    const sendBroadcast = async () => {
         if (sendingRef.current) return;
-        if (validation) {
-            setSendError(validation);
+        if (draft.validation) {
+            setSendError({ hint: draft.validation, key: inputKey });
             return;
         }
         sendingRef.current = true;
@@ -118,24 +109,24 @@ function useMarketingEmailComposerState(start: ComposerStart) {
                         : audience === 'manual'
                           ? { list: 'marketing_all', emails: [...manualSelected] }
                           : { list: audience },
-                    subject: subject.trim(),
-                    content: docForSend,
+                    subject: draft.subject.trim(),
+                    content: draft.docForSend,
                 }),
             });
             const data = await res.json().catch(() => ({})) as Record<string, unknown>;
             if (!res.ok) {
-                setSendError({
+                setSendError({ key: inputKey, hint: {
                     error: typeof data.error === 'string' ? data.error : 'server_error',
                     path: typeof data.path === 'string' ? data.path : undefined,
                     reason: typeof data.reason === 'string' ? data.reason : undefined,
                     max: typeof data.max === 'number' ? data.max : undefined,
-                });
+                } });
                 return;
             }
             setResult(data as unknown as BroadcastResult);
-            setSentDraft(draftKey);
+            draft.markSent();
         } catch {
-            setSendError({ error: 'network' });
+            setSendError({ key: inputKey, hint: { error: 'network' } });
         } finally {
             sendingRef.current = false;
             setSending(false);
@@ -143,18 +134,25 @@ function useMarketingEmailComposerState(start: ComposerStart) {
         }
     };
 
-    const canSend = !sending && !validation && countReady && recipientCount > 0 && recipientCount <= BROADCAST_MAX_RECIPIENTS;
+    const broadcastCanSend = !sending && !draft.validation && countReady && recipientCount > 0 && recipientCount <= BROADCAST_MAX_RECIPIENTS;
+    const busy = viaAccounts ? account.sending : sending;
 
     return {
-        subject, setSubject, doc, setDoc, docForSend, validation, dirty, sendError, images,
+        draft, account, viaAccounts,
         audience, setAudience, segment, setSegment, summary,
         manualList, manualError, manualSelected, toggleManual, selectAllManual, clearManual,
-        recipientCount, countReady, sending, result, send, canSend,
+        recipientCount, countReady, result, busy,
+        sendError: viaAccounts ? account.sendError : shownError,
+        validation: viaAccounts ? account.validation : draft.validation,
+        canSend: viaAccounts ? account.canSend : broadcastCanSend,
+        send: viaAccounts ? account.send : sendBroadcast,
+        // The letter, the card or the attachments are unsent.
+        dirty: draft.dirty || (viaAccounts && account.dirty),
     };
 }
 
 export type MarketingEmailComposerState = ReturnType<typeof useMarketingEmailComposerState>;
 
-export function useMarketingEmailComposer(start: ComposerStart): MarketingEmailComposerState {
-    return useMarketingEmailComposerState(start);
+export function useMarketingEmailComposer(start: ComposerStart, canMarketingEmail: boolean): MarketingEmailComposerState {
+    return useMarketingEmailComposerState(start, canMarketingEmail);
 }

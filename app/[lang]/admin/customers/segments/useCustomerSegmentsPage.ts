@@ -206,16 +206,17 @@ function useCustomerSegmentsPageState() {
                 setBannerError(result.error === 'unsupported_file_type' ? 'format' : 'upload');
                 return;
             }
-            setBBanner((previous) => ({
-                name: result.name,
-                alt: previous?.alt ?? '',
-                link: previous?.link ?? '',
-            }));
+            selectBanner(result.name);
         } catch {
             setBannerError('upload');
         } finally {
             setBannerUploading(false);
         }
+    };
+
+    const selectBanner = (name: string) => {
+        setBBanner((previous) => ({ name, alt: previous?.alt ?? '', link: previous?.link ?? '' }));
+        setBannerError(null);
     };
 
     const removeBanner = () => {
@@ -326,6 +327,7 @@ function useCustomerSegmentsPageState() {
         bannerError,
         bannerLink,
         uploadBanner,
+        selectBanner,
         removeBanner,
         mobilePreview,
         setMobilePreview,

@@ -22,6 +22,10 @@ import { GET, DELETE } from './route'
 
 const ADMIN_USER = { id: 'admin-1', email: 'admin@test.com', platformRole: 'admin' }
 
+function makeGetRequest(query = ''): NextRequest {
+  return new NextRequest(`http://localhost/api/admin/media${query}`)
+}
+
 function makeDeleteRequest(body: Record<string, unknown>): NextRequest {
   return new NextRequest('http://localhost/api/admin/media', {
     method: 'DELETE',
@@ -40,8 +44,9 @@ describe('GET /api/admin/media', () => {
     requireAdminMock.mockResolvedValue(
       NextResponse.json({ error: 'forbidden' }, { status: 403 })
     )
-    const res = await GET()
+    const res = await GET(makeGetRequest('?purpose=broadcast-banner'))
     expect(res.status).toBe(403)
+    expect(mediaFindManyMock).not.toHaveBeenCalled()
   })
 
   it('lists assets in the legacy shape without fetching bytes', async () => {
@@ -51,7 +56,7 @@ describe('GET /api/admin/media', () => {
       { name: '111-pic.png', size: 4, createdAt: created, updatedAt: updated },
     ])
 
-    const res = await GET()
+    const res = await GET(makeGetRequest())
     const body = await res.json()
 
     expect(body.files).toEqual([
@@ -72,6 +77,27 @@ describe('GET /api/admin/media', () => {
     }
     expect(arg.select).not.toHaveProperty('data')
     expect(arg.orderBy).toEqual({ updatedAt: 'desc' })
+    expect(arg).not.toHaveProperty('where')
+  })
+
+  it('lists only eligible broadcast assets for reuse, without fetching bytes', async () => {
+    const date = new Date('2026-07-01T10:00:00Z')
+    const name = 'broadcast-banner-00000000-0000-4000-8000-000000000001.png'
+    mediaFindManyMock.mockResolvedValue([
+      { name, size: 128, createdAt: date, updatedAt: date },
+      { name: 'broadcast-banner-invalid.png', size: 128, createdAt: date, updatedAt: date },
+    ])
+    const response = await GET(makeGetRequest('?purpose=broadcast-banner'))
+    expect(response.status).toBe(200)
+    expect((await response.json()).files.map((file: { name: string }) => file.name)).toEqual([name])
+    expect(mediaFindManyMock).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        name: { startsWith: 'broadcast-banner-' },
+        mimeType: { in: ['image/jpeg', 'image/png'] },
+        size: { gt: 0, lte: 1024 * 1024 },
+      },
+    }))
+    expect(mediaFindManyMock.mock.calls[0][0].select).not.toHaveProperty('data')
   })
 })
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -8,25 +8,42 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import ConfirmActionDialog from '@/components/ConfirmActionDialog';
 import {
-    BROADCAST_BANNER_ACCEPT, BROADCAST_BANNER_ALT_MAX_LENGTH, BROADCAST_BANNER_URL_MAX_LENGTH,
+    BROADCAST_BANNER_ACCEPT, BROADCAST_BANNER_ALT_MAX_LENGTH, BROADCAST_BANNER_URL_MAX_LENGTH, isBroadcastBannerName,
 } from '@/lib/broadcast-banner';
 import { BROADCAST_MAX_RECIPIENTS, renderPreview, type BroadcastAudienceChoice } from './segment-model';
 import { MarketingAudienceSummary } from './MarketingAudienceSummary';
 import type { useCustomerSegmentsPage } from './useCustomerSegmentsPage';
 
 type SegmentsState = ReturnType<typeof useCustomerSegmentsPage>;
+type BannerLibrary = { status: 'loading' | 'error' } | { status: 'ready'; files: { name: string; createdAt: string }[] };
 
 export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): React.ReactElement | null {
     const {
-        l, segmentLabel, sampleVars, unsubscribeText, counts, activeTab, showBroadcast,
+        l, locale, segmentLabel, sampleVars, unsubscribeText, counts, activeTab, showBroadcast,
         setShowBroadcast, bSubject, setBSubject, bBody, setBBody, bTab, setBTab, bResult,
         setBResult, broadcastRecipientCount, sendBroadcast, sendButtonLabel, canSend,
         bAudience, setBAudience, audienceSummary, broadcastCountReady,
         manualList, manualError, manualSelected, toggleManual, selectAllManual, clearManual,
-        bBanner, setBBanner, bannerUploading, bannerError, bannerLink, uploadBanner, removeBanner,
+        bBanner, setBBanner, bannerUploading, bannerError, bannerLink, uploadBanner, selectBanner, removeBanner,
         mobilePreview, setMobilePreview, bSending,
     } = state;
     const bannerInput = useRef<HTMLInputElement>(null);
+    const [library, setLibrary] = useState<BannerLibrary | null>(null);
+    const toggleBannerLibrary = async () => {
+        if (library) {
+            setLibrary(null);
+            return;
+        }
+        setLibrary({ status: 'loading' });
+        try {
+            const response = await fetch('/api/admin/media?purpose=broadcast-banner');
+            if (!response.ok) throw new Error('Banner list unavailable');
+            const { files } = await response.json() as { files: { name: string; createdAt: string }[] };
+            setLibrary({ status: 'ready', files: files.filter(({ name }) => isBroadcastBannerName(name)) });
+        } catch {
+            setLibrary({ status: 'error' });
+        }
+    };
     const bannerPreview = bBanner && (
         // The email also uses the original media URL and the image's intrinsic aspect ratio.
         // eslint-disable-next-line @next/next/no-img-element
@@ -391,7 +408,51 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                                                     {l('Удалить', 'Remove', 'Noņemt')}
                                                                 </Button>
                                                             )}
+                                                            <Button type="button" size="sm" variant="outline"
+                                                                disabled={bannerUploading || library?.status === 'loading'}
+                                                                aria-expanded={library !== null} aria-controls="broadcast-banner-library"
+                                                                onClick={() => void toggleBannerLibrary()}>
+                                                                {library
+                                                                    ? l('Закрыть список', 'Close list', 'Aizvērt sarakstu')
+                                                                    : l('Выбрать загруженный баннер', 'Choose an uploaded banner', 'Izvēlēties augšupielādētu baneri')}
+                                                            </Button>
                                                         </div>
+                                                        {library && (
+                                                            <div id="broadcast-banner-library" className="max-h-60 overflow-y-auto" aria-busy={library.status === 'loading'}>
+                                                                {library.status === 'loading' && (
+                                                                    <p role="status">{l('Загружаем баннеры…', 'Loading banners…', 'Ielādē banerus…')}</p>
+                                                                )}
+                                                                {library.status === 'error' && (
+                                                                    <p role="alert" className="text-sm text-destructive">
+                                                                        {l('Не удалось загрузить список баннеров.', 'Could not load the banner list.', 'Neizdevās ielādēt baneru sarakstu.')}
+                                                                    </p>
+                                                                )}
+                                                                {library.status === 'ready' && (
+                                                                    library.files.length ? (
+                                                                        <div className="grid grid-cols-2 gap-2 p-1 sm:grid-cols-3">
+                                                                            {library.files.map(({ name, createdAt }) => {
+                                                                                const date = new Date(createdAt).toLocaleString(locale);
+                                                                                return (
+                                                                                    <Button key={name} type="button" variant="outline" disabled={bannerUploading}
+                                                                                        className="h-auto min-w-0 flex-col whitespace-normal p-2 text-xs"
+                                                                                        aria-label={`${l('Выбрать баннер', 'Select banner', 'Izvēlēties baneri')} · ${date}`}
+                                                                                        onClick={() => { selectBanner(name); setLibrary(null); }}>
+                                                                                        {/* Use the original media, as in the email preview. */}
+                                                                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                                                        <img src={`/api/media/${name}`} alt="" loading="lazy" className="h-16 w-full object-contain" />
+                                                                                        <span>{date}</span>
+                                                                                    </Button>
+                                                                                );
+                                                                            })}
+                                                                        </div>
+                                                                    ) : (
+                                                                        <p className="text-sm text-muted-foreground">
+                                                                            {l('Загруженных баннеров пока нет.', 'No banners have been uploaded yet.', 'Vēl nav augšupielādētu baneru.')}
+                                                                        </p>
+                                                                    )
+                                                                )}
+                                                            </div>
+                                                        )}
                                                         {bannerError && (
                                                             <p role="alert" className="text-sm text-destructive">
                                                                 {bannerError === 'size'

@@ -2,23 +2,32 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/server-auth'
 import { prisma } from '@/lib/prisma'
 import { deleteMediaAssets } from '@/lib/media-asset-store'
+import { BROADCAST_BANNER_MAX_BYTES, BROADCAST_BANNER_PREFIX, isBroadcastBannerName } from '@/lib/broadcast-banner'
 import path from 'path'
 
 export const runtime = 'nodejs'
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.svg', '.avif'])
 
-export async function GET(): Promise<Response> {
+export async function GET(request: NextRequest): Promise<Response> {
   const __gate = await requireAdmin()
   if (__gate instanceof NextResponse) return __gate
 
+  const broadcastBanners = request.nextUrl.searchParams.get('purpose') === 'broadcast-banner'
   const rows = await prisma.mediaAsset.findMany({
+    ...(broadcastBanners ? {
+      where: {
+        name: { startsWith: BROADCAST_BANNER_PREFIX },
+        mimeType: { in: ['image/jpeg', 'image/png'] },
+        size: { gt: 0, lte: BROADCAST_BANNER_MAX_BYTES },
+      },
+    } : {}),
     select: { name: true, size: true, createdAt: true, updatedAt: true },
     orderBy: { updatedAt: 'desc' },
     take: 500,
   })
 
-  const files = rows.map((row) => {
+  const files = (broadcastBanners ? rows.filter((row) => isBroadcastBannerName(row.name)) : rows).map((row) => {
     const ext = path.extname(row.name).toLowerCase()
     return {
       name: row.name,

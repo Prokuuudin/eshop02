@@ -2,6 +2,7 @@ export const BROADCAST_BANNER_MAX_BYTES = 1024 * 1024
 export const BROADCAST_BANNER_ACCEPT = 'image/jpeg,image/png'
 export const BROADCAST_BANNER_ALT_MAX_LENGTH = 200
 export const BROADCAST_BANNER_URL_MAX_LENGTH = 2048
+export const BROADCAST_BANNER_PREFIX = 'broadcast-banner-'
 
 export type BroadcastBanner = { name: string; alt: string; link: string }
 

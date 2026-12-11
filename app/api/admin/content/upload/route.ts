@@ -6,7 +6,7 @@ import { validateUploadedMedia } from '@/lib/media-upload-validation'
 import { BANNER_IMAGE_MAX_BYTES, BANNER_VIDEO_MAX_BYTES } from '@/lib/banner-media'
 import { randomUUID } from 'node:crypto'
 import sharp from 'sharp'
-import { BROADCAST_BANNER_MAX_BYTES, broadcastBannerMime } from '@/lib/broadcast-banner'
+import { BROADCAST_BANNER_MAX_BYTES, BROADCAST_BANNER_PREFIX, broadcastBannerMime } from '@/lib/broadcast-banner'
 
 export const runtime = 'nodejs'
 
@@ -57,7 +57,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     }
 
     const finalName = broadcastBanner
-      ? `broadcast-banner-${randomUUID()}.${verifiedMime === 'image/jpeg' ? 'jpg' : 'png'}`
+      ? `${BROADCAST_BANNER_PREFIX}${randomUUID()}.${verifiedMime === 'image/jpeg' ? 'jpg' : 'png'}`
       : `${Date.now()}-${normalizeFileBaseName(file.name)}`
 
     await createMediaAsset(

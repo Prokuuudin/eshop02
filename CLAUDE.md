@@ -23,6 +23,7 @@
 * Subagents only for clearly parallel, independent investigation; minimum number. No worktrees or extra branches for routine work.
 * Never commit, merge, deploy or run destructive Git operations without explicit instruction.
 * Keep context lean; suggest a fresh session if the task changes substantially.
+* Handoff between agents and sessions: follow "Handoff and resumption" in [`AGENTS.md`](./AGENTS.md); task state lives in `docs/tasks/`.
 
 ## Access and owner involvement
 

@@ -359,6 +359,7 @@ const ruCommon: Record<string, string> = {
   'breadcrumb.newOrder': 'Новый заказ',
   'breadcrumb.breakdown': 'Товары и категории',
   'breadcrumb.notifications': 'Уведомления',
+  'breadcrumb.mailings': 'Рассылки',
   'breadcrumb.send': 'Рассылка',
   'breadcrumb.adminLog': 'Лог администраторов',
   'breadcrumb.designSystem': 'Дизайн-система',

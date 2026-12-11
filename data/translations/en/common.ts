@@ -255,6 +255,7 @@ const enCommon: Record<string, string> = {
   'breadcrumb.newOrder': 'New order',
   'breadcrumb.breakdown': 'Products and categories',
   'breadcrumb.notifications': 'Notifications',
+  'breadcrumb.mailings': 'Mailings',
   'breadcrumb.send': 'Broadcast',
   'breadcrumb.adminLog': 'Admin log',
   'breadcrumb.designSystem': 'Design system',

@@ -43,6 +43,8 @@ describe('renderMailDocument', () => {
     expect([...positions].sort((a, b) => a - b)).toEqual(positions)
     expect(html).toMatch(/<h2 style="[^"]*">Hello Anna<\/h2>/u)
     expect(html).toContain('<li style="margin:0 0 4px"><strong>Second</strong></li>')
+    expect(html).toContain('<ul style="margin:0 0 12px;padding:0 0 0 24px;list-style-type:disc">')
+    expect(html).toContain('<ol style="margin:0 0 12px;padding:0 0 0 24px;list-style-type:decimal">')
   })
 
   it('makes internal links absolute and keeps external https links', () => {

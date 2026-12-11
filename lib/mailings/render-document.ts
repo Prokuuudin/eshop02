@@ -61,7 +61,8 @@ function textNodeHtml(node: MailTextNode, options: RenderOptions, accent: string
   if (node.type === 'list') {
     const tag = node.ordered ? 'ol' : 'ul'
     const items = node.items.map((item) => `<li style="margin:0 0 4px">${inlineHtml(item, options, accent)}</li>`).join('')
-    return `<${tag} style="margin:0 0 12px;padding:0 0 0 24px">${items}</${tag}>`
+    // Explicit marker type: some clients and the admin preview reset list styles.
+    return `<${tag} style="margin:0 0 12px;padding:0 0 0 24px;list-style-type:${node.ordered ? 'decimal' : 'disc'}">${items}</${tag}>`
   }
   return `<p style="margin:0 0 12px">${inlineHtml(node.children, options, accent) || '&nbsp;'}</p>`
 }

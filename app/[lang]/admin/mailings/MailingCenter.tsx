@@ -29,9 +29,9 @@ export default function MailingCenter({ canMarketingEmail, canNotify, start }: {
             value: 'marketing' as const,
             title: l('Рекламное письмо', 'Marketing email', 'Reklāmas e-pasts'),
             hint: l(
-                'Только email: все подписчики рекламных писем, в том числе без аккаунта, сегмент или выбранные адреса. Переменные и баннер.',
-                'Email only: all promotional email subscribers, including those without an account, a segment or picked addresses. Variables and a banner.',
-                'Tikai e-pasts: visi reklāmas e-pastu abonenti, arī bez konta, segments vai izvēlētas adreses. Mainīgie un baneris.'
+                'Только email: все подписчики рекламных писем, в том числе без аккаунта, сегмент или выбранные адреса. Письмо из блоков: текст, изображения, кнопки.',
+                'Email only: all promotional email subscribers, including those without an account, a segment or picked addresses. A letter built from blocks: text, images, buttons.',
+                'Tikai e-pasts: visi reklāmas e-pastu abonenti, arī bez konta, segments vai izvēlētas adreses. Vēstule no blokiem: teksts, attēli, pogas.'
             ),
         }] : []),
         ...(canNotify ? [{

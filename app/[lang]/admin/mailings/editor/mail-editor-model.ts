@@ -1,0 +1,286 @@
+/**
+ * Pure model of the mailing editor (stage 3b): block operations, the conversion between Tiptap's
+ * JSON (used only while editing text) and MailDocument text nodes, and error messages. The
+ * MailDocument is the only content that leaves the editor; Tiptap's HTML is never used.
+ */
+import {
+    MAIL_LIMITS, applyDocumentVars, documentHasText, isMailLink, parseMailDocument,
+    type MailBlock, type MailDocument, type MailInline, type MailTextNode,
+} from '@/lib/mailings/document';
+import { renderMailDocument } from '@/lib/mailings/render-document';
+import { isBroadcastBannerName } from '@/lib/broadcast-banner';
+
+export type MailBlockType = MailBlock['type'];
+export const MAIL_VARIABLES = ['{first_name}', '{last_name}', '{email}'] as const;
+
+/** Tiptap / ProseMirror JSON as produced by the configured editor (a subset is expected). */
+export type TiptapNode = {
+    type?: string;
+    attrs?: Record<string, unknown>;
+    content?: TiptapNode[];
+    marks?: { type: string; attrs?: Record<string, unknown> }[];
+    text?: string;
+};
+
+export function newBlockId(): string {
+    return `b${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+}
+
+export function newBlock(type: MailBlockType, id = newBlockId()): MailBlock {
+    if (type === 'text') return { id, type, content: [{ type: 'paragraph', children: [] }] };
+    if (type === 'image') return { id, type, asset: '', alt: '' };
+    if (type === 'button') return { id, type, label: '', link: '', align: 'center' };
+    return { id, type };
+}
+
+export const emptyMailDocument = (): MailDocument => ({ version: 1, blocks: [newBlock('text')] });
+
+export function moveBlock(blocks: MailBlock[], from: number, to: number): MailBlock[] {
+    if (from === to || from < 0 || to < 0 || from >= blocks.length || to >= blocks.length) return blocks;
+    const next = [...blocks];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    return next;
+}
+
+export function duplicateBlock(blocks: MailBlock[], index: number, id = newBlockId()): MailBlock[] {
+    if (!blocks[index]) return blocks;
+    const copy = { ...structuredClone(blocks[index]), id };
+    return [...blocks.slice(0, index + 1), copy, ...blocks.slice(index + 1)];
+}
+
+export const removeBlock = (blocks: MailBlock[], index: number): MailBlock[] => blocks.filter((_, i) => i !== index);
+
+export function insertBlock(blocks: MailBlock[], type: MailBlockType, index = blocks.length, id = newBlockId()): MailBlock[] {
+    return [...blocks.slice(0, index), newBlock(type, id), ...blocks.slice(index)];
+}
+
+/** What can still be added without exceeding the server limits. */
+export function blockAllowance(blocks: MailBlock[]): Record<MailBlockType, boolean> {
+    const room = blocks.length < MAIL_LIMITS.blocks;
+    return {
+        text: room,
+        divider: room,
+        image: room && blocks.filter((b) => b.type === 'image').length < MAIL_LIMITS.images,
+        button: room && blocks.filter((b) => b.type === 'button').length < MAIL_LIMITS.buttons,
+    };
+}
+
+// ── Tiptap JSON → text nodes ──────────────────────────────────────────────────────────────────
+
+const sameMarks = (a: MailInline, b: MailInline): boolean =>
+    a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.link === b.link;
+
+/** Joins neighbours with the same formatting (fewer, longer runs; same text). */
+function mergeInlines(list: MailInline[]): MailInline[] {
+    const result: MailInline[] = [];
+    for (const item of list) {
+        const last = result[result.length - 1];
+        if (last && sameMarks(last, item)) last.text += item.text;
+        else result.push({ ...item });
+    }
+    return result;
+}
+
+function inlinesFrom(nodes: TiptapNode[] | undefined): MailInline[] {
+    const result: MailInline[] = [];
+    const push = (item: MailInline) => { result.push(item); };
+    for (const node of nodes ?? []) {
+        if (node.type === 'hardBreak') {
+            push({ text: '\n' });
+            continue;
+        }
+        if (node.type !== 'text' || !node.text) continue;
+        const item: MailInline = { text: node.text };
+        for (const mark of node.marks ?? []) {
+            if (mark.type === 'bold') item.bold = true;
+            if (mark.type === 'italic') item.italic = true;
+            if (mark.type === 'underline') item.underline = true;
+            // Only links the server accepts are kept; any other href (javascript:, http:, …) is dropped.
+            if (mark.type === 'link' && typeof mark.attrs?.href === 'string' && isMailLink(mark.attrs.href)) item.link = mark.attrs.href;
+        }
+        push(item);
+    }
+    return mergeInlines(result);
+}
+
+/** Text of a list item: its paragraphs joined by line breaks; nested lists become further items. */
+function listItems(list: TiptapNode, out: MailInline[][]): void {
+    for (const item of list.content ?? []) {
+        if (item.type !== 'listItem') continue;
+        const own: MailInline[] = [];
+        for (const child of item.content ?? []) {
+            if (child.type === 'paragraph' || child.type === 'heading') {
+                if (own.length) own.push({ text: '\n' });
+                own.push(...inlinesFrom(child.content));
+            }
+        }
+        out.push(mergeInlines(own));
+        for (const child of item.content ?? []) {
+            if (child.type === 'bulletList' || child.type === 'orderedList') listItems(child, out);
+        }
+    }
+}
+
+export function tiptapToTextNodes(doc: TiptapNode): MailTextNode[] {
+    const nodes: MailTextNode[] = [];
+    for (const node of doc.content ?? []) {
+        if (node.type === 'paragraph') nodes.push({ type: 'paragraph', children: inlinesFrom(node.content) });
+        else if (node.type === 'heading') nodes.push({ type: 'heading', level: node.attrs?.level === 2 ? 2 : 3, children: inlinesFrom(node.content) });
+        else if (node.type === 'bulletList' || node.type === 'orderedList') {
+            const items: MailInline[][] = [];
+            listItems(node, items);
+            if (items.length) nodes.push({ type: 'list', ordered: node.type === 'orderedList', items });
+        }
+    }
+    return nodes.length ? nodes : [{ type: 'paragraph', children: [] }];
+}
+
+// ── text nodes → Tiptap JSON ──────────────────────────────────────────────────────────────────
+
+function toTiptapText(inline: MailInline): TiptapNode[] {
+    const marks = [
+        ...(inline.bold ? [{ type: 'bold' }] : []),
+        ...(inline.italic ? [{ type: 'italic' }] : []),
+        ...(inline.underline ? [{ type: 'underline' }] : []),
+        ...(inline.link ? [{ type: 'link', attrs: { href: inline.link } }] : []),
+    ];
+    return inline.text.split('\n').flatMap((part, index): TiptapNode[] => [
+        ...(index > 0 ? [{ type: 'hardBreak' }] : []),
+        ...(part ? [{ type: 'text', text: part, ...(marks.length ? { marks } : {}) }] : []),
+    ]);
+}
+
+const tiptapInlines = (inlines: MailInline[]): TiptapNode[] => inlines.flatMap(toTiptapText);
+
+export function textNodesToTiptap(nodes: MailTextNode[]): TiptapNode {
+    return {
+        type: 'doc',
+        content: nodes.map((node): TiptapNode => {
+            if (node.type === 'heading') return { type: 'heading', attrs: { level: node.level }, content: tiptapInlines(node.children) };
+            if (node.type === 'list') {
+                return {
+                    type: node.ordered ? 'orderedList' : 'bulletList',
+                    content: node.items.map((item) => ({ type: 'listItem', content: [{ type: 'paragraph', content: tiptapInlines(item) }] })),
+                };
+            }
+            return { type: 'paragraph', content: tiptapInlines(node.children) };
+        }),
+    };
+}
+
+// ── counts and validation hints ───────────────────────────────────────────────────────────────
+
+export function textNodesLength(nodes: MailTextNode[]): number {
+    return nodes.reduce((sum, node) => sum + (node.type === 'list' ? node.items.flat() : node.children).reduce((s, i) => s + i.text.length, 0), 0);
+}
+
+export function documentTextLength(doc: MailDocument): number {
+    return doc.blocks.reduce((sum, b) => sum + (b.type === 'text' ? textNodesLength(b.content) : 0), 0);
+}
+
+/** Something the administrator would lose: a subject, preheader, text or any block beyond the initial empty text. */
+export function draftHasContent(subject: string, doc: MailDocument): boolean {
+    if (subject.trim() || doc.preheader?.trim()) return true;
+    return doc.blocks.length > 1 || doc.blocks.some((b) => b.type !== 'text' || textNodesLength(b.content) > 0);
+}
+
+/** A new document, or a change computed from the current one (so edits never apply to a stale copy). */
+export type MailDocumentUpdate = MailDocument | ((current: MailDocument) => MailDocument);
+
+/** A problem to show the administrator: a client-side hint or a server error response. */
+export type MailHint = { error: string; path?: string; reason?: string; max?: number };
+
+/**
+ * The document as it will be sent: blocks the administrator left unfinished are kept, so the
+ * same strict schema as on the server reports them (nothing is dropped silently).
+ */
+
+export function validateForSend(subject: string, doc: MailDocument): MailHint | null {
+    if (!subject.trim()) return { error: 'subject_required' };
+    if (subject.trim().length > MAIL_LIMITS.subject) return { error: 'subject_too_long', max: MAIL_LIMITS.subject };
+    const parsed = parseMailDocument(doc);
+    if (!parsed.ok) return parsed;
+    if (documentTextLength(parsed.doc) === 0 || !parsed.doc.blocks.some((b) => b.type === 'text' && textNodesLength(b.content) > 0)) {
+        return { error: 'body_required' };
+    }
+    return null;
+}
+
+// ── preview ───────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The letter as the preview shows it, rendered by the same renderer as the send with sample
+ * personalisation. The draft is not validated yet, so what the send would refuse is left out
+ * here instead of being rendered: images not chosen, links that are not https or a shop path.
+ * Returns null while there is nothing to show.
+ */
+export function previewMailHtml(doc: MailDocument, vars: Record<string, string>, siteUrl: string): string | null {
+    const safeInlines = (list: MailInline[]): MailInline[] => list.map(({ link, ...rest }) => (link && isMailLink(link) ? { ...rest, link } : rest));
+    const blocks = doc.blocks.flatMap((b): MailBlock[] => {
+        if (b.type === 'image') {
+            if (!isBroadcastBannerName(b.asset)) return [];
+            const { link, ...rest } = b;
+            return [link && isMailLink(link) ? { ...rest, link } : rest];
+        }
+        if (b.type === 'button') return [{ ...b, link: isMailLink(b.link) ? b.link : '#' }];
+        if (b.type === 'text') {
+            return [{ ...b, content: b.content.map((node) => node.type === 'list'
+                ? { ...node, items: node.items.map(safeInlines) }
+                : { ...node, children: safeInlines(node.children) }) }];
+        }
+        return [b];
+    });
+    const shown: MailDocument = { ...doc, blocks };
+    if (!documentHasText(shown) && !blocks.some((b) => b.type === 'image')) return null;
+    return renderMailDocument(applyDocumentVars(shown, vars), { siteUrl, assetSrc: (asset) => `/api/media/${asset}`, unsubUrl: '#' }).html;
+}
+
+type Translate = (ru: string, en: string, lv: string) => string;
+
+/** Block number (1-based) from an error path such as `blocks.3.alt`. */
+export function errorBlockIndex(path: string | undefined): number | null {
+    const match = /^blocks\.(\d+)/u.exec(path ?? '');
+    return match ? Number(match[1]) : null;
+}
+
+/** A message an administrator understands, for a client hint or a server error response. */
+export function mailErrorMessage(error: { error?: string; path?: string; reason?: string; max?: number }, l: Translate): string {
+    const index = errorBlockIndex(error.path);
+    const where = index === null ? '' : l(` (блок ${index + 1})`, ` (block ${index + 1})`, ` (${index + 1}. bloks)`);
+    const field = error.path?.split('.').pop();
+    switch (error.error) {
+        case 'subject_required': return l('Введите тему письма.', 'Enter the email subject.', 'Ievadiet e-pasta tēmu.');
+        case 'subject_too_long': return l(`Тема длиннее ${MAIL_LIMITS.subject} символов.`, `The subject is longer than ${MAIL_LIMITS.subject} characters.`, `Tēma ir garāka par ${MAIL_LIMITS.subject} rakstzīmēm.`);
+        case 'body_required': return l('Добавьте текст письма: письмо только из изображений не отправляется.', 'Add some text: a letter of images only is not sent.', 'Pievienojiet tekstu: vēstule tikai no attēliem netiek sūtīta.');
+        case 'document_too_large': return l('Письмо слишком большое (больше 64 КБ данных). Сократите текст или число блоков.', 'The letter is too large (over 64 KB of data). Shorten the text or remove blocks.', 'Vēstule ir pārāk liela (vairāk nekā 64 KB datu). Saīsiniet tekstu vai noņemiet blokus.');
+        case 'rendered_too_large': return l('Готовое письмо больше 90 КБ (почтовые программы его обрежут). Сократите текст или число блоков.', 'The finished letter exceeds 90 KB (mail programs would cut it). Shorten the text or remove blocks.', 'Gatavā vēstule pārsniedz 90 KB (pasta programmas to apgrieztu). Saīsiniet tekstu vai noņemiet blokus.');
+        case 'invalid_image_asset': return l('Одно из изображений недоступно. Выберите его заново из медиатеки.', 'One of the images is not available. Choose it again from the library.', 'Viens no attēliem nav pieejams. Izvēlieties to vēlreiz no bibliotēkas.');
+        case 'banner_https_unavailable': return l('Изображения сейчас нельзя отправить: адрес сайта не https.', 'Images cannot be sent now: the site address is not https.', 'Attēlus pašlaik nevar nosūtīt: vietnes adrese nav https.');
+        case 'unsubscribe_unavailable': return l('Отправка недоступна: не настроена ссылка отписки.', 'Sending is unavailable: the unsubscribe link is not configured.', 'Sūtīšana nav pieejama: nav iestatīta atteikšanās saite.');
+        case 'no_recipients': return l('Нет получателей, которым можно отправить это письмо.', 'No recipient may receive this letter.', 'Nav saņēmēju, kuriem drīkst sūtīt šo vēstuli.');
+        case 'too_many_recipients': return l(`Больше ${error.max ?? 500} получателей. Выберите более узкую аудиторию.`, `More than ${error.max ?? 500} recipients. Select a narrower audience.`, `Vairāk nekā ${error.max ?? 500} saņēmēju. Izvēlieties šaurāku auditoriju.`);
+        case 'in_progress': return l('Эта рассылка уже выполняется.', 'This mailing is already being sent.', 'Šī izsūtne jau tiek sūtīta.');
+        // The request may have been processed: part of the letters may already be sent.
+        case 'network':
+        case 'internal_error': return l(
+            'Сервер не подтвердил отправку. Часть писем могла уйти — не отправляйте повторно, пока не проверите результат.',
+            'The server did not confirm the send. Some letters may have gone out — do not send again until you have checked the result.',
+            'Serveris neapstiprināja nosūtīšanu. Daļa vēstuļu var būt nosūtīta — nesūtiet atkārtoti, kamēr neesat pārbaudījis rezultātu.'
+        );
+        case 'invalid_document': {
+            if (error.reason === 'invalid_link') return l(`Ссылка должна начинаться с https:// или быть адресом страницы магазина (/lv/…)${where}.`, `A link must start with https:// or be a shop page path (/lv/…)${where}.`, `Saitei jāsākas ar https:// vai jābūt veikala lapas ceļam (/lv/…)${where}.`);
+            if (error.reason === 'invalid_asset') return l(`Выберите изображение${where}.`, `Choose an image${where}.`, `Izvēlieties attēlu${where}.`);
+            if (error.reason === 'required' && field === 'alt') return l(`Заполните описание изображения${where}.`, `Enter the image description${where}.`, `Ievadiet attēla aprakstu${where}.`);
+            if (error.reason === 'required' && field === 'label') return l(`Введите текст кнопки${where}.`, `Enter the button text${where}.`, `Ievadiet pogas tekstu${where}.`);
+            if (error.reason === 'too_many_images') return l(`Не больше ${MAIL_LIMITS.images} изображений в письме.`, `At most ${MAIL_LIMITS.images} images per letter.`, `Ne vairāk kā ${MAIL_LIMITS.images} attēli vēstulē.`);
+            if (error.reason === 'too_many_buttons') return l(`Не больше ${MAIL_LIMITS.buttons} кнопок в письме.`, `At most ${MAIL_LIMITS.buttons} buttons per letter.`, `Ne vairāk kā ${MAIL_LIMITS.buttons} pogas vēstulē.`);
+            if (error.reason === 'too_many' && error.path === 'blocks') return l(`Не больше ${MAIL_LIMITS.blocks} блоков в письме.`, `At most ${MAIL_LIMITS.blocks} blocks per letter.`, `Ne vairāk kā ${MAIL_LIMITS.blocks} bloki vēstulē.`);
+            if (error.reason === 'too_long' && error.path === 'blocks') return l(`Текст письма длиннее ${MAIL_LIMITS.documentText} символов.`, `The letter text is longer than ${MAIL_LIMITS.documentText} characters.`, `Vēstules teksts ir garāks par ${MAIL_LIMITS.documentText} rakstzīmēm.`);
+            if (error.reason === 'too_long' || error.reason === 'too_many') return l(`Превышен допустимый размер${where}: сократите текст.`, `Over the allowed size${where}: shorten the text.`, `Pārsniegts pieļaujamais apjoms${where}: saīsiniet tekstu.`);
+            if (error.reason === 'invalid_characters') return l(`Текст содержит недопустимые символы${where}.`, `The text contains characters that are not allowed${where}.`, `Tekstā ir neatļautas rakstzīmes${where}.`);
+            return l(`Проверьте содержимое письма${where}.`, `Check the letter content${where}.`, `Pārbaudiet vēstules saturu${where}.`);
+        }
+        default: return l('Не удалось отправить рассылку. Попробуйте ещё раз.', 'The mailing could not be sent. Try again.', 'Izsūtni neizdevās nosūtīt. Mēģiniet vēlreiz.');
+    }
+}

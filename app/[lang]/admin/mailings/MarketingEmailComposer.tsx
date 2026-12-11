@@ -1,30 +1,34 @@
 'use client';
 
-import { useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import ConfirmActionDialog from '@/components/ConfirmActionDialog';
 import { useAdminLocale } from '@/lib/use-admin-locale';
-import { BROADCAST_BANNER_ACCEPT, BROADCAST_BANNER_ALT_MAX_LENGTH, BROADCAST_BANNER_URL_MAX_LENGTH } from '@/lib/broadcast-banner';
-import { renderBroadcastEmail, renderVars } from '@/lib/mailings/render-email';
+import { MAIL_LIMITS, renderVars } from '@/lib/mailings/document';
 import { BROADCAST_MAX_RECIPIENTS, getSegmentLabel } from '../customers/segments/segment-model';
 import { MarketingAudienceSummary } from './MarketingAudienceSummary';
 import { EmailPreview } from './EmailPreview';
 import { MAILING_SEGMENTS, type MarketingAudienceChoice, type MarketingSegmentChoice } from './mailing-model';
 import type { MarketingEmailComposerState } from './useMarketingEmailComposer';
+import { MailEditor } from './editor/MailEditor';
+import { MAIL_VARIABLES, errorBlockIndex, mailErrorMessage, previewMailHtml } from './editor/mail-editor-model';
+import { useUnsavedChangesWarning } from './editor/useUnsavedChangesWarning';
 
 const AUDIENCE_CHOICES: MarketingAudienceChoice[] = ['marketing_all', 'manual', 'subscribers_no_account', 'segment'];
 const SEGMENT_CHOICES: MarketingSegmentChoice[] = ['all', ...MAILING_SEGMENTS];
 
 /** «Рекламное письмо»: marketing email to subscribers, a segment or picked addresses (/api/admin/broadcast). */
 export function MarketingEmailComposer({ state }: { state: MarketingEmailComposerState }): React.ReactElement {
-    const { l, locale } = useAdminLocale();
+    const { l } = useAdminLocale();
     const s = state;
-    const bannerInput = useRef<HTMLInputElement>(null);
+    useUnsavedChangesWarning(s.dirty && !s.sending, l(
+        'Письмо не отправлено. Уйти со страницы и потерять его содержимое?',
+        'The letter has not been sent. Leave the page and lose its content?',
+        'Vēstule nav nosūtīta. Pamest lapu un zaudēt tās saturu?'
+    ));
     const sampleVars = { first_name: l('Иван', 'John', 'Jānis'), last_name: l('Петров', 'Smith', 'Bērziņš'), email: 'customer@example.com' };
 
     const segmentLabel = (segment: MarketingSegmentChoice) =>
@@ -48,13 +52,11 @@ export function MarketingEmailComposer({ state }: { state: MarketingEmailCompose
     };
     const manualListed = s.manualList?.recipients.length ?? 0;
 
-    const previewHtml = s.body.trim() || s.banner
-        ? renderBroadcastEmail({
-              body: renderVars(s.body, sampleVars),
-              banner: s.banner ? { src: `/api/media/${s.banner.name}`, alt: s.banner.alt, link: s.bannerLink || '' } : null,
-              unsubUrl: '#',
-          }).html
-        : null;
+    const previewHtml = previewMailHtml(s.docForSend, sampleVars, typeof window === 'undefined' ? '' : window.location.origin);
+    const shownError = s.sendError ?? null;
+    const errorBlock = errorBlockIndex(shownError?.path);
+    const subjectLength = s.subject.trim().length;
+    const preheaderLength = (s.doc.preheader ?? '').trim().length;
 
     return (
         <div className="mailing-marketing space-y-5">
@@ -157,90 +159,44 @@ export function MarketingEmailComposer({ state }: { state: MarketingEmailCompose
                 <code className="rounded bg-muted px-1">{'{email}'}</code>
             </p>
 
-            <div>
-                <label htmlFor="mailing-subject" className="mb-1 block text-sm font-medium">{l('Тема письма', 'Email subject', 'E-pasta tēma')}</label>
-                <Input id="mailing-subject" value={s.subject} onChange={(e) => s.setSubject(e.target.value)}
+            <div className="space-y-1">
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                    <label htmlFor="mailing-subject" className="block text-sm font-medium">{l('Тема письма', 'Email subject', 'E-pasta tēma')}</label>
+                    <div className="w-44">
+                        <Select value="" disabled={s.sending} onValueChange={(variable) => s.setSubject(`${s.subject}${s.subject && !s.subject.endsWith(' ') ? ' ' : ''}${variable}`)}>
+                            <SelectTrigger className="h-8 text-xs" aria-label={l('Вставить переменную в тему', 'Insert a variable into the subject', 'Ievietot mainīgo tēmā')}>
+                                <SelectValue placeholder={l('Вставить переменную', 'Insert a variable', 'Ievietot mainīgo')} />
+                            </SelectTrigger>
+                            <SelectContent onCloseAutoFocus={(event) => { event.preventDefault(); document.getElementById('mailing-subject')?.focus(); }}>
+                                {MAIL_VARIABLES.map((variable) => <SelectItem key={variable} value={variable}>{variable}</SelectItem>)}
+                            </SelectContent>
+                        </Select>
+                    </div>
+                </div>
+                <Input id="mailing-subject" value={s.subject} maxLength={MAIL_LIMITS.subject + 50} disabled={s.sending} aria-invalid={subjectLength > MAIL_LIMITS.subject}
+                    onChange={(e) => s.setSubject(e.target.value)}
                     placeholder={l('Например: Привет, {first_name}! Специальное предложение для вас', 'For example: Hi, {first_name}! A special offer for you', 'Piemēram: Sveiki, {first_name}! Īpašs piedāvājums jums')} />
+                <p className={`text-right text-[11px] ${subjectLength > MAIL_LIMITS.subject ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>{subjectLength} / {MAIL_LIMITS.subject}</p>
             </div>
-            <div>
-                <label htmlFor="mailing-body" className="mb-1 block text-sm font-medium">{l('Текст письма', 'Email body', 'E-pasta teksts')}</label>
-                <Textarea id="mailing-body" rows={7} value={s.body} onChange={(e) => s.setBody(e.target.value)} className="w-full resize-y text-sm"
-                    placeholder={l('Здравствуйте, {first_name}!\n\nПишем вам по поводу...', 'Hello, {first_name}!\n\nWe are writing to you about...', 'Sveiki, {first_name}!\n\nRakstām jums par...')} />
+            <div className="space-y-1">
+                <label htmlFor="mailing-preheader" className="block text-sm font-medium">{l('Текст рядом с темой (необязательно)', 'Preview text next to the subject (optional)', 'Teksts blakus tēmai (pēc izvēles)')}</label>
+                <Input id="mailing-preheader" value={s.doc.preheader ?? ''} maxLength={MAIL_LIMITS.preheader + 50} disabled={s.sending} aria-invalid={preheaderLength > MAIL_LIMITS.preheader}
+                    onChange={(e) => { const preheader = e.target.value; s.setDoc((current) => ({ ...current, preheader })); }}
+                    placeholder={l('Короткая фраза, которую почтовая программа покажет в списке писем', 'A short line the mail program shows in the message list', 'Īsa frāze, ko pasta programma parāda vēstuļu sarakstā')} />
+                <p className={`text-right text-[11px] ${preheaderLength > MAIL_LIMITS.preheader ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>{preheaderLength} / {MAIL_LIMITS.preheader}</p>
             </div>
 
-            <fieldset className="mailing-marketing__banner space-y-3 rounded-md border border-border p-3" disabled={s.sending}>
-                <legend className="px-1 text-sm font-medium">{l('Рекламный баннер (необязательно)', 'Promotional banner (optional)', 'Reklāmas baneris (pēc izvēles)')}</legend>
-                <p className="text-xs text-muted-foreground">{l('JPEG или PNG, до 1 МБ', 'JPEG or PNG, up to 1 MB', 'JPEG vai PNG, līdz 1 MB')}</p>
-                <input ref={bannerInput} type="file" accept={BROADCAST_BANNER_ACCEPT} hidden
-                    onChange={(event) => {
-                        const file = event.currentTarget.files?.[0];
-                        event.currentTarget.value = '';
-                        if (file) void s.uploadBanner(file);
-                    }} />
-                <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant="outline" disabled={s.bannerUploading} onClick={() => bannerInput.current?.click()}>
-                        {s.bannerUploading ? l('Загрузка…', 'Uploading…', 'Augšupielādē…') : s.banner ? l('Заменить', 'Replace', 'Aizstāt') : l('Загрузить изображение', 'Upload image', 'Augšupielādēt attēlu')}
-                    </Button>
-                    {s.banner && (
-                        <Button type="button" size="sm" variant="outline" disabled={s.bannerUploading} onClick={s.removeBanner}>{l('Удалить', 'Remove', 'Noņemt')}</Button>
+            <section aria-labelledby="mailing-content-title" className="space-y-2">
+                <h2 id="mailing-content-title" className="text-sm font-medium">{l('Содержимое письма', 'Letter content', 'Vēstules saturs')}</h2>
+                <p className="text-xs text-muted-foreground">
+                    {l(
+                        'Соберите письмо из блоков: текст с форматированием, изображения и баннеры, кнопки, разделители. Порядок меняется стрелками или перетаскиванием за значок слева. Изображения — JPEG или PNG до 1 МБ, загруженные один раз можно использовать снова.',
+                        'Build the letter from blocks: formatted text, images and banners, buttons, dividers. Change the order with the arrows or by dragging the handle on the left. Images are JPEG or PNG up to 1 MB; an uploaded image can be reused.',
+                        'Veidojiet vēstuli no blokiem: formatēts teksts, attēli un baneri, pogas, atdalītāji. Secību maina ar bultiņām vai velkot aiz ikonas kreisajā pusē. Attēli — JPEG vai PNG līdz 1 MB; augšupielādētu attēlu var izmantot atkārtoti.'
                     )}
-                    <Button type="button" size="sm" variant="outline" disabled={s.bannerUploading || s.library?.status === 'loading'}
-                        aria-expanded={s.library !== null} aria-controls="mailing-banner-library" onClick={s.toggleLibrary}>
-                        {s.library ? l('Закрыть список', 'Close list', 'Aizvērt sarakstu') : l('Выбрать загруженный баннер', 'Choose an uploaded banner', 'Izvēlēties augšupielādētu baneri')}
-                    </Button>
-                </div>
-                {s.library && (
-                    <div id="mailing-banner-library" className="max-h-60 overflow-y-auto" aria-busy={s.library.status === 'loading'}>
-                        {s.library.status === 'loading' && <p role="status" className="text-sm">{l('Загружаем баннеры…', 'Loading banners…', 'Ielādē banerus…')}</p>}
-                        {s.library.status === 'error' && <p role="alert" className="text-sm text-destructive">{l('Не удалось загрузить список баннеров.', 'Could not load the banner list.', 'Neizdevās ielādēt baneru sarakstu.')}</p>}
-                        {s.library.status === 'ready' && (s.library.files.length ? (
-                            <div className="grid grid-cols-2 gap-2 p-1 sm:grid-cols-3">
-                                {s.library.files.map(({ name, createdAt }) => {
-                                    const date = new Date(createdAt).toLocaleString(locale);
-                                    return (
-                                        <Button key={name} type="button" variant="outline" disabled={s.bannerUploading} className="h-auto min-w-0 flex-col whitespace-normal p-2 text-xs"
-                                            aria-label={`${l('Выбрать баннер', 'Select banner', 'Izvēlēties baneri')} · ${date}`}
-                                            onClick={() => { s.selectBanner(name); s.toggleLibrary(); }}>
-                                            {/* eslint-disable-next-line @next/next/no-img-element -- the original media, as in the email */}
-                                            <img src={`/api/media/${name}`} alt="" loading="lazy" className="h-16 w-full object-contain" />
-                                            <span>{date}</span>
-                                        </Button>
-                                    );
-                                })}
-                            </div>
-                        ) : (
-                            <p className="text-sm text-muted-foreground">{l('Загруженных баннеров пока нет.', 'No banners have been uploaded yet.', 'Vēl nav augšupielādētu baneru.')}</p>
-                        ))}
-                    </div>
-                )}
-                {s.bannerError && (
-                    <p role="alert" className="text-sm text-destructive">
-                        {s.bannerError === 'size'
-                            ? l('Размер файла превышает 1 МБ.', 'The file exceeds 1 MB.', 'Faila lielums pārsniedz 1 MB.')
-                            : s.bannerError === 'format'
-                              ? l('Выберите корректный файл JPEG или PNG.', 'Choose a valid JPEG or PNG file.', 'Izvēlieties derīgu JPEG vai PNG failu.')
-                              : l('Загрузка не удалась. Попробуйте ещё раз.', 'Upload failed. Try again.', 'Augšupielāde neizdevās. Mēģiniet vēlreiz.')}
-                    </p>
-                )}
-                {s.banner && (
-                    <>
-                        {/* eslint-disable-next-line @next/next/no-img-element -- the original media, as in the email */}
-                        <img src={`/api/media/${s.banner.name}`} alt={s.banner.alt} className="block h-auto w-full max-w-40" />
-                        <label className="block space-y-1 text-sm">
-                            <span>{l('Описание изображения (обязательно)', 'Image description (required)', 'Attēla apraksts (obligāts)')}</span>
-                            <Input required maxLength={BROADCAST_BANNER_ALT_MAX_LENGTH} value={s.banner.alt} onChange={(e) => s.setBanner({ ...s.banner!, alt: e.target.value })} />
-                        </label>
-                        <label className="block space-y-1 text-sm">
-                            <span>{l('HTTPS-ссылка (необязательно)', 'HTTPS link (optional)', 'HTTPS saite (pēc izvēles)')}</span>
-                            <Input type="url" maxLength={BROADCAST_BANNER_URL_MAX_LENGTH} value={s.banner.link} aria-invalid={s.bannerLink === null}
-                                onChange={(e) => s.setBanner({ ...s.banner!, link: e.target.value })} />
-                            {s.bannerLink === null && (
-                                <span className="block text-xs text-destructive">{l('Введите полный адрес, начинающийся с https://.', 'Enter a full URL starting with https://.', 'Ievadiet pilnu adresi, kas sākas ar https://.')}</span>
-                            )}
-                        </label>
-                    </>
-                )}
-            </fieldset>
+                </p>
+                <MailEditor doc={s.doc} onChange={s.setDoc} images={s.images} disabled={s.sending} errorBlock={errorBlock} />
+            </section>
 
             <section aria-label={l('Предпросмотр', 'Preview', 'Priekšskatījums')} className="space-y-1">
                 <p className="text-sm font-medium">{l('Предпросмотр', 'Preview', 'Priekšskatījums')}</p>
@@ -251,9 +207,9 @@ export function MarketingEmailComposer({ state }: { state: MarketingEmailCompose
                 <ConfirmActionDialog
                     title={l('Подтвердите рассылку', 'Confirm broadcast', 'Apstipriniet izsūtni')}
                     description={l(
-                        `Рекламное письмо по email: ${summaryLabel} (${s.recipientCount})${s.banner ? ', с баннером' : ''}. Получат только адреса с согласием на рекламу или подтверждённой подпиской и без отписки, по одному письму на адрес. Это действие нельзя отменить.`,
-                        `Marketing email: ${summaryLabel} (${s.recipientCount})${s.banner ? ', with a banner' : ''}. Only addresses with marketing consent or a confirmed sign-up and no opt-out receive it, one email per address. This cannot be undone.`,
-                        `Reklāmas e-pasts: ${summaryLabel} (${s.recipientCount})${s.banner ? ', ar baneri' : ''}. To saņems tikai adreses ar piekrišanu reklāmai vai apstiprinātu abonementu un bez atteikuma, viena vēstule katrai adresei. Šo darbību nevar atsaukt.`
+                        `Рекламное письмо по email: ${summaryLabel} (${s.recipientCount}). Получат только адреса с согласием на рекламу или подтверждённой подпиской и без отписки, по одному письму на адрес. Это действие нельзя отменить.`,
+                        `Marketing email: ${summaryLabel} (${s.recipientCount}). Only addresses with marketing consent or a confirmed sign-up and no opt-out receive it, one email per address. This cannot be undone.`,
+                        `Reklāmas e-pasts: ${summaryLabel} (${s.recipientCount}). To saņems tikai adreses ar piekrišanu reklāmai vai apstiprinātu abonementu un bez atteikuma, viena vēstule katrai adresei. Šo darbību nevar atsaukt.`
                     )}
                     confirmLabel={l('Отправить', 'Send', 'Nosūtīt')}
                     cancelLabel={l('Отмена', 'Cancel', 'Atcelt')}
@@ -266,11 +222,8 @@ export function MarketingEmailComposer({ state }: { state: MarketingEmailCompose
                         </Button>
                     }
                 />
-                {(!s.subject.trim() || !s.body.trim()) && (
-                    <span className="text-xs text-muted-foreground">{l('Заполните тему и текст', 'Enter a subject and message', 'Ievadiet tēmu un tekstu')}</span>
-                )}
-                {s.banner && (!s.banner.alt.trim() || s.bannerLink === null) && (
-                    <span className="text-xs text-destructive">{l('Проверьте описание и ссылку баннера.', 'Check the banner description and link.', 'Pārbaudiet banera aprakstu un saiti.')}</span>
+                {!shownError && s.validation && (
+                    <span className="text-xs text-muted-foreground">{mailErrorMessage(s.validation, l)}</span>
                 )}
                 {s.recipientCount > BROADCAST_MAX_RECIPIENTS && (
                     <span className="text-xs text-amber-700 dark:text-amber-400">
@@ -280,6 +233,12 @@ export function MarketingEmailComposer({ state }: { state: MarketingEmailCompose
                     </span>
                 )}
             </div>
+
+            {shownError && (
+                <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+                    {mailErrorMessage(shownError, l)}
+                </div>
+            )}
 
             {s.result && (
                 <div role="status" className={`rounded-lg border px-4 py-3 ${s.result.failed === 0 ? 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-900/20' : 'border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-900/20'}`}>

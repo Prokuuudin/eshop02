@@ -551,6 +551,42 @@ describe('POST /api/admin/notifications/send — separate email and account view
     expect(sendEmailMock).not.toHaveBeenCalled()
   })
 
+  it('personalises the document letter per account (subject and text), escaping the values', async () => {
+    userFindManyMock.mockResolvedValue([
+      { ...both, id: 'u1', email: 'anna@example.com', name: '  Anna   Maria <b>Ozola</b> ' },
+      { ...both, id: 'u2', email: 'noname@example.com', name: null },
+    ])
+    const personal = { version: 1, blocks: [{ id: 't', type: 'text', content: [{ type: 'paragraph', children: [{ text: 'Hi {first_name} {last_name}, {email}' }] }] }] }
+    const res = await POST(makeRequest({ userIds: ['u1', 'u2'], type: 'promo', channel: 'email', title: 'Offer', email: { subject: 'For {first_name}', content: personal } }))
+    expect(res.status).toBe(200)
+    const calls = sendEmailMock.mock.calls
+    const anna = calls.find((call) => call[0] === 'anna@example.com')!
+    expect(anna[1]).toBe('For Anna')
+    expect(anna[2]).toContain('Hi Anna Maria &lt;b&gt;Ozola&lt;/b&gt;, anna@example.com')
+    expect(anna[3].text).toContain('Hi Anna Maria <b>Ozola</b>, anna@example.com')
+    const noName = calls.find((call) => call[0] === 'noname@example.com')!
+    expect(noName[1]).toBe('For ')
+    expect(noName[2]).toContain('Hi  , noname@example.com')
+  })
+
+  it('does not personalise the old form (sent as written, as before)', async () => {
+    userFindManyMock.mockResolvedValue([{ ...both, name: 'Anna Ozola' }])
+    await POST(makeRequest({ userIds: ['u1'], type: 'info', channel: 'email', title: 'Hi {first_name}', message: 'Text {email}' }))
+    const [, subject, html] = sendEmailMock.mock.calls[0]!
+    expect(subject).toBe('Hi {first_name}')
+    expect(html).toContain('Text {email}')
+  })
+
+  it('dry run counts letters per address: accounts sharing an address get one email', async () => {
+    userFindManyMock.mockResolvedValue([
+      { ...both, id: 'u1', email: 'Shared@Example.com' },
+      { ...both, id: 'u2', email: 'shared@example.com' },
+      { ...both, id: 'u3', email: 'own@example.com' },
+    ])
+    const res = await POST(makeRequest({ userIds: ['u1', 'u2', 'u3'], type: 'info', channel: 'both', dryRun: true }))
+    expect(await res.json()).toMatchObject({ email: 3, emailAddresses: 2, app: 3 })
+  })
+
   it('keeps the old form: title, message and internal link become heading, text and an open button', async () => {
     const previous = process.env.NEXT_PUBLIC_SITE_URL
     process.env.NEXT_PUBLIC_SITE_URL = 'https://shop.test'

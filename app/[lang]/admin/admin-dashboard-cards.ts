@@ -190,9 +190,9 @@ export function getAdminDashboardCards({ t, l, tl }: DashboardCardTranslations):
             border: 'border-l-primary/60',
             title: l('Рассылки', 'Mailings', 'Izsūtnes'),
             description: l(
-                'Рекламные письма подписчикам и уведомления клиентам: получатели, предпросмотр и отправка в одном месте',
-                'Marketing emails to subscribers and notifications to customers: recipients, preview and sending in one place',
-                'Reklāmas e-pasti abonentiem un paziņojumi klientiem: saņēmēji, priekšskatījums un nosūtīšana vienuviet'
+                'Рекламные рассылки и служебные уведомления: получатели, редактор письма, предпросмотр и отправка в одном месте',
+                'Marketing mailings and service notifications: recipients, the letter editor, preview and sending in one place',
+                'Reklāmas izsūtnes un servisa paziņojumi: saņēmēji, vēstules redaktors, priekšskatījums un nosūtīšana vienuviet'
             ),
             linkText: l('Открыть рассылки', 'Open mailings', 'Atvērt izsūtnes'),
         },

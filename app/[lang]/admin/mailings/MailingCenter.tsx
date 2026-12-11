@@ -3,19 +3,20 @@
 import { useState } from 'react';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useAdminLocale } from '@/lib/use-admin-locale';
-import type { MailingScenario, MailingStart } from './mailing-model';
+import { marketingAudiences, type MailingScenario, type MailingStart } from './mailing-model';
 import { useMarketingEmailComposer } from './useMarketingEmailComposer';
 import { MarketingEmailComposer } from './MarketingEmailComposer';
-import { NotificationComposer } from './NotificationComposer';
+import { ServiceNotificationComposer } from './ServiceNotificationComposer';
 
-function MarketingScenario({ start }: { start: MailingStart }): React.ReactElement {
-    const state = useMarketingEmailComposer({ audience: start.audience, segment: start.segment });
-    return <MarketingEmailComposer state={state} />;
+function MarketingScenario({ start, canMarketingEmail, canNotify }: { start: MailingStart; canMarketingEmail: boolean; canNotify: boolean }): React.ReactElement {
+    const state = useMarketingEmailComposer({ audience: start.audience, segment: start.segment, promoFilter: start.promoFilter }, canMarketingEmail);
+    return <MarketingEmailComposer state={state} canMarketingEmail={canMarketingEmail} canNotify={canNotify} />;
 }
 
 /**
- * Unified mailings centre, «Создать рассылку». Offers only the scenarios the server allowed
- * (page.tsx); the APIs behind each scenario keep their own permission checks.
+ * Unified mailings centre, «Создать рассылку»: «Рекламная рассылка» and «Служебное уведомление».
+ * Offers only the scenarios and audiences the server allowed (page.tsx); the APIs behind them keep
+ * their own permission checks, and the audience decides which one is called.
  */
 export default function MailingCenter({ canMarketingEmail, canNotify, start }: {
     canMarketingEmail: boolean
@@ -24,23 +25,24 @@ export default function MailingCenter({ canMarketingEmail, canNotify, start }: {
 }): React.ReactElement {
     const { l } = useAdminLocale();
     const [scenario, setScenario] = useState<MailingScenario | null>(start.scenario);
+    const canMarketing = marketingAudiences({ canMarketingEmail, canNotify }).length > 0;
     const scenarios: { value: MailingScenario; title: string; hint: string }[] = [
-        ...(canMarketingEmail ? [{
+        ...(canMarketing ? [{
             value: 'marketing' as const,
-            title: l('Рекламное письмо', 'Marketing email', 'Reklāmas e-pasts'),
+            title: l('Рекламная рассылка', 'Marketing mailing', 'Reklāmas izsūtne'),
             hint: l(
-                'Только email: все подписчики рекламных писем, в том числе без аккаунта, сегмент или выбранные адреса. Письмо из блоков: текст, изображения, кнопки.',
-                'Email only: all promotional email subscribers, including those without an account, a segment or picked addresses. A letter built from blocks: text, images, buttons.',
-                'Tikai e-pasts: visi reklāmas e-pastu abonenti, arī bez konta, segments vai izvēlētas adreses. Vēstule no blokiem: teksts, attēli, pogas.'
+                'Акции, новинки, предложения. Только тем, кто согласился получать рекламу: подписчикам, в том числе без аккаунта (email), или клиентам с аккаунтом (email и/или личный кабинет).',
+                'Promotions, new products, offers. Only to those who agreed to receive advertising: subscribers, including those without an account (email), or clients with an account (email and/or the personal account).',
+                'Akcijas, jaunumi, piedāvājumi. Tikai tiem, kas piekrituši saņemt reklāmu: abonentiem, arī bez konta (e-pasts), vai klientiem ar kontu (e-pasts un/vai personīgais konts).'
             ),
         }] : []),
         ...(canNotify ? [{
             value: 'notification' as const,
-            title: l('Уведомление клиентам', 'Client notification', 'Paziņojums klientiem'),
+            title: l('Служебное уведомление', 'Service notification', 'Servisa paziņojums'),
             hint: l(
-                'Клиенты с аккаунтом: личный кабинет и/или email, типы info, success, warning, promo. Внутренняя ссылка и вложения.',
-                'Clients with an account: the account and/or email, types info, success, warning, promo. Internal link and attachments.',
-                'Klienti ar kontu: konts un/vai e-pasts, tipi info, success, warning, promo. Iekšēja saite un pielikumi.'
+                'Сообщения о заказах, аккаунте, работе магазина — клиентам с аккаунтом по их настройкам уведомлений: email и/или личный кабинет. Не для рекламы.',
+                'Messages about orders, the account, how the shop works — to clients with an account by their notification settings: email and/or the personal account. Not for advertising.',
+                'Ziņas par pasūtījumiem, kontu, veikala darbu — klientiem ar kontu pēc viņu paziņojumu iestatījumiem: e-pasts un/vai personīgais konts. Ne reklāmai.'
             ),
         }] : []),
     ];
@@ -81,14 +83,14 @@ export default function MailingCenter({ canMarketingEmail, canNotify, start }: {
                     </fieldset>
 
                     {/* Both stay mounted while switching, so a draft in one is not lost. */}
-                    {canMarketingEmail && (
+                    {canMarketing && (
                         <section hidden={scenario !== 'marketing'} className="rounded-xl border border-border bg-card p-5">
-                            <MarketingScenario start={start} />
+                            <MarketingScenario start={start} canMarketingEmail={canMarketingEmail} canNotify={canNotify} />
                         </section>
                     )}
                     {canNotify && (
-                        <section hidden={scenario !== 'notification'}>
-                            <NotificationComposer start={{ type: start.type, filter: start.filter }} />
+                        <section hidden={scenario !== 'notification'} className="rounded-xl border border-border bg-card p-5">
+                            <ServiceNotificationComposer start={{ type: start.type, filter: start.serviceFilter }} />
                         </section>
                     )}
                 </>

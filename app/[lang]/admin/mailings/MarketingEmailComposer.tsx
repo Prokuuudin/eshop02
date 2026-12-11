@@ -1,48 +1,57 @@
 'use client';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import ConfirmActionDialog from '@/components/ConfirmActionDialog';
 import { useAdminLocale } from '@/lib/use-admin-locale';
-import { MAIL_LIMITS, renderVars } from '@/lib/mailings/document';
+import { NOTIFICATION_ACCENT } from '@/lib/mailings/render-email';
 import { BROADCAST_MAX_RECIPIENTS, getSegmentLabel } from '../customers/segments/segment-model';
 import { MarketingAudienceSummary } from './MarketingAudienceSummary';
-import { EmailPreview } from './EmailPreview';
-import { MAILING_SEGMENTS, type MarketingAudienceChoice, type MarketingSegmentChoice } from './mailing-model';
+import { MAILING_SEGMENTS, PROMO_FILTERS, marketingAudiences, type MarketingAudienceChoice, type MarketingSegmentChoice } from './mailing-model';
 import type { MarketingEmailComposerState } from './useMarketingEmailComposer';
-import { MailEditor } from './editor/MailEditor';
-import { MAIL_VARIABLES, errorBlockIndex, mailErrorMessage, previewMailHtml } from './editor/mail-editor-model';
+import { MailContentFields } from './editor/MailContentFields';
+import { errorBlockIndex, mailErrorMessage } from './editor/mail-editor-model';
 import { useUnsavedChangesWarning } from './editor/useUnsavedChangesWarning';
+import { AccountChannelField, AccountRecipientPicker } from './AccountRecipientPicker';
+import { AccountCardFields, AccountSendResultView, AttachmentsField } from './AccountCardFields';
 
-const AUDIENCE_CHOICES: MarketingAudienceChoice[] = ['marketing_all', 'manual', 'subscribers_no_account', 'segment'];
 const SEGMENT_CHOICES: MarketingSegmentChoice[] = ['all', ...MAILING_SEGMENTS];
 
-/** «Рекламное письмо»: marketing email to subscribers, a segment or picked addresses (/api/admin/broadcast). */
-export function MarketingEmailComposer({ state }: { state: MarketingEmailComposerState }): React.ReactElement {
+/**
+ * «Рекламная рассылка»: subscribers, a segment, picked addresses (broadcast, email only) or
+ * clients with an account (email and/or the account, attachments). The audience decides the
+ * mechanism; every recipient needs a marketing basis either way.
+ */
+export function MarketingEmailComposer({ state, canMarketingEmail, canNotify }: {
+    state: MarketingEmailComposerState
+    canMarketingEmail: boolean
+    canNotify: boolean
+}): React.ReactElement {
     const { l } = useAdminLocale();
     const s = state;
-    useUnsavedChangesWarning(s.dirty && !s.sending, l(
+    const a = s.account;
+    const audiences = marketingAudiences({ canMarketingEmail, canNotify });
+    useUnsavedChangesWarning(s.dirty && !s.busy, l(
         'Письмо не отправлено. Уйти со страницы и потерять его содержимое?',
         'The letter has not been sent. Leave the page and lose its content?',
         'Vēstule nav nosūtīta. Pamest lapu un zaudēt tās saturu?'
     ));
-    const sampleVars = { first_name: l('Иван', 'John', 'Jānis'), last_name: l('Петров', 'Smith', 'Bērziņš'), email: 'customer@example.com' };
-
     const segmentLabel = (segment: MarketingSegmentChoice) =>
         segment === 'all' ? l('Все клиенты', 'All customers', 'Visi klienti') : getSegmentLabel(segment, l);
     const audienceLabel = (choice: MarketingAudienceChoice): string => {
         if (choice === 'marketing_all') return l('Все доступные подписчики рекламных писем', 'All available promotional email subscribers', 'Visi pieejamie reklāmas e-pastu abonenti');
         if (choice === 'manual') return l('Выбрать вручную', 'Pick recipients by hand', 'Izvēlēties manuāli');
         if (choice === 'subscribers_no_account') return l('Подписчики без аккаунта', 'Subscribers without an account', 'Abonenti bez konta');
+        if (choice === 'accounts') return l('Клиенты с аккаунтом: email и/или личный кабинет', 'Clients with an account: email and/or the personal account', 'Klienti ar kontu: e-pasts un/vai personīgais konts');
         return l('Сегмент клиентов', 'Customer segment', 'Klientu segments');
     };
     const summaryLabel = s.audience === 'manual'
         ? l('Выбранные вручную получатели', 'Recipients picked by hand', 'Manuāli izvēlētie saņēmēji')
         : s.audience === 'segment' ? `${l('Сегмент', 'Segment', 'Segments')} «${segmentLabel(s.segment)}»` : audienceLabel(s.audience);
     const choiceHint = (choice: MarketingAudienceChoice): string => {
+        if (choice === 'accounts') return l('— выбор клиентов, вложения, карточка в кабинете', '— pick clients, attachments, an account card', '— klientu izvēle, pielikumi, konta kartīte');
         if (choice === 'manual') {
             const available = s.summary?.audiences.marketing_all.eligible;
             return available === undefined ? '…' : l(`— выбрано ${s.manualSelected.size} из ${available}`, `— ${s.manualSelected.size} of ${available} picked`, `— izvēlēti ${s.manualSelected.size} no ${available}`);
@@ -52,20 +61,19 @@ export function MarketingEmailComposer({ state }: { state: MarketingEmailCompose
     };
     const manualListed = s.manualList?.recipients.length ?? 0;
 
-    const previewHtml = previewMailHtml(s.docForSend, sampleVars, typeof window === 'undefined' ? '' : window.location.origin);
     const shownError = s.sendError ?? null;
     const errorBlock = errorBlockIndex(shownError?.path);
-    const subjectLength = s.subject.trim().length;
-    const preheaderLength = (s.doc.preheader ?? '').trim().length;
+    const letters = a.preview ? (a.preview.emailAddresses ?? a.preview.email) : 0;
+    const accountHint = s.validation ?? (a.nothingDelivered ? { error: 'channel_empty' } : null);
 
     return (
         <div className="mailing-marketing space-y-5">
-            <MarketingAudienceSummary summary={s.summary} />
+            {canMarketingEmail && <MarketingAudienceSummary summary={s.summary} />}
 
             <fieldset className="mailing-marketing__audience space-y-2">
                 <legend className="mb-1 text-sm font-medium">{l('Получатели', 'Recipients', 'Saņēmēji')}</legend>
                 <RadioGroup value={s.audience} onValueChange={(v) => s.setAudience(v as MarketingAudienceChoice)} className="grid gap-2">
-                    {AUDIENCE_CHOICES.map((choice) => (
+                    {audiences.map((choice) => (
                         <label key={choice} htmlFor={`mailing-audience-${choice}`} className="flex cursor-pointer items-start gap-2 text-sm">
                             <RadioGroupItem id={`mailing-audience-${choice}`} value={choice} className="mt-0.5" />
                             <span>
@@ -150,63 +158,41 @@ export function MarketingEmailComposer({ state }: { state: MarketingEmailCompose
                 </div>
             )}
 
-            <p className="text-xs text-muted-foreground">
-                {l('Получатели:', 'Recipients:', 'Saņēmēji:')} <strong className="text-foreground">{s.countReady ? s.recipientCount : '…'}</strong>
-                {` · ${summaryLabel} · `}{l('канал: email', 'channel: email', 'kanāls: e-pasts')}
-                {' · '}{l('Переменные:', 'Variables:', 'Mainīgie:')}{' '}
-                <code className="rounded bg-muted px-1">{'{first_name}'}</code>{' '}
-                <code className="rounded bg-muted px-1">{'{last_name}'}</code>{' '}
-                <code className="rounded bg-muted px-1">{'{email}'}</code>
-            </p>
-
-            <div className="space-y-1">
-                <div className="flex flex-wrap items-end justify-between gap-2">
-                    <label htmlFor="mailing-subject" className="block text-sm font-medium">{l('Тема письма', 'Email subject', 'E-pasta tēma')}</label>
-                    <div className="w-44">
-                        <Select value="" disabled={s.sending} onValueChange={(variable) => s.setSubject(`${s.subject}${s.subject && !s.subject.endsWith(' ') ? ' ' : ''}${variable}`)}>
-                            <SelectTrigger className="h-8 text-xs" aria-label={l('Вставить переменную в тему', 'Insert a variable into the subject', 'Ievietot mainīgo tēmā')}>
-                                <SelectValue placeholder={l('Вставить переменную', 'Insert a variable', 'Ievietot mainīgo')} />
-                            </SelectTrigger>
-                            <SelectContent onCloseAutoFocus={(event) => { event.preventDefault(); document.getElementById('mailing-subject')?.focus(); }}>
-                                {MAIL_VARIABLES.map((variable) => <SelectItem key={variable} value={variable}>{variable}</SelectItem>)}
-                            </SelectContent>
-                        </Select>
-                    </div>
-                </div>
-                <Input id="mailing-subject" value={s.subject} maxLength={MAIL_LIMITS.subject + 50} disabled={s.sending} aria-invalid={subjectLength > MAIL_LIMITS.subject}
-                    onChange={(e) => s.setSubject(e.target.value)}
-                    placeholder={l('Например: Привет, {first_name}! Специальное предложение для вас', 'For example: Hi, {first_name}! A special offer for you', 'Piemēram: Sveiki, {first_name}! Īpašs piedāvājums jums')} />
-                <p className={`text-right text-[11px] ${subjectLength > MAIL_LIMITS.subject ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>{subjectLength} / {MAIL_LIMITS.subject}</p>
-            </div>
-            <div className="space-y-1">
-                <label htmlFor="mailing-preheader" className="block text-sm font-medium">{l('Текст рядом с темой (необязательно)', 'Preview text next to the subject (optional)', 'Teksts blakus tēmai (pēc izvēles)')}</label>
-                <Input id="mailing-preheader" value={s.doc.preheader ?? ''} maxLength={MAIL_LIMITS.preheader + 50} disabled={s.sending} aria-invalid={preheaderLength > MAIL_LIMITS.preheader}
-                    onChange={(e) => { const preheader = e.target.value; s.setDoc((current) => ({ ...current, preheader })); }}
-                    placeholder={l('Короткая фраза, которую почтовая программа покажет в списке писем', 'A short line the mail program shows in the message list', 'Īsa frāze, ko pasta programma parāda vēstuļu sarakstā')} />
-                <p className={`text-right text-[11px] ${preheaderLength > MAIL_LIMITS.preheader ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>{preheaderLength} / {MAIL_LIMITS.preheader}</p>
-            </div>
-
-            <section aria-labelledby="mailing-content-title" className="space-y-2">
-                <h2 id="mailing-content-title" className="text-sm font-medium">{l('Содержимое письма', 'Letter content', 'Vēstules saturs')}</h2>
+            {s.viaAccounts ? (
+                <section aria-label={l('Клиенты с аккаунтом', 'Clients with an account', 'Klienti ar kontu')} className="mailing-marketing__accounts space-y-4 rounded-md border border-border p-3">
+                    <AccountChannelField state={a} idPrefix="mailing-marketing" disabled={a.sending} hint={l(
+                        'Реклама доставляется только по согласию: email — при согласии на рекламу или подтверждённой подписке и без отписки, в кабинете — при согласии в аккаунте. Выбор канала только сужает доставку.',
+                        'Promotions are delivered only with consent: email needs marketing consent or a confirmed sign-up and no opt-out, the account needs the account’s own consent. The channel choice only narrows delivery.',
+                        'Reklāma tiek piegādāta tikai ar piekrišanu: e-pastam vajadzīga piekrišana reklāmai vai apstiprināts abonements un nav atteikuma, kontam — piekrišana kontā. Kanāla izvēle tikai sašaurina piegādi.'
+                    )} />
+                    <AccountRecipientPicker state={a} filters={PROMO_FILTERS} idPrefix="mailing-marketing" disabled={a.sending} />
+                </section>
+            ) : (
                 <p className="text-xs text-muted-foreground">
-                    {l(
-                        'Соберите письмо из блоков: текст с форматированием, изображения и баннеры, кнопки, разделители. Порядок меняется стрелками или перетаскиванием за значок слева. Изображения — JPEG или PNG до 1 МБ, загруженные один раз можно использовать снова.',
-                        'Build the letter from blocks: formatted text, images and banners, buttons, dividers. Change the order with the arrows or by dragging the handle on the left. Images are JPEG or PNG up to 1 MB; an uploaded image can be reused.',
-                        'Veidojiet vēstuli no blokiem: formatēts teksts, attēli un baneri, pogas, atdalītāji. Secību maina ar bultiņām vai velkot aiz ikonas kreisajā pusē. Attēli — JPEG vai PNG līdz 1 MB; augšupielādētu attēlu var izmantot atkārtoti.'
-                    )}
+                    {l('Получатели:', 'Recipients:', 'Saņēmēji:')} <strong className="text-foreground">{s.countReady ? s.recipientCount : '…'}</strong>
+                    {` · ${summaryLabel} · `}{l('канал: email, одно письмо на адрес', 'channel: email, one letter per address', 'kanāls: e-pasts, viena vēstule katrai adresei')}
                 </p>
-                <MailEditor doc={s.doc} onChange={s.setDoc} images={s.images} disabled={s.sending} errorBlock={errorBlock} />
-            </section>
+            )}
 
-            <section aria-label={l('Предпросмотр', 'Preview', 'Priekšskatījums')} className="space-y-1">
-                <p className="text-sm font-medium">{l('Предпросмотр', 'Preview', 'Priekšskatījums')}</p>
-                <EmailPreview subject={renderVars(s.subject, sampleVars)} html={previewHtml} />
-            </section>
+            {!s.viaAccounts || a.sendsEmail ? (
+                <MailContentFields draft={s.draft} idPrefix="mailing-marketing" disabled={s.busy} errorBlock={errorBlock}
+                    accent={s.viaAccounts ? NOTIFICATION_ACCENT.promo : undefined} unsubscribe />
+            ) : (
+                <p className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+                    {l('Выбран канал «Только личный кабинет»: письмо не отправляется.', 'The channel is «Account only»: no letter is sent.', 'Izvēlēts kanāls «Tikai konts»: vēstule netiek sūtīta.')}
+                </p>
+            )}
+            {s.viaAccounts && a.createsCard && <AccountCardFields state={a} draft={s.draft} idPrefix="mailing-marketing" disabled={a.sending} />}
+            {s.viaAccounts && <AttachmentsField state={a} disabled={a.sending} />}
 
             <div className="flex flex-wrap items-center gap-3">
                 <ConfirmActionDialog
-                    title={l('Подтвердите рассылку', 'Confirm broadcast', 'Apstipriniet izsūtni')}
-                    description={l(
+                    title={l('Подтвердите рассылку', 'Confirm the mailing', 'Apstipriniet izsūtni')}
+                    description={s.viaAccounts ? l(
+                        `Рекламная рассылка клиентам с аккаунтом: писем ${letters}, карточек в кабинете ${a.preview?.app ?? 0}${a.attachments.length ? `, вложений ${a.attachments.length}` : ''}. Получат только клиенты с согласием на рекламу и без отписки, не больше одного письма на адрес. Это действие нельзя отменить.`,
+                        `Marketing mailing to clients with an account: ${letters} letters, ${a.preview?.app ?? 0} account cards${a.attachments.length ? `, ${a.attachments.length} attachments` : ''}. Only clients with marketing consent and no opt-out receive it, at most one letter per address. This cannot be undone.`,
+                        `Reklāmas izsūtne klientiem ar kontu: ${letters} vēstules, ${a.preview?.app ?? 0} konta kartītes${a.attachments.length ? `, ${a.attachments.length} pielikumi` : ''}. To saņems tikai klienti ar piekrišanu reklāmai un bez atteikuma, ne vairāk kā viena vēstule katrai adresei. Šo darbību nevar atsaukt.`
+                    ) : l(
                         `Рекламное письмо по email: ${summaryLabel} (${s.recipientCount}). Получат только адреса с согласием на рекламу или подтверждённой подпиской и без отписки, по одному письму на адрес. Это действие нельзя отменить.`,
                         `Marketing email: ${summaryLabel} (${s.recipientCount}). Only addresses with marketing consent or a confirmed sign-up and no opt-out receive it, one email per address. This cannot be undone.`,
                         `Reklāmas e-pasts: ${summaryLabel} (${s.recipientCount}). To saņems tikai adreses ar piekrišanu reklāmai vai apstiprinātu abonementu un bez atteikuma, viena vēstule katrai adresei. Šo darbību nevar atsaukt.`
@@ -216,16 +202,18 @@ export function MarketingEmailComposer({ state }: { state: MarketingEmailCompose
                     onConfirm={() => void s.send()}
                     trigger={
                         <Button disabled={!s.canSend}>
-                            {s.sending
-                                ? l(`Отправка (${s.recipientCount} писем)...`, `Sending (${s.recipientCount} emails)...`, `Sūta (${s.recipientCount} e-pasti)...`)
-                                : l(`Отправить: ${s.recipientCount}`, `Send to ${s.recipientCount}`, `Nosūtīt: ${s.recipientCount}`)}
+                            {s.busy
+                                ? l('Отправка…', 'Sending…', 'Sūta…')
+                                : s.viaAccounts
+                                  ? l(`Отправить: писем ${letters}, в кабинет ${a.preview?.app ?? 0}`, `Send: ${letters} letters, ${a.preview?.app ?? 0} cards`, `Nosūtīt: ${letters} vēstules, ${a.preview?.app ?? 0} kartītes`)
+                                  : l(`Отправить: ${s.recipientCount}`, `Send to ${s.recipientCount}`, `Nosūtīt: ${s.recipientCount}`)}
                         </Button>
                     }
                 />
-                {!shownError && s.validation && (
-                    <span className="text-xs text-muted-foreground">{mailErrorMessage(s.validation, l)}</span>
+                {!shownError && (s.viaAccounts ? accountHint : s.validation) && (
+                    <span className="text-xs text-muted-foreground">{mailErrorMessage((s.viaAccounts ? accountHint : s.validation)!, l)}</span>
                 )}
-                {s.recipientCount > BROADCAST_MAX_RECIPIENTS && (
+                {!s.viaAccounts && s.recipientCount > BROADCAST_MAX_RECIPIENTS && (
                     <span className="text-xs text-amber-700 dark:text-amber-400">
                         {s.audience === 'manual'
                             ? l(`В одной рассылке допустимо не более ${BROADCAST_MAX_RECIPIENTS} получателей. Снимите часть отметок.`, `A broadcast can have at most ${BROADCAST_MAX_RECIPIENTS} recipients. Unpick some addresses.`, `Vienā izsūtnē drīkst būt ne vairāk kā ${BROADCAST_MAX_RECIPIENTS} saņēmēju. Noņemiet daļu atzīmju.`)
@@ -240,7 +228,8 @@ export function MarketingEmailComposer({ state }: { state: MarketingEmailCompose
                 </div>
             )}
 
-            {s.result && (
+            {s.viaAccounts && <AccountSendResultView state={a} />}
+            {!s.viaAccounts && s.result && (
                 <div role="status" className={`rounded-lg border px-4 py-3 ${s.result.failed === 0 ? 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-900/20' : 'border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-900/20'}`}>
                     <p className="text-sm font-medium">
                         {l('Рассылка завершена:', 'Broadcast completed:', 'Izsūtne pabeigta:')}{' '}

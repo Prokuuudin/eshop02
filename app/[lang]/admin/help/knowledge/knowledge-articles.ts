@@ -139,7 +139,7 @@ const articles: KnowledgeArticle[] = [
         icon: '🔔',
         title: 'Рассылки',
         description:
-            'Единое место ручных рассылок (Маркетинг → Рассылки). «Рекламное письмо» — подписчикам с согласием, в том числе без аккаунта: вся аудитория, сегмент или выбранные адреса, переменные {first_name}, {last_name}, {email} и баннер. «Уведомление клиентам» — в кабинет и/или на email по настройкам клиента; выбор канала только сужает доставку. Перед отправкой проверьте число получателей и предпросмотр.',
+            'Единое место ручных рассылок (Маркетинг → Рассылки). «Рекламная рассылка» — только тем, кто согласился на рекламу: подписчикам, в том числе без аккаунта (вся аудитория, сегмент или выбранные адреса, только email), или клиентам с аккаунтом (email и/или личный кабинет, вложения); способ отправки выбирается автоматически по аудитории. «Служебное уведомление» — о заказах, аккаунте, работе магазина, клиентам с аккаунтом по их настройкам; не для рекламы. Письмо собирается в общем редакторе (текст, изображения, кнопки, переменные {first_name}, {last_name}, {email}); для кабинета — отдельный текст без переменных. Выбор канала только сужает доставку. Перед отправкой проверьте число писем и карточек и предпросмотр.',
         href: '/admin/mailings',
         linkLabel: 'Открыть рассылки',
     },
@@ -326,7 +326,7 @@ const articlesEn: ArticleTranslation[] = [
     ],
     [
         'Mailings',
-        'The one place for manual mailings (Marketing → Mailings). «Marketing email» goes to subscribers with consent, including those without an account: the whole audience, a segment or picked addresses, with variables and a banner. «Customer notification» goes to the account and/or email by each customer\'s settings; the channel choice only narrows delivery. Check the recipient count and preview before sending.',
+        'The one place for manual mailings (Marketing → Mailings). «Marketing mailing» goes only to those who agreed to advertising: subscribers, including those without an account (the whole audience, a segment or picked addresses, email only), or clients with an account (email and/or the personal account, attachments); the sending method follows from the audience. «Service notification» is about orders, the account or how the shop works, for clients with an account by their settings; not for advertising. The letter is built in the shared editor (text, images, buttons, variables {first_name}, {last_name}, {email}); the account gets its own text without variables. The channel choice only narrows delivery. Check the number of letters and cards and the preview before sending.',
         'Open mailings',
     ],
     [
@@ -474,7 +474,7 @@ const articlesLv: ArticleTranslation[] = [
     ],
     [
         'Izsūtnes',
-        'Vienota vieta manuālām izsūtnēm (Mārketings → Izsūtnes). «Reklāmas e-pasts» — abonentiem ar piekrišanu, arī bez konta: visa auditorija, segments vai izvēlētas adreses, ar mainīgajiem un baneri. «Paziņojums klientiem» — kontā un/vai e-pastā pēc klienta iestatījumiem; kanāla izvēle tikai sašaurina piegādi. Pirms nosūtīšanas pārbaudiet saņēmēju skaitu un priekšskatījumu.',
+        'Vienota vieta manuālām izsūtnēm (Mārketings → Izsūtnes). «Reklāmas izsūtne» — tikai tiem, kas piekrituši reklāmai: abonentiem, arī bez konta (visa auditorija, segments vai izvēlētas adreses, tikai e-pasts), vai klientiem ar kontu (e-pasts un/vai personīgais konts, pielikumi); sūtīšanas veids izriet no auditorijas. «Servisa paziņojums» — par pasūtījumiem, kontu, veikala darbu, klientiem ar kontu pēc viņu iestatījumiem; ne reklāmai. Vēstule tiek veidota kopīgajā redaktorā (teksts, attēli, pogas, mainīgie {first_name}, {last_name}, {email}); kontam — atsevišķs teksts bez mainīgajiem. Kanāla izvēle tikai sašaurina piegādi. Pirms nosūtīšanas pārbaudiet vēstuļu un kartīšu skaitu un priekšskatījumu.',
         'Atvērt izsūtnes',
     ],
     [

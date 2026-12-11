@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAIL_LIMITS, parseMailDocument, type MailBlock, type MailDocument, type MailTextNode } from '@/lib/mailings/document';
-import { renderMailDocument } from '@/lib/mailings/render-document';
+import { UNSUBSCRIBE_LABELS, renderMailDocument } from '@/lib/mailings/render-document';
 import {
     blockAllowance, createBlockDrag, draftHasContent, duplicateBlock, emptyMailDocument, errorBlockIndex, insertBlock, mailErrorMessage, moveBlock, newBlock,
     previewMailHtml, removeBlock, textNodesToTiptap, tiptapToTextNodes, validateForSend, type TiptapNode,
@@ -260,5 +260,15 @@ describe('previewMailHtml', () => {
 
     it('is null while there is nothing to show', () => {
         expect(previewMailHtml(emptyMailDocument(), vars, site)).toBeNull();
+    });
+
+    it('renders a notification as the send does: type colour, footer only for marketing', () => {
+        const doc: MailDocument = { version: 1, blocks: [textBlock('a', [{ type: 'paragraph', children: [{ text: 'Pasūtījums' }] }])] };
+        const service = previewMailHtml(doc, vars, site, { accent: '#d97706', unsubscribe: false });
+        expect(service).toBe(renderMailDocument(doc, { siteUrl: site, assetSrc: (asset) => `/api/media/${asset}`, unsubUrl: null, accent: '#d97706' }).html);
+        expect(service).not.toContain(UNSUBSCRIBE_LABELS[1]);
+        const promo = previewMailHtml(doc, vars, site, { accent: '#7c3aed', unsubscribe: true });
+        expect(promo).toContain('#7c3aed');
+        expect(promo).toContain(UNSUBSCRIBE_LABELS[1]);
     });
 });

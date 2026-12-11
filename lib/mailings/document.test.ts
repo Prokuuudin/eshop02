@@ -159,3 +159,12 @@ describe('old request forms as documents (content preserved)', () => {
     expect(legacyNotificationDocument('T', 'M', null, 'Open').blocks).toHaveLength(1)
   })
 })
+
+describe('accountMailVars', () => {
+  it('splits the account name like the broadcast audience: first word, then the rest', async () => {
+    const { accountMailVars } = await import('./document')
+    expect(accountMailVars('  Anna   Maria Ozola ', 'a@b.lv')).toEqual({ first_name: 'Anna', last_name: 'Maria Ozola', email: 'a@b.lv' })
+    expect(accountMailVars('Anna', 'a@b.lv')).toEqual({ first_name: 'Anna', last_name: '', email: 'a@b.lv' })
+    expect(accountMailVars(null, 'a@b.lv')).toEqual({ first_name: '', last_name: '', email: 'a@b.lv' })
+  })
+})

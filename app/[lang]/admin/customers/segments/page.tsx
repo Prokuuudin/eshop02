@@ -187,14 +187,14 @@ export default function AdminCustomerSegmentsPage(): React.ReactElement {
                                 <p className="text-sm text-muted-foreground">
                                     {activeTab === 'all'
                                         ? l(
-                                              'Рекламные письма создаются в разделе «Рассылки».',
-                                              'Marketing emails are created in Mailings.',
-                                              'Reklāmas e-pasti tiek veidoti sadaļā «Izsūtnes».'
+                                              'Рекламные рассылки создаются в разделе «Рассылки».',
+                                              'Marketing mailings are created in Mailings.',
+                                              'Reklāmas izsūtnes tiek veidotas sadaļā «Izsūtnes».'
                                           )
                                         : l(
-                                              `Рекламное письмо сегменту «${segmentLabel(activeTab)}» создаётся в разделе «Рассылки».`,
-                                              `A marketing email to the «${segmentLabel(activeTab)}» segment is created in Mailings.`,
-                                              `Reklāmas e-pasts segmentam «${segmentLabel(activeTab)}» tiek veidots sadaļā «Izsūtnes».`
+                                              `Рекламная рассылка сегменту «${segmentLabel(activeTab)}» создаётся в разделе «Рассылки».`,
+                                              `A marketing mailing to the «${segmentLabel(activeTab)}» segment is created in Mailings.`,
+                                              `Reklāmas izsūtne segmentam «${segmentLabel(activeTab)}» tiek veidota sadaļā «Izsūtnes».`
                                           )}
                                 </p>
                                 <Button asChild size="sm">

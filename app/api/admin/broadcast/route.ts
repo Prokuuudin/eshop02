@@ -8,6 +8,12 @@ import { CUSTOMER_SEGMENTS, type CustomerSegment } from '@/lib/admin/customer-se
 import { BROADCAST_LISTS, broadcastAudienceKey, getBroadcastAudienceCount, getBroadcastRecipients, type BroadcastAudience, type BroadcastList } from '@/lib/admin/broadcast-audience'
 import { invitationBatchId } from '@/lib/invitation-dispatch'
 import { prepareAuditedDelivery, recordAuditedDelivery } from '@/lib/audited-delivery'
+import { prisma } from '@/lib/prisma'
+import { mediaPath } from '@/lib/media-asset-store'
+import {
+  BROADCAST_BANNER_ALT_MAX_LENGTH, BROADCAST_BANNER_MAX_BYTES,
+  broadcastBannerLink, broadcastBannerMime, isBroadcastBannerName,
+} from '@/lib/broadcast-banner'
 
 export const runtime = 'nodejs'
 
@@ -26,16 +32,23 @@ function escAttr(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
-function wrapHtml(content: string, unsubUrl: string): string {
+type LetterBanner = { src: string; alt: string; link: string }
+
+function wrapHtml(content: string, unsubUrl: string, banner: LetterBanner | null): string {
   const escaped = content
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/\n/g, '<br>')
   const href = escAttr(unsubUrl)
+  let bannerHtml = ''
+  if (banner) {
+    const image = `<img src="${escAttr(banner.src)}" alt="${escAttr(banner.alt)}" width="552" style="display:block;width:552px;max-width:100%;height:auto;border:0"/>`
+    bannerHtml = `<div style="margin-top:20px">${banner.link ? `<a href="${escAttr(banner.link)}">${image}</a>` : image}</div>`
+  }
   return `
     <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#111827">
-      <div style="font-size:15px;line-height:1.7">${escaped}</div>
+      <div style="font-size:15px;line-height:1.7">${escaped}</div>${bannerHtml}
       <hr style="margin:28px 0;border:none;border-top:1px solid #e5e7eb"/>
       <p style="font-size:12px;color:#9ca3af;margin:0">
         <a href="${href}" style="color:#6b7280">Отписаться от рассылки</a> / <a href="${href}" style="color:#6b7280">Unsubscribe</a> / <a href="${href}" style="color:#6b7280">Atteikties no jaunumiem</a>
@@ -53,6 +66,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       audience?: { segment?: CustomerSegment; list?: BroadcastList; emails?: unknown }
       subject?: string
       body?: string
+      banner?: unknown
     }
     const batchId = invitationBatchId(request, actor.id, 'broadcast')
     if (!batchId) return NextResponse.json({ error: 'invalid_idempotency_key' }, { status: 400 })
@@ -67,6 +81,33 @@ export async function POST(request: NextRequest): Promise<Response> {
     const bodyText = body.body?.trim() ?? ''
     if (!subject)           return NextResponse.json({ error: 'subject_required' }, { status: 400 })
     if (!bodyText)          return NextResponse.json({ error: 'body_required' },    { status: 400 })
+
+    let banner: LetterBanner | null = null
+    if (body.banner !== undefined) {
+      if (!body.banner || typeof body.banner !== 'object' || Array.isArray(body.banner)) {
+        return NextResponse.json({ error: 'invalid_banner' }, { status: 400 })
+      }
+      const { name, alt, link } = body.banner as Record<string, unknown>
+      if (typeof name !== 'string' || !isBroadcastBannerName(name) ||
+          typeof alt !== 'string' || !alt.trim() || alt.length > BROADCAST_BANNER_ALT_MAX_LENGTH ||
+          (link !== undefined && typeof link !== 'string')) {
+        return NextResponse.json({ error: 'invalid_banner' }, { status: 400 })
+      }
+      const target = broadcastBannerLink(link ?? '')
+      if (target === null) return NextResponse.json({ error: 'invalid_banner_link' }, { status: 400 })
+
+      // Only immutable assets produced by the broadcast upload can be referenced.
+      const asset = await prisma.mediaAsset.findUnique({ where: { name }, select: { size: true, mimeType: true } })
+      if (!asset || asset.size <= 0 || asset.size > BROADCAST_BANNER_MAX_BYTES ||
+          !broadcastBannerMime(asset.mimeType) || !name.endsWith(asset.mimeType === 'image/jpeg' ? '.jpg' : '.png')) {
+        return NextResponse.json({ error: 'invalid_banner_asset' }, { status: 400 })
+      }
+      const src = new URL(mediaPath(name), getSiteUrl())
+      if (src.protocol !== 'https:' || src.username || src.password) {
+        return NextResponse.json({ error: 'banner_https_unavailable' }, { status: 503 })
+      }
+      banner = { src: src.href, alt: alt.trim(), link: target }
+    }
 
     if (body.audience !== undefined && (typeof body.audience !== 'object' || body.audience === null || Array.isArray(body.audience))) {
       return NextResponse.json({ error: 'invalid_audience' }, { status: 400 })
@@ -204,11 +245,18 @@ export async function POST(request: NextRequest): Promise<Response> {
       }
       const unsubUrl = marketingUnsubUrl(recipient.email, baseUrl)
       const personalSubject = renderVars(subject, vars)
-      const personalHtml = wrapHtml(renderVars(bodyText, vars), unsubUrl)
+      const personalBody = renderVars(bodyText, vars)
+      const personalHtml = wrapHtml(personalBody, unsubUrl, banner)
 
       try {
         // Re-checked right before SMTP: a block set while this broadcast runs still applies.
-        const delivery = await sendMarketingEmail(recipient.email, personalSubject, personalHtml, { category: 'broadcast', consent: 'user_or_newsletter' }, { listUnsubscribeUrl: unsubUrl })
+        const text = banner
+          ? [personalBody, banner.alt, banner.link, `Отписаться / Unsubscribe / Atteikties: ${unsubUrl}`].filter(Boolean).join('\n\n')
+          : undefined
+        const delivery = await sendMarketingEmail(
+          recipient.email, personalSubject, personalHtml, { category: 'broadcast', consent: 'user_or_newsletter' },
+          { listUnsubscribeUrl: unsubUrl, ...(text !== undefined ? { text } : {}) },
+        )
         if (delivery === 'suppressed') {
           skipped++
           optedOutSkipped++

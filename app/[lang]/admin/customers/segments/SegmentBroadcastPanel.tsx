@@ -1,11 +1,15 @@
 'use client';
 
+import { useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import ConfirmActionDialog from '@/components/ConfirmActionDialog';
+import {
+    BROADCAST_BANNER_ACCEPT, BROADCAST_BANNER_ALT_MAX_LENGTH, BROADCAST_BANNER_URL_MAX_LENGTH,
+} from '@/lib/broadcast-banner';
 import { BROADCAST_MAX_RECIPIENTS, renderPreview, type BroadcastAudienceChoice } from './segment-model';
 import { MarketingAudienceSummary } from './MarketingAudienceSummary';
 import type { useCustomerSegmentsPage } from './useCustomerSegmentsPage';
@@ -19,7 +23,15 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
         setBResult, broadcastRecipientCount, sendBroadcast, sendButtonLabel, canSend,
         bAudience, setBAudience, audienceSummary, broadcastCountReady,
         manualList, manualError, manualSelected, toggleManual, selectAllManual, clearManual,
+        bBanner, setBBanner, bannerUploading, bannerError, bannerLink, uploadBanner, removeBanner,
+        mobilePreview, setMobilePreview, bSending,
     } = state;
+    const bannerInput = useRef<HTMLInputElement>(null);
+    const bannerPreview = bBanner && (
+        // The email also uses the original media URL and the image's intrinsic aspect ratio.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={`/api/media/${bBanner.name}`} alt={bBanner.alt} className="block h-auto w-full max-w-[552px]" />
+    );
 
     const audienceLabel = (choice: BroadcastAudienceChoice): string => {
         if (choice === 'marketing_all') {
@@ -337,47 +349,122 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                             </div>
 
                                             {bTab === 'edit' ? (
-                                                <Textarea
-                                                    id="broadcast-body"
-                                                    rows={7}
-                                                    value={bBody}
-                                                    onChange={(e) => setBBody(e.target.value)}
-                                                    placeholder={l(
-                                                        'Здравствуйте, {first_name}!\n\nПишем вам по поводу...',
-                                                        'Hello, {first_name}!\n\nWe are writing to you about...',
-                                                        'Sveiki, {first_name}!\n\nRakstām jums par...'
-                                                    )}
-                                                    className="w-full resize-none text-sm"
-                                                />
-                                            ) : (
-                                                <div className="rounded-lg border border-border bg-muted p-4 min-h-[176px]">
-                                                    {bBody ? (
-                                                        <div className="space-y-1">
-                                                            <p className="text-xs text-muted-foreground mb-3">
-                                                                {l('Тема:', 'Subject:', 'Tēma:')}{' '}
-                                                                <span className="text-foreground">
-                                                                    {renderPreview(
-                                                                        bSubject,
-                                                                        sampleVars
-                                                                    ) || '—'}
-                                                                </span>
-                                                            </p>
-                                                            <div className="text-sm text-foreground whitespace-pre-wrap leading-relaxed">
-                                                                {renderPreview(bBody, sampleVars)}
-                                                            </div>
-                                                            <p className="text-xs text-muted-foreground mt-4 pt-3 border-t border-border">
-                                                                {unsubscribeText}
-                                                            </p>
-                                                        </div>
-                                                    ) : (
-                                                        <p className="text-sm text-muted-foreground">
-                                                            {l(
-                                                                'Введите текст письма в редакторе',
-                                                                'Enter the email text in the editor',
-                                                                'Ievadiet e-pasta tekstu redaktorā'
-                                                            )}
+                                                <>
+                                                    <Textarea
+                                                        id="broadcast-body"
+                                                        rows={7}
+                                                        value={bBody}
+                                                        onChange={(e) => setBBody(e.target.value)}
+                                                        placeholder={l(
+                                                            'Здравствуйте, {first_name}!\n\nПишем вам по поводу...',
+                                                            'Hello, {first_name}!\n\nWe are writing to you about...',
+                                                            'Sveiki, {first_name}!\n\nRakstām jums par...'
+                                                        )}
+                                                        className="w-full resize-none text-sm"
+                                                    />
+                                                    <fieldset className="mt-4 space-y-3 rounded-md border border-border p-3" disabled={bSending}>
+                                                        <legend className="px-1 text-sm font-medium">
+                                                            {l('Рекламный баннер (необязательно)', 'Promotional banner (optional)', 'Reklāmas baneris (pēc izvēles)')}
+                                                        </legend>
+                                                        <p className="text-xs text-muted-foreground">
+                                                            {l('JPEG или PNG, до 1 МБ', 'JPEG or PNG, up to 1 MB', 'JPEG vai PNG, līdz 1 MB')}
                                                         </p>
-                                                    )}
+                                                        <input
+                                                            ref={bannerInput}
+                                                            type="file"
+                                                            accept={BROADCAST_BANNER_ACCEPT}
+                                                            hidden
+                                                            onChange={(event) => {
+                                                                const file = event.currentTarget.files?.[0];
+                                                                event.currentTarget.value = '';
+                                                                if (file) void uploadBanner(file);
+                                                            }}
+                                                        />
+                                                        <div className="flex flex-wrap gap-2">
+                                                            <Button type="button" size="sm" variant="outline" disabled={bannerUploading} onClick={() => bannerInput.current?.click()}>
+                                                                {bannerUploading
+                                                                    ? l('Загрузка…', 'Uploading…', 'Augšupielādē…')
+                                                                    : bBanner ? l('Заменить', 'Replace', 'Aizstāt') : l('Загрузить изображение', 'Upload image', 'Augšupielādēt attēlu')}
+                                                            </Button>
+                                                            {bBanner && (
+                                                                <Button type="button" size="sm" variant="outline" disabled={bannerUploading} onClick={removeBanner}>
+                                                                    {l('Удалить', 'Remove', 'Noņemt')}
+                                                                </Button>
+                                                            )}
+                                                        </div>
+                                                        {bannerError && (
+                                                            <p role="alert" className="text-sm text-destructive">
+                                                                {bannerError === 'size'
+                                                                    ? l('Размер файла превышает 1 МБ.', 'The file exceeds 1 MB.', 'Faila lielums pārsniedz 1 MB.')
+                                                                    : bannerError === 'format'
+                                                                        ? l('Выберите корректный файл JPEG или PNG.', 'Choose a valid JPEG or PNG file.', 'Izvēlieties derīgu JPEG vai PNG failu.')
+                                                                        : l('Загрузка не удалась. Попробуйте ещё раз.', 'Upload failed. Try again.', 'Augšupielāde neizdevās. Mēģiniet vēlreiz.')}
+                                                            </p>
+                                                        )}
+                                                        {bBanner && (
+                                                            <>
+                                                                <div className="max-w-40">{bannerPreview}</div>
+                                                                <label className="block space-y-1 text-sm">
+                                                                    <span>{l('Описание изображения (обязательно)', 'Image description (required)', 'Attēla apraksts (obligāts)')}</span>
+                                                                    <Input required maxLength={BROADCAST_BANNER_ALT_MAX_LENGTH} value={bBanner.alt}
+                                                                        onChange={(event) => setBBanner({ ...bBanner, alt: event.target.value })} />
+                                                                </label>
+                                                                <label className="block space-y-1 text-sm">
+                                                                    <span>{l('HTTPS-ссылка (необязательно)', 'HTTPS link (optional)', 'HTTPS saite (pēc izvēles)')}</span>
+                                                                    <Input type="url" maxLength={BROADCAST_BANNER_URL_MAX_LENGTH} value={bBanner.link}
+                                                                        aria-invalid={bannerLink === null}
+                                                                        onChange={(event) => setBBanner({ ...bBanner, link: event.target.value })} />
+                                                                    {bannerLink === null && (
+                                                                        <span className="block text-xs text-destructive">
+                                                                            {l('Введите полный адрес, начинающийся с https://.', 'Enter a full URL starting with https://.', 'Ievadiet pilnu adresi, kas sākas ar https://.')}
+                                                                        </span>
+                                                                    )}
+                                                                </label>
+                                                            </>
+                                                        )}
+                                                    </fieldset>
+                                                </>
+                                            ) : (
+                                                <div className="space-y-2">
+                                                    <Button type="button" size="sm" variant="outline" aria-pressed={mobilePreview} onClick={() => setMobilePreview(!mobilePreview)}>
+                                                        {l('Мобильная ширина', 'Mobile width', 'Mobilais platums')}
+                                                    </Button>
+                                                    <div className={`mx-auto min-h-[176px] w-full rounded-lg border border-border bg-muted p-4 ${mobilePreview ? 'max-w-[360px]' : 'max-w-[600px]'}`}>
+                                                        {bBody || bBanner ? (
+                                                            <div className="space-y-1">
+                                                                <p className="text-xs text-muted-foreground mb-3">
+                                                                    {l('Тема:', 'Subject:', 'Tēma:')}{' '}
+                                                                    <span className="text-foreground">
+                                                                        {renderPreview(
+                                                                            bSubject,
+                                                                            sampleVars
+                                                                        ) || '—'}
+                                                                    </span>
+                                                                </p>
+                                                                <div className="text-sm text-foreground whitespace-pre-wrap leading-relaxed">
+                                                                    {renderPreview(bBody, sampleVars)}
+                                                                </div>
+                                                                {bannerPreview && (
+                                                                    <div className="pt-4">
+                                                                        {bannerLink
+                                                                            ? <a href={bannerLink} target="_blank" rel="noopener noreferrer">{bannerPreview}</a>
+                                                                            : bannerPreview}
+                                                                    </div>
+                                                                )}
+                                                                <p className="text-xs text-muted-foreground mt-4 pt-3 border-t border-border">
+                                                                    {unsubscribeText}
+                                                                </p>
+                                                            </div>
+                                                        ) : (
+                                                            <p className="text-sm text-muted-foreground">
+                                                                {l(
+                                                                    'Введите текст письма в редакторе',
+                                                                    'Enter the email text in the editor',
+                                                                    'Ievadiet e-pasta tekstu redaktorā'
+                                                                )}
+                                                            </p>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             )}
                                         </div>
@@ -416,6 +503,11 @@ export function SegmentBroadcastPanel({ state }: { state: SegmentsState }): Reac
                                                     )}
                                                 </span>
                                             ) : null}
+                                            {bTab === 'preview' && bBanner && (!bBanner.alt.trim() || bannerLink === null) && (
+                                                <span className="text-xs text-destructive">
+                                                    {l('Проверьте описание и ссылку баннера в редакторе.', 'Check the banner description and link in the editor.', 'Pārbaudiet banera aprakstu un saiti redaktorā.')}
+                                                </span>
+                                            )}
                                             <span className="text-xs text-muted-foreground">
                                                 {l(
                                                     'Письмо получат только адреса с согласием на рекламу (или подтверждённой подпиской) и без отписки, по одному письму на адрес.',

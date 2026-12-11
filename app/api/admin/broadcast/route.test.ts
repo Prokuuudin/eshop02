@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   audits: [] as Audit[],
   queue: Promise.resolve() as Promise<unknown>,
   appendServerAudit: vi.fn(),
+  findAsset: vi.fn(),
 }))
 
 vi.mock('@/lib/marketing-suppression', async () => (await import('@/tests/helpers/marketing-suppression-mock')).marketingSuppressionPassthrough())
@@ -38,6 +39,7 @@ vi.mock('@/lib/admin/broadcast-audience', () => ({
 }))
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    mediaAsset: { findUnique: h.findAsset },
     $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
       const previous = h.queue
       let release = (): void => undefined
@@ -96,6 +98,7 @@ beforeEach(() => {
   h.audits = []
   h.queue = Promise.resolve()
   h.appendServerAudit.mockImplementation(writeAudit)
+  h.findAsset.mockResolvedValue({ size: 128, mimeType: 'image/png' })
   vi.mocked(requireAdmin).mockResolvedValue({ id: 'admin', email: 'admin@test.com' } as never)
   vi.mocked(getMarketingOptedOutSet).mockResolvedValue(new Set())
   // Everyone consented unless a test says otherwise.
@@ -128,6 +131,8 @@ describe('POST /api/admin/broadcast email lifecycle', () => {
     expect(anna[2]).not.toContain('Boris')
     expect(anna[2]).not.toContain('boris@test.com')
     expect(anna[2]).toContain('token=signed')
+    expect(anna[2]).not.toContain('<img')
+    expect(h.findAsset).not.toHaveBeenCalled()
     expect(anna[3]).toEqual({ listUnsubscribeUrl: expect.stringContaining('token=signed') })
     expect(marketingUnsubUrl).toHaveBeenCalledWith('anna@test.com', 'https://shop.test')
   })
@@ -162,6 +167,62 @@ describe('POST /api/admin/broadcast email lifecycle', () => {
     expect(sendEmail).toHaveBeenCalledWith('vip@test.com', expect.anything(), expect.anything(), expect.anything())
     expect(sendEmail).not.toHaveBeenCalledWith('attacker@test.com', expect.anything(), expect.anything(), expect.anything())
   })
+})
+
+describe('broadcast banner', () => {
+  const name = 'broadcast-banner-00000000-0000-4000-8000-000000000001.png'
+  const alt = 'Offer & "Summer" <2026>'
+  const link = 'https://shop.test/offer?a=1&b=2'
+  const payload = (banner: Record<string, unknown>) => ({
+    recipients: [THREE[2]], subject: 'An offer', body: 'Hello {first_name} <b>offer</b>', banner,
+  })
+
+  it.each([undefined, link])('renders a banner after the body with optional link %s', async (target) => {
+    const res = await send(payload({ name, alt, link: target }))
+    expect(res.status).toBe(200)
+    const [, , html, options] = vi.mocked(sendEmail).mock.calls[0]
+    expect(html).toContain('Hello Ok &lt;b&gt;offer&lt;/b&gt;')
+    expect(html).toContain(`<img src="https://shop.test/api/media/${name}" alt="Offer &amp; &quot;Summer&quot; &lt;2026&gt;"`)
+    expect(html).toContain('max-width:100%;height:auto')
+    expect(html.indexOf('<img')).toBeGreaterThan(html.indexOf('Hello Ok'))
+    expect(html.indexOf('token=signed')).toBeGreaterThan(html.indexOf('<img'))
+    expect(options).toMatchObject({
+      listUnsubscribeUrl: expect.stringContaining('token=signed'),
+      text: expect.stringContaining('token=signed'),
+    })
+    expect(options?.text).toContain(alt)
+    if (target) {
+      expect(html).toContain('<a href="https://shop.test/offer?a=1&amp;b=2"><img')
+      expect(options?.text).toContain(target)
+    } else {
+      expect(html).not.toContain('</a></div>')
+      expect(options?.text).not.toContain('/offer')
+    }
+  })
+
+  it.each(['javascript:alert(1)', 'http://shop.test', '//shop.test', 'https://user@shop.test', 'https://'])(
+    'rejects invalid banner link %s before processing the delivery',
+    async (link) => {
+      const res = await send(payload({ name, alt, link }))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'invalid_banner_link' })
+      expect(h.findAsset).not.toHaveBeenCalled()
+      expect(sendEmail).not.toHaveBeenCalled()
+      expect(h.audits).toHaveLength(0)
+    },
+  )
+
+  it.each([null, { size: 1024 * 1024 + 1, mimeType: 'image/png' }, { size: 128, mimeType: 'image/jpeg' }])(
+    'rejects missing or inadmissible banner assets %j',
+    async (asset) => {
+      h.findAsset.mockResolvedValueOnce(asset)
+      const res = await send(payload({ name, alt }))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'invalid_banner_asset' })
+      expect(sendEmail).not.toHaveBeenCalled()
+      expect(h.audits).toHaveLength(0)
+    },
+  )
 })
 
 describe('POST /api/admin/broadcast — input', () => {

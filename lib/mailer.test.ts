@@ -39,6 +39,20 @@ describe('mailer degradation', () => {
     }))
   })
 
+  it('passes the supplied plain text and preserves both unsubscribe headers', async () => {
+    sendMail.mockResolvedValue(undefined)
+    const listUnsubscribeUrl = 'https://shop.test/unsubscribe?token=signed'
+    const text = `Offer: https://shop.test/offer\n\nUnsubscribe: ${listUnsubscribeUrl}`
+    await sendEmail('buyer@example.test', 'Subject', '<p>Body</p>', { text, listUnsubscribeUrl })
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+      text,
+      headers: {
+        'List-Unsubscribe': `<${listUnsubscribeUrl}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      },
+    }))
+  })
+
   it('alerts and surfaces a permanent SMTP failure without retrying', async () => {
     sendMail.mockRejectedValue(Object.assign(new Error('mailbox rejected'), { responseCode: 550 }))
 

@@ -5,6 +5,7 @@ import type { NextRequest } from 'next/server'
 import { prisma, type ExtendedTransactionClient } from '@/lib/prisma'
 import { appendServerAudit } from '@/lib/server-audit'
 import type { ServerUser } from '@/lib/server-auth'
+import { isBroadcastBannerName } from '@/lib/broadcast-banner'
 
 // Media bytes live only in the MediaAsset table; there is no filesystem or
 // external storage copy, so every mutation and its audit row share one
@@ -59,7 +60,7 @@ export async function createMediaAsset(
   }, TRANSACTION_OPTIONS)
 }
 
-export type ReplaceMediaResult = 'replaced' | 'unchanged' | 'not_found'
+export type ReplaceMediaResult = 'replaced' | 'unchanged' | 'not_found' | 'protected'
 
 /** Replaces bytes in place under the same name, so every existing link keeps working. */
 export async function replaceMediaAsset(
@@ -67,6 +68,7 @@ export async function replaceMediaAsset(
   input: { mimeType: string; size: number; bytes: Uint8Array<ArrayBuffer> },
   audit: MediaAuditContext,
 ): Promise<ReplaceMediaResult> {
+  if (isBroadcastBannerName(name)) return 'protected'
   return prisma.$transaction(async (tx) => {
     const [current] = await lockAssets(tx, [name])
     if (!current) return 'not_found'
@@ -90,7 +92,7 @@ export async function replaceMediaAsset(
 /** Deletes the existing assets among `names`; resolves to the names actually deleted. */
 export async function deleteMediaAssets(names: string[], audit: MediaAuditContext): Promise<string[]> {
   return prisma.$transaction(async (tx) => {
-    const rows = await lockAssets(tx, [...new Set(names)])
+    const rows = await lockAssets(tx, [...new Set(names)].filter((name) => !isBroadcastBannerName(name)))
     if (rows.length === 0) return []
     const deleted = rows.map((row) => row.name)
     await tx.mediaAsset.deleteMany({ where: { name: { in: deleted } } })

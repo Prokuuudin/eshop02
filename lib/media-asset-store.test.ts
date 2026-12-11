@@ -98,6 +98,16 @@ beforeEach(() => {
   })
 })
 
+it('preserves broadcast media during replacement and bulk deletion of other files', async () => {
+  const name = 'broadcast-banner-00000000-0000-4000-8000-000000000001.png'
+  seed({ [name]: OLD, 'logo.png': OLD })
+  await expect(replaceMediaAsset(name, { mimeType: 'image/png', size: NEW.length, bytes: NEW }, audit))
+    .resolves.toBe('protected')
+  await expect(deleteMediaAssets([name, 'logo.png'], audit)).resolves.toEqual(['logo.png'])
+  expect(h.state.assets[name]).toMatchObject({ data: OLD, updatedAt: 0 })
+  expect(h.state.audits.map(({ input }) => [input.action, input.entityId])).toEqual([['media.deleted', 'logo.png']])
+})
+
 describe('createMediaAsset', () => {
   it('stores the asset and audits name, path, type, size and hash in one transaction', async () => {
     await createMediaAsset({ name: '1-new.png', mimeType: 'image/png', size: NEW.length, bytes: NEW }, audit)

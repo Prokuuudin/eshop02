@@ -132,7 +132,7 @@ describe('POST /api/admin/notifications/send', () => {
     })
   })
 
-  it('uses each customer email preference even when the request tries to override it', async () => {
+  it('never adds a channel the client did not choose: an admin choice of the account only narrows', async () => {
     getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
     userFindManyMock.mockResolvedValue([
       { id: 'u1', email: 'alice@example.com', notificationChannel: 'email', notificationsSubscribed: true, marketingConsent: true },
@@ -149,9 +149,56 @@ describe('POST /api/admin/notifications/send', () => {
     }))
     const json = await res.json()
     expect(res.status).toBe(200)
+    // Email-only clients: «account only» neither creates an in-app notification nor sends email.
+    expect(json.appDelivered).toBe(0)
+    expect(json.emailsSent).toBe(0)
+    expect(json.channelNotChosen).toEqual({ app: 0, email: 2 })
+    expect(notificationCreateManyMock).not.toHaveBeenCalled()
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('sends by each client preference when no channel is chosen', async () => {
+    getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
+    userFindManyMock.mockResolvedValue([
+      { id: 'u1', email: 'alice@example.com', notificationChannel: 'email', notificationsSubscribed: true, marketingConsent: true },
+      { id: 'u2', email: 'bob@example.com', notificationChannel: 'email', notificationsSubscribed: true, marketingConsent: true },
+    ])
+    sendEmailMock.mockResolvedValue(undefined)
+    const res = await POST(makeRequest({ userIds: ['u1', 'u2'], title: 'Sale', message: 'Big discounts', type: 'success' }))
+    const json = await res.json()
+    expect(res.status).toBe(200)
     expect(json.emailsSent).toBe(2)
     expect(json.emailsFailed).toBe(0)
     expect(sendEmailMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('narrows a client with both channels to the channel the admin chose', async () => {
+    getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
+    userFindManyMock.mockResolvedValue([
+      { id: 'u1', email: 'alice@example.com', notificationChannel: 'both', notificationsSubscribed: true, marketingConsent: true },
+    ])
+    notificationCreateManyMock.mockResolvedValue({ count: 1 })
+    sendEmailMock.mockResolvedValue(undefined)
+    const emailOnly = await (await POST(makeRequest({ userIds: ['u1'], title: 'T', message: 'M', type: 'info', channel: 'email' }))).json()
+    expect(emailOnly).toMatchObject({ appDelivered: 0, emailsSent: 1, channel: 'email', channelNotChosen: { app: 1, email: 0 } })
+    expect(notificationCreateManyMock).not.toHaveBeenCalled()
+    vi.clearAllMocks()
+    getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
+    userFindManyMock.mockResolvedValue([
+      { id: 'u1', email: 'alice@example.com', notificationChannel: 'both', notificationsSubscribed: true, marketingConsent: true },
+    ])
+    notificationCreateManyMock.mockResolvedValue({ count: 1 })
+    const appOnly = await (await POST(makeRequest({ userIds: ['u1'], title: 'T', message: 'M', type: 'info', channel: 'app' }))).json()
+    expect(appOnly).toMatchObject({ appDelivered: 1, emailsSent: 0, channel: 'app', channelNotChosen: { app: 0, email: 1 } })
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects an unknown channel choice before planning', async () => {
+    getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
+    const res = await POST(makeRequest({ userIds: ['u1'], title: 'T', message: 'M', type: 'info', channel: 'sms' }))
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('invalid_channel')
+    expect(userFindManyMock).not.toHaveBeenCalled()
   })
 
   it('counts failed emails separately, still returns 200', async () => {
@@ -200,7 +247,6 @@ describe('POST /api/admin/notifications/send', () => {
       title: 'T',
       message: 'M',
       type: 'info',
-      channel: 'email',
     }))
     const json = await res.json()
     expect(res.status).toBe(200)
@@ -279,7 +325,7 @@ describe('POST /api/admin/notifications/send', () => {
     expect(sendEmailMock).toHaveBeenCalledWith(expect.any(String), 'Happy New Year', expect.any(String), { attachments: [
       expect.objectContaining({ filename: 'Greeting.png', contentType: 'image/png' }),
       expect.objectContaining({ filename: 'Offer.pdf', contentType: 'application/pdf' }),
-    ] })
+    ], text: 'Happy New Year\n\nBest wishes' })
   })
 })
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countPlans, planRecipient, type RecipientFlags } from '@/lib/notification-eligibility'
+import { countPlans, isNotificationChannelChoice, narrowPlan, planRecipient, type RecipientFlags } from '@/lib/notification-eligibility'
 
 const client = (overrides: Partial<RecipientFlags> = {}): RecipientFlags => ({
   email: 'client@example.com', notificationsSubscribed: false, notificationChannel: 'app',
@@ -48,5 +48,24 @@ describe('countPlans', () => {
       appExcluded: { no_consent: 1, opted_out: 1, notifications_off: 1, channel: 0 },
       emailExcluded: { no_consent: 1, opted_out: 1, invalid_email: 0, notifications_off: 0, channel: 0 },
     })
+  })
+})
+
+describe('narrowPlan — the admin channel choice only narrows', () => {
+  const full = { app: true, email: true, appReason: null, emailReason: null }
+  const none = { app: false, email: false, appReason: 'channel' as const, emailReason: 'no_consent' as const }
+  it('keeps the plan for both, drops the other channel for email or app', () => {
+    expect(narrowPlan(full, 'both')).toEqual(full)
+    expect(narrowPlan(full, 'email')).toMatchObject({ app: false, email: true })
+    expect(narrowPlan(full, 'app')).toMatchObject({ app: true, email: false })
+  })
+  it('never adds a channel the client plan does not have', () => {
+    for (const choice of ['both', 'email', 'app'] as const) {
+      expect(narrowPlan(none, choice)).toEqual(none)
+    }
+  })
+  it('accepts only the three choices', () => {
+    expect(['both', 'email', 'app'].every(isNotificationChannelChoice)).toBe(true)
+    expect([undefined, '', 'sms', 'BOTH', 1].some(isNotificationChannelChoice)).toBe(false)
   })
 })

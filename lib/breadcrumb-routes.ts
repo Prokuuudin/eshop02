@@ -40,6 +40,7 @@ export const PAGE_ROUTES: readonly string[] = [
     '/admin/help/onboarding',
     '/admin/import',
     '/admin/invitations',
+    '/admin/mailings',
     '/admin/marketing/analytics',
     '/admin/marketing/campaigns',
     '/admin/marketing/discounts',

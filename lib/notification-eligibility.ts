@@ -62,6 +62,22 @@ export function planRecipient(type: NotificationType, u: RecipientFlags): Recipi
   return { app: appReason === null, email: emailReason === null, appReason, emailReason }
 }
 
+/**
+ * The admin's channel choice for one send: both (each client's own settings, as before), email
+ * only or the account only. It only narrows a plan, never adds a channel: consent, opt-out and
+ * the client's notification settings are decided by planRecipient first.
+ */
+export const NOTIFICATION_CHANNEL_CHOICES = ['both', 'email', 'app'] as const
+export type NotificationChannelChoice = typeof NOTIFICATION_CHANNEL_CHOICES[number]
+
+export function isNotificationChannelChoice(value: unknown): value is NotificationChannelChoice {
+  return typeof value === 'string' && (NOTIFICATION_CHANNEL_CHOICES as readonly string[]).includes(value)
+}
+
+export function narrowPlan(plan: RecipientPlan, choice: NotificationChannelChoice): RecipientPlan {
+  return { ...plan, app: plan.app && choice !== 'email', email: plan.email && choice !== 'app' }
+}
+
 export type DeliveryCounts = {
   app: number
   email: number

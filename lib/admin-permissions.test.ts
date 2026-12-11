@@ -66,5 +66,8 @@ describe('admin permissions', () => {
     expect(permissionForAdminPath('/admin/orders/new')).toBe('orders.update')
     expect(permissionForAdminPath('/en/admin/products/bulk-price')).toBe('prices.update')
     expect(permissionForAdminPath('/admin/accounts')).toBe('customers.read')
+    for (const path of ['/admin/mailings', '/ru/admin/mailings', '/lv/admin/mailings?scenario=marketing', '/en/admin/mailings/x']) {
+      expect(permissionForAdminPath(path.split('?')[0])).toBe('marketing.manage')
+    }
   })
 })

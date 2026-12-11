@@ -14,6 +14,7 @@ import {
   BROADCAST_BANNER_ALT_MAX_LENGTH, BROADCAST_BANNER_MAX_BYTES,
   broadcastBannerLink, broadcastBannerMime, isBroadcastBannerName,
 } from '@/lib/broadcast-banner'
+import { renderBroadcastEmail, renderVars, type EmailBanner } from '@/lib/mailings/render-email'
 
 export const runtime = 'nodejs'
 
@@ -23,38 +24,6 @@ const BROADCAST_EVENTS = { prepared: 'broadcast.prepared', recorded: 'broadcast.
 type BroadcastResult = { channel: 'email'; sent: number; failed: number; skipped: number; optedOut?: number; noConsent?: number }
 
 type Recipient = { email: string; firstName: string; lastName: string }
-
-function renderVars(template: string, vars: Record<string, string>): string {
-  return template.replace(/\{(\w+)\}/g, (_, key) => vars[key] ?? `{${key}}`)
-}
-
-function escAttr(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
-
-type LetterBanner = { src: string; alt: string; link: string }
-
-function wrapHtml(content: string, unsubUrl: string, banner: LetterBanner | null): string {
-  const escaped = content
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/\n/g, '<br>')
-  const href = escAttr(unsubUrl)
-  let bannerHtml = ''
-  if (banner) {
-    const image = `<img src="${escAttr(banner.src)}" alt="${escAttr(banner.alt)}" width="552" style="display:block;width:552px;max-width:100%;height:auto;border:0"/>`
-    bannerHtml = `<div style="margin-top:20px">${banner.link ? `<a href="${escAttr(banner.link)}">${image}</a>` : image}</div>`
-  }
-  return `
-    <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#111827">
-      <div style="font-size:15px;line-height:1.7">${escaped}</div>${bannerHtml}
-      <hr style="margin:28px 0;border:none;border-top:1px solid #e5e7eb"/>
-      <p style="font-size:12px;color:#9ca3af;margin:0">
-        <a href="${href}" style="color:#6b7280">Отписаться от рассылки</a> / <a href="${href}" style="color:#6b7280">Unsubscribe</a> / <a href="${href}" style="color:#6b7280">Atteikties no jaunumiem</a>
-      </p>
-    </div>`
-}
 
 export async function POST(request: NextRequest): Promise<Response> {
   const actor = await requireAdmin()
@@ -82,7 +51,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     if (!subject)           return NextResponse.json({ error: 'subject_required' }, { status: 400 })
     if (!bodyText)          return NextResponse.json({ error: 'body_required' },    { status: 400 })
 
-    let banner: LetterBanner | null = null
+    let banner: EmailBanner | null = null
     if (body.banner !== undefined) {
       if (!body.banner || typeof body.banner !== 'object' || Array.isArray(body.banner)) {
         return NextResponse.json({ error: 'invalid_banner' }, { status: 400 })
@@ -245,17 +214,13 @@ export async function POST(request: NextRequest): Promise<Response> {
       }
       const unsubUrl = marketingUnsubUrl(recipient.email, baseUrl)
       const personalSubject = renderVars(subject, vars)
-      const personalBody = renderVars(bodyText, vars)
-      const personalHtml = wrapHtml(personalBody, unsubUrl, banner)
+      const letter = renderBroadcastEmail({ body: renderVars(bodyText, vars), banner, unsubUrl })
 
       try {
         // Re-checked right before SMTP: a block set while this broadcast runs still applies.
-        const text = banner
-          ? [personalBody, banner.alt, banner.link, `Отписаться / Unsubscribe / Atteikties: ${unsubUrl}`].filter(Boolean).join('\n\n')
-          : undefined
         const delivery = await sendMarketingEmail(
-          recipient.email, personalSubject, personalHtml, { category: 'broadcast', consent: 'user_or_newsletter' },
-          { listUnsubscribeUrl: unsubUrl, ...(text !== undefined ? { text } : {}) },
+          recipient.email, personalSubject, letter.html, { category: 'broadcast', consent: 'user_or_newsletter' },
+          { listUnsubscribeUrl: unsubUrl, text: letter.text },
         )
         if (delivery === 'suppressed') {
           skipped++

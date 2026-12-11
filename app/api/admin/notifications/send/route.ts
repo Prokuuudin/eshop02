@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { escapeHtml as escHtml } from '@/lib/escape-html'
 import { logApiError } from '@/lib/observability'
 import { requireAdminPermission } from '@/lib/server-auth'
 import { appendServerAudit } from '@/lib/server-audit'
@@ -7,7 +6,8 @@ import { prisma } from '@/lib/prisma'
 import { newsletterSubscriberUserIds, sendMarketingEmail, suppressedUserIds } from '@/lib/marketing-suppression'
 import { marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
 import { getSiteUrl } from '@/lib/site-url'
-import { NOTIFICATION_TYPES, countPlans, planRecipient, type NotificationType } from '@/lib/notification-eligibility'
+import { NOTIFICATION_TYPES, countPlans, isNotificationChannelChoice, narrowPlan, planRecipient, type NotificationChannelChoice, type NotificationType } from '@/lib/notification-eligibility'
+import { renderNotificationEmail } from '@/lib/mailings/render-email'
 
 export const runtime = 'nodejs'
 const MAX_RECIPIENTS = 500
@@ -15,7 +15,6 @@ const TITLE_MAX = 150
 const MESSAGE_MAX = 5000
 const EMAIL_CONCURRENCY = 5
 type AllowedType = NotificationType
-const TYPE_COLOR: Record<AllowedType, string> = { info: '#4f46e5', success: '#059669', warning: '#d97706', promo: '#7c3aed' }
 
 function isSafeInternalPath(value: string): boolean {
   return /^\/(?!\/)/u.test(value) && !/[\u0000-\u001f\u007f]/u.test(value)
@@ -25,24 +24,17 @@ function assetName(value: string): string | null {
   const match = /^\/api\/media\/([^/?#]+)$/u.exec(value)
   try { return match ? decodeURIComponent(match[1]) : null } catch { return null }
 }
-function buildHtml(title: string, message: string, type: AllowedType, link: string | null, siteUrl: string, unsubUrl: string | null): string {
-  const accent = TYPE_COLOR[type]
-  const fullLink = link ? `${siteUrl.replace(/\/$/u, '')}${link}` : null
-  const unsub = unsubUrl ? escHtml(unsubUrl) : null
-  const footer = unsub
-    ? `<hr style="margin:28px 0;border:none;border-top:1px solid #e5e7eb"/><p style="font-size:12px;color:#9ca3af;margin:0"><a href="${unsub}" style="color:#6b7280">Atteikties no reklāmas e-pastiem</a> / <a href="${unsub}" style="color:#6b7280">Отписаться от рекламных писем</a> / <a href="${unsub}" style="color:#6b7280">Unsubscribe from marketing emails</a></p>`
-    : ''
-  return `<div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px"><div style="border-left:4px solid ${accent};padding:16px 20px;background:#f9fafb;border-radius:0 8px 8px 0;margin-bottom:16px"><h2>${escHtml(title)}</h2><p>${escHtml(message)}</p></div>${fullLink ? `<a href="${escHtml(fullLink)}">Open</a>` : ''}${footer}</div>`
-}
-
 export async function POST(req: NextRequest): Promise<Response> {
   try {
     const caller = await requireAdminPermission('marketing.manage')
     if (!caller || caller instanceof NextResponse || caller.platformRole !== 'admin') return caller instanceof NextResponse ? caller : NextResponse.json({ error: 'forbidden' }, { status: 403 })
-    const body = await req.json().catch(() => null) as { userIds?: unknown; title?: unknown; message?: unknown; type?: unknown; link?: unknown; attachments?: unknown; dryRun?: unknown } | null
+    const body = await req.json().catch(() => null) as { userIds?: unknown; title?: unknown; message?: unknown; type?: unknown; link?: unknown; attachments?: unknown; dryRun?: unknown; channel?: unknown } | null
     const userIds = [...new Set(Array.isArray(body?.userIds) ? body.userIds.filter((id): id is string => typeof id === 'string' && id.length > 0) : [])]
     const type: AllowedType = NOTIFICATION_TYPES.includes(body?.type as AllowedType) ? body?.type as AllowedType : 'info'
     const dryRun = body?.dryRun === true
+    // The admin's channel choice only narrows each client's plan (absent = both, as before).
+    if (body?.channel !== undefined && !isNotificationChannelChoice(body.channel)) return NextResponse.json({ error: 'invalid_channel' }, { status: 400 })
+    const channel: NotificationChannelChoice = isNotificationChannelChoice(body?.channel) ? body.channel : 'both'
     if (!userIds.length) return NextResponse.json({ error: 'no_recipients' }, { status: 400 })
     if (userIds.length > MAX_RECIPIENTS) return NextResponse.json({ error: 'too_many_recipients', max: MAX_RECIPIENTS }, { status: 400 })
 
@@ -65,8 +57,14 @@ export async function POST(req: NextRequest): Promise<Response> {
       suppressedUserIds(prisma, userIdsFound).then((list) => new Set(list)),
       newsletterSubscriberUserIds(prisma, userIdsFound).then((list) => new Set(list)),
     ])
-    const planned = users.map((u) => ({ u, plan: planRecipient(type, { ...u, marketingSuppressed: suppressedIds.has(u.id), newsletterSubscribed: subscribedIds.has(u.id) }) }))
+    const basePlans = users.map((u) => ({ u, plan: planRecipient(type, { ...u, marketingSuppressed: suppressedIds.has(u.id), newsletterSubscribed: subscribedIds.has(u.id) }) }))
+    const planned = basePlans.map(({ u, plan }) => ({ u, plan: narrowPlan(plan, channel) }))
     const counts = countPlans(planned.map((entry) => entry.plan))
+    // Clients who could receive a channel by their own settings, left out by the admin's choice.
+    const channelNotChosen = {
+      app: basePlans.filter((entry, i) => entry.plan.app && !planned[i].plan.app).length,
+      email: basePlans.filter((entry, i) => entry.plan.email && !planned[i].plan.email).length,
+    }
     const ineligibleSkipped = userIds.length - users.length
     // Promo email always carries a signed unsubscribe link; without the secret none is sent.
     const unsubscribeRequired = type === 'promo' && counts.email > 0
@@ -75,7 +73,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       // Selected ids that would receive nothing (not eligible at all, or no channel for this type).
       const reachable = new Set(planned.filter((entry) => entry.plan.app || entry.plan.email).map((entry) => entry.u.id))
       const unreachableIds = userIds.filter((id) => !reachable.has(id))
-      return NextResponse.json({ ok: true, dryRun: true, type, selected: userIds.length, ineligibleSkipped, ...counts, unreachableIds, unsubscribeAvailable: !unsubscribeRequired || unsubscribeAvailable })
+      return NextResponse.json({ ok: true, dryRun: true, type, channel, selected: userIds.length, ineligibleSkipped, ...counts, channelNotChosen, unreachableIds, unsubscribeAvailable: !unsubscribeRequired || unsubscribeAvailable })
     }
 
     const title = typeof body?.title === 'string' ? body.title.trim() : ''
@@ -112,15 +110,18 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (emailRecipients.length) {
       const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? ''
       const baseUrl = type === 'promo' ? getSiteUrl() : ''
+      const fullLink = link ? `${siteUrl.replace(/\/$/u, '')}${link}` : null
       const emailAttachments = attachmentAssets.map(({ item, asset }) => ({ filename: item.name, content: Buffer.from(asset.data), contentType: asset.mimeType }))
       const sendOne = (u: typeof emailRecipients[number]) => {
         if (type !== 'promo') {
-          return sendMarketingEmail(u.email, title, buildHtml(title, message, type, link, siteUrl, null), { category: 'admin_notification', userId: u.id }, { attachments: emailAttachments })
+          const letter = renderNotificationEmail({ title, message, type, link: fullLink, unsubUrl: null })
+          return sendMarketingEmail(u.email, title, letter.html, { category: 'admin_notification', userId: u.id }, { attachments: emailAttachments, text: letter.text })
         }
         // Promo is a marketing email: the basis (account consent or a confirmed newsletter
         // sign-up, as for broadcasts) and the opt-out are re-read right before SMTP.
         const unsubUrl = marketingUnsubUrl(u.email, baseUrl)
-        return sendMarketingEmail(u.email, title, buildHtml(title, message, type, link, siteUrl, unsubUrl), { category: 'admin_notification', userId: u.id, consent: 'user_or_newsletter' }, { attachments: emailAttachments, listUnsubscribeUrl: unsubUrl })
+        const letter = renderNotificationEmail({ title, message, type, link: fullLink, unsubUrl })
+        return sendMarketingEmail(u.email, title, letter.html, { category: 'admin_notification', userId: u.id, consent: 'user_or_newsletter' }, { attachments: emailAttachments, listUnsubscribeUrl: unsubUrl, text: letter.text })
       }
       for (let i = 0; i < emailRecipients.length; i += EMAIL_CONCURRENCY) {
         const results = await Promise.allSettled(emailRecipients.slice(i, i + EMAIL_CONCURRENCY).map(sendOne))
@@ -131,7 +132,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       }
     }
     const result = {
-      selected: userIds.length, ineligibleSkipped, appDelivered: appRecipients.length,
+      selected: userIds.length, ineligibleSkipped, channel, channelNotChosen, appDelivered: appRecipients.length,
       emailsPlanned: counts.email, emailsSent, emailsFailed,
       // Planned accounts sharing an address with another planned account: one email per address.
       emailsSharedAddress: counts.email - emailRecipients.length,

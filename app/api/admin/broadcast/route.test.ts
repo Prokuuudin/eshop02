@@ -133,7 +133,9 @@ describe('POST /api/admin/broadcast email lifecycle', () => {
     expect(anna[2]).toContain('token=signed')
     expect(anna[2]).not.toContain('<img')
     expect(h.findAsset).not.toHaveBeenCalled()
-    expect(anna[3]).toEqual({ listUnsubscribeUrl: expect.stringContaining('token=signed') })
+    expect(anna[3]).toEqual({ listUnsubscribeUrl: expect.stringContaining('token=signed'), text: expect.stringContaining('Private message for Anna One') })
+    expect(anna[2]).toContain('>Отписаться от рекламных писем</a>')
+    expect(anna[3]?.text).toContain('Unsubscribe from marketing emails')
     expect(marketingUnsubUrl).toHaveBeenCalledWith('anna@test.com', 'https://shop.test')
   })
 

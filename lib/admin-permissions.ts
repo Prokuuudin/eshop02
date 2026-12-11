@@ -106,6 +106,7 @@ const ADMIN_PATH_PERMISSIONS: ReadonlyArray<readonly [string, AdminPermission]> 
   ['/admin/accounts', 'customers.read'],
   ['/admin/invitations', 'users.manage'],
   ['/admin/marketing', 'marketing.manage'],
+  ['/admin/mailings', 'marketing.manage'],
   ['/admin/notifications', 'marketing.manage'],
   ['/admin/blog', 'content.manage'],
   ['/admin/content', 'content.manage'],

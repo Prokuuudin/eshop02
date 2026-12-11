@@ -1,31 +1,32 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-    BROADCAST_BANNER_MAX_BYTES, broadcastBannerLink, broadcastBannerMime, isBroadcastBannerName,
-    type BroadcastBanner,
-} from '@/lib/broadcast-banner';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { MailDocument } from '@/lib/mailings/document';
 import {
     BROADCAST_MAX_RECIPIENTS,
     type BroadcastRecipientList, type BroadcastResult, type MarketingAudienceSummaryData,
 } from '../customers/segments/segment-model';
 import type { MarketingAudienceChoice, MarketingSegmentChoice } from './mailing-model';
+import { draftHasContent, emptyMailDocument, validateForSend, type MailDocumentUpdate, type MailHint } from './editor/mail-editor-model';
+import { useMailImages } from './editor/useMailImages';
 
 type ComposerStart = { audience: MarketingAudienceChoice; segment: MarketingSegmentChoice };
-export type BannerLibrary = { status: 'loading' | 'error' } | { status: 'ready'; files: { name: string; createdAt: string }[] };
+/** A refusal of the send (server response or a check before it), shown as a message. */
+export type MailSendError = MailHint;
 
 /**
- * State of the «Рекламное письмо» scenario. Same requests and rules as the Segments broadcast
- * panel: /api/admin/marketing-audience for counts, /api/admin/broadcast/recipients for picking by
- * hand, /api/admin/broadcast (with an Idempotency-Key per click) for the send.
+ * State of the «Рекламное письмо» scenario. Same requests and rules as before:
+ * /api/admin/marketing-audience for counts, /api/admin/broadcast/recipients for picking by hand,
+ * /api/admin/broadcast (with an Idempotency-Key per click) for the send. The content is a
+ * MailDocument (stage 3b), sent as `content`; the server validates and renders it again.
  */
 function useMarketingEmailComposerState(start: ComposerStart) {
-    const [subject, setSubject] = useState('');
-    const [body, setBody] = useState('');
-    const [banner, setBanner] = useState<BroadcastBanner | null>(null);
-    const [bannerUploading, setBannerUploading] = useState(false);
-    const [bannerError, setBannerError] = useState<'size' | 'format' | 'upload' | null>(null);
-    const [library, setLibrary] = useState<BannerLibrary | null>(null);
+    const [subject, setSubjectState] = useState('');
+    const [doc, setDocState] = useState<MailDocument>(emptyMailDocument);
+    // The draft last sent successfully (subject + content), so leaving after a send does not ask.
+    const [sentDraft, setSentDraft] = useState<string | null>(null);
+    const [sendError, setSendError] = useState<MailSendError | null>(null);
+    const images = useMailImages();
     const [sending, setSending] = useState(false);
     // State updates are async: a ref stops a second click that lands before the re-render.
     const sendingRef = useRef(false);
@@ -84,68 +85,28 @@ function useMarketingEmailComposerState(start: ComposerStart) {
     const recipientCount = audience === 'manual' ? manualSelected.size : (audienceCount?.eligible ?? 0);
     const countReady = audience === 'manual' ? manualList !== null : audienceCount !== null;
 
-    const loadLibrary = useCallback(async () => {
-        setLibrary({ status: 'loading' });
-        try {
-            const response = await fetch('/api/admin/media?purpose=broadcast-banner', { cache: 'no-store' });
-            if (!response.ok) throw new Error('Banner list unavailable');
-            const { files } = await response.json() as { files: { name: string; createdAt: string }[] };
-            setLibrary({ status: 'ready', files: files.filter(({ name }) => isBroadcastBannerName(name)) });
-        } catch {
-            setLibrary({ status: 'error' });
-        }
-    }, []);
-    const toggleLibrary = () => {
-        if (library) setLibrary(null);
-        else void loadLibrary();
-    };
-
-    const selectBanner = (name: string) => {
-        setBanner((previous) => ({ name, alt: previous?.alt ?? '', link: previous?.link ?? '' }));
-        setBannerError(null);
-    };
-    const removeBanner = () => {
-        setBanner(null);
-        setBannerError(null);
-    };
-    const uploadBanner = async (file: File) => {
-        setBannerError(null);
-        if (file.size > BROADCAST_BANNER_MAX_BYTES) {
-            setBannerError('size');
-            return;
-        }
-        if (!broadcastBannerMime(file.type) || !file.size) {
-            setBannerError('format');
-            return;
-        }
-        setBannerUploading(true);
-        try {
-            const form = new FormData();
-            form.append('file', file);
-            form.append('purpose', 'broadcast-banner');
-            const response = await fetch('/api/admin/content/upload', { method: 'POST', body: form });
-            const uploaded = await response.json();
-            if (!response.ok || typeof uploaded.name !== 'string' || !isBroadcastBannerName(uploaded.name)) {
-                setBannerError(uploaded.error === 'unsupported_file_type' ? 'format' : 'upload');
-                return;
-            }
-            selectBanner(uploaded.name);
-            // An open list of uploaded banners shows the new one at once.
-            if (library) void loadLibrary();
-        } catch {
-            setBannerError('upload');
-        } finally {
-            setBannerUploading(false);
-        }
-    };
-    const bannerLink = banner ? broadcastBannerLink(banner.link) : '';
-    const bannerReady = !bannerUploading && (!banner || (!!banner.alt.trim() && bannerLink !== null));
+    const setSubject = (value: string) => { setSubjectState(value); setSendError(null); };
+    const setDoc = (value: MailDocumentUpdate) => { setDocState(value); setSendError(null); };
+    // Empty preheader is left out of the document that is sent.
+    const docForSend = useMemo<MailDocument>(() => {
+        const { preheader, ...rest } = doc;
+        return preheader?.trim() ? { ...rest, preheader: preheader.trim() } : rest;
+    }, [doc]);
+    const validation = useMemo(() => validateForSend(subject, docForSend), [subject, docForSend]);
+    const draftKey = useMemo(() => JSON.stringify([subject.trim(), docForSend]), [subject, docForSend]);
+    // Unsent content: leaving the page asks first. An empty form or the letter just sent is not.
+    const dirty = draftHasContent(subject, docForSend) && draftKey !== sentDraft;
 
     const send = async () => {
-        if (sendingRef.current || !subject.trim() || !body.trim() || !bannerReady) return;
+        if (sendingRef.current) return;
+        if (validation) {
+            setSendError(validation);
+            return;
+        }
         sendingRef.current = true;
         setSending(true);
         setResult(null);
+        setSendError(null);
         try {
             const res = await fetch('/api/admin/broadcast', {
                 method: 'POST',
@@ -157,15 +118,24 @@ function useMarketingEmailComposerState(start: ComposerStart) {
                         : audience === 'manual'
                           ? { list: 'marketing_all', emails: [...manualSelected] }
                           : { list: audience },
-                    subject,
-                    body,
-                    ...(banner ? { banner } : {}),
+                    subject: subject.trim(),
+                    content: docForSend,
                 }),
             });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            setResult(await res.json() as BroadcastResult);
+            const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+            if (!res.ok) {
+                setSendError({
+                    error: typeof data.error === 'string' ? data.error : 'server_error',
+                    path: typeof data.path === 'string' ? data.path : undefined,
+                    reason: typeof data.reason === 'string' ? data.reason : undefined,
+                    max: typeof data.max === 'number' ? data.max : undefined,
+                });
+                return;
+            }
+            setResult(data as unknown as BroadcastResult);
+            setSentDraft(draftKey);
         } catch {
-            setResult({ sent: 0, failed: recipientCount, failedEmails: [] });
+            setSendError({ error: 'network' });
         } finally {
             sendingRef.current = false;
             setSending(false);
@@ -173,13 +143,10 @@ function useMarketingEmailComposerState(start: ComposerStart) {
         }
     };
 
-    const canSend = !sending && bannerReady && !!subject.trim() && !!body.trim() && countReady
-        && recipientCount > 0 && recipientCount <= BROADCAST_MAX_RECIPIENTS;
+    const canSend = !sending && !validation && countReady && recipientCount > 0 && recipientCount <= BROADCAST_MAX_RECIPIENTS;
 
     return {
-        subject, setSubject, body, setBody,
-        banner, setBanner, bannerUploading, bannerError, bannerLink, library, toggleLibrary,
-        uploadBanner, selectBanner, removeBanner,
+        subject, setSubject, doc, setDoc, docForSend, validation, dirty, sendError, images,
         audience, setAudience, segment, setSegment, summary,
         manualList, manualError, manualSelected, toggleManual, selectAllManual, clearManual,
         recipientCount, countReady, sending, result, send, canSend,

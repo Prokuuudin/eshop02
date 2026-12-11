@@ -6,7 +6,7 @@
 
 ## Production
 
-* **Hosting:** Plesk/IIS serves `main`. Only the owner deploys (Plesk UI: Pull → NPM Install if `package*.json` changed → `build:plesk` → Restart App → `/api/health`; rollback = revert merge commit). Release handoffs state whether NPM Install, env changes or migrations are needed. See `docs/deploy-plesk.md`.
+* **Hosting:** Linux Plesk + Passenger (Node 24) serves a git checkout of `main` at the deployed SHA; Plesk Git and "Redeploy" are not used. Deploy only with the owner's explicit approval for that release, via the SSH procedure in `docs/deploy-plesk.md` (checkout SHA → read-only-DB `build:plesk` → Passenger restart → `/api/health` → targeted acceptance; rollback = same with the previous SHA). Release handoffs state whether `npm ci`/`prisma generate`, env changes or migrations are needed.
 * **Vercel:** not the production host; previews = staging on a separate Neon branch.
 * **Neon:** production DB. `.env.local` points at it: never test mutations via local dev; use a temporary Neon branch. Builds never migrate; migrations run only via `npm run db:migrate:deploy` after approval.
 * Against production Neon, never run `prisma migrate dev`, `prisma migrate reset`, `prisma db push`, `--force-reset` or any other command that can drop, reset or rewrite schema or data. A repaired migration history does not lift this ban.

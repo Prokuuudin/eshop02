@@ -6,19 +6,19 @@ disable-model-invocation: true
 
 # Hairshop Pro release
 
-Coordinate the GitHub release boundary. Apply `CLAUDE.md`; do not repeat its standing rules here. A release ends at the merged commit, not at Plesk deployment.
+Coordinate the GitHub release boundary. Apply `CLAUDE.md`; do not repeat its standing rules here. A release ends at the merged commit, not at production deployment.
 
 ## Prepare the PR
 
 1. Inspect the branch, `git status`, commits and diff against `origin/main`. Preserve unrelated worktree changes and stage explicit paths only.
 2. Summarize the intended release and determine the handoff facts:
-   - whether `package.json` or `package-lock.json` changed, so the owner knows whether Plesk needs NPM Install;
+   - whether `package.json` or `package-lock.json` changed, so the deployer knows whether `npm ci` and `prisma generate` are needed;
    - whether `prisma/schema.prisma` or `prisma/migrations/` changed; list migration directories or state `migrations: none`;
    - required environment changes, or `env changes: none`;
    - verification already completed and any intentionally skipped checks.
 3. Run only missing checks justified by the diff. Before committing, run `git diff --check`; do not bypass the repository pre-commit hook.
 4. Commit only release-scoped paths. Push the current feature branch and create or update a PR to `main` with `gh` when the invocation requests an actual PR, not merely a release assessment.
-5. Keep the PR body concise: Summary, Verification, and Deployment notes (NPM Install, migrations, env). Do not include secrets, private infrastructure details or customer data.
+5. Keep the PR body concise: Summary, Verification, and Deployment notes (`npm ci`/`prisma generate`, migrations, env). Do not include secrets, private infrastructure details or customer data.
 
 ## CI and review
 
@@ -34,4 +34,4 @@ Record the exact PR head SHA that passed CI and received merge approval as `<SHA
 
 Merge with the repository's merge-commit convention and the SHA guard: `gh pr merge --merge --match-head-commit <SHA>`. After merge, confirm the PR merge commit and read the full SHA of remote `main` (for example, `git ls-remote origin refs/heads/main`); do not substitute a stale local `main` SHA.
 
-Do not deploy, operate Plesk, run production migrations, merge another repository, or trigger infrastructure changes. Finish with the PR URL, merge SHA, migration/env/NPM-install handoff, and a clear statement that production deployment remains an owner action.
+Do not deploy, operate Plesk, run production migrations, merge another repository, or trigger infrastructure changes. Finish with the PR URL, merge SHA, migration/env/`npm ci` handoff, and a clear statement that production deployment is a separate step requiring the owner's explicit approval (`docs/deploy-plesk.md`).

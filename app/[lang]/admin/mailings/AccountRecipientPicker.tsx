@@ -168,14 +168,14 @@ export function AccountRecipientPicker({ state, filters, idPrefix, disabled }: {
                             {preview.email > letters && (
                                 <p className="text-muted-foreground">
                                     {l(
-                                        `У ${preview.email - letters} аккаунтов общий адрес с другими выбранными: по одному письму на адрес.`,
-                                        `${preview.email - letters} accounts share an address with other selected ones: one letter per address.`,
-                                        `${preview.email - letters} kontiem ir kopīga adrese ar citiem atlasītajiem: viena vēstule katrai adresei.`,
+                                        `Аккаунтов с тем же адресом, что у другого выбранного: ${preview.email - letters} — по одному письму на адрес.`,
+                                        `Accounts sharing an address with another selected one: ${preview.email - letters} — one letter per address.`,
+                                        `Konti ar tādu pašu adresi kā citam atlasītajam: ${preview.email - letters} — viena vēstule katrai adresei.`,
                                     )}
                                 </p>
                             )}
-                            {reasonsText(preview.emailExcluded, (r) => emailReasonText(r, l)) && <p className="text-muted-foreground">{l('Без письма', 'No letter', 'Bez vēstules')}: {reasonsText(preview.emailExcluded, (r) => emailReasonText(r, l))}</p>}
-                            {reasonsText(preview.appExcluded, (r) => appReasonText(r, l)) && <p className="text-muted-foreground">{l('Без карточки в кабинете', 'No account card', 'Bez konta kartītes')}: {reasonsText(preview.appExcluded, (r) => appReasonText(r, l))}</p>}
+                            {s.sendsEmail && reasonsText(preview.emailExcluded, (r) => emailReasonText(r, l)) && <p className="text-muted-foreground">{l('Без письма', 'No letter', 'Bez vēstules')}: {reasonsText(preview.emailExcluded, (r) => emailReasonText(r, l))}</p>}
+                            {s.createsCard && reasonsText(preview.appExcluded, (r) => appReasonText(r, l)) && <p className="text-muted-foreground">{l('Без карточки в кабинете', 'No account card', 'Bez konta kartītes')}: {reasonsText(preview.appExcluded, (r) => appReasonText(r, l))}</p>}
                             {(preview.channelNotChosen.app + preview.channelNotChosen.email) > 0 && (
                                 <p className="text-muted-foreground">
                                     {l(

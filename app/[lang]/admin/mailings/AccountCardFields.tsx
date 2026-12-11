@@ -169,7 +169,7 @@ export function AccountSendResultView({ state }: { state: AccountSendState }): R
     const r = state.result;
     if (!r) return null;
     const stopped = (r.emailsStoppedAtSend?.opted_out ?? 0) + (r.emailsStoppedAtSend?.no_consent ?? 0);
-    const excluded = reasonsText(r.emailExcluded, (reason) => emailReasonText(reason, l));
+    const excluded = state.sendsEmail ? reasonsText(r.emailExcluded, (reason) => emailReasonText(reason, l)) : '';
     return (
         <div role="status" className={`space-y-1 rounded-lg border px-4 py-3 ${(r.emailsFailed ?? 0) === 0 ? 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-900/20' : 'border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-900/20'}`}>
             <p className="text-sm font-medium">

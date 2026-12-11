@@ -1,8 +1,8 @@
 # Перенос на Linux/Plesk: Node.js 24 LTS
 
 Рабочий документ переноса `eshop02` с действующего Windows/IIS/Plesk (iisnode,
-Node.js 22) на новый Linux/Plesk (Ubuntu 24.04, Phusion Passenger). Действующий
-прод описан в [`deploy-plesk.md`](./deploy-plesk.md) и до переключения не меняется.
+Node.js 22) на новый Linux/Plesk (Ubuntu 24.04, Phusion Passenger). Перенос выполнен
+2026-12-10; действующий регламент деплоя — [`deploy-plesk.md`](./deploy-plesk.md).
 Хосты, логины и пути конкретного сервера в репозиторий не записываются.
 
 Последующий production cutover, перенос env и Scheduled Tasks, DNS/SSL и rollback
@@ -60,7 +60,7 @@ Postgres-сервис, без секретов). Выполняет только
 -   Warm-up `/_next/image` берёт адрес из `server.address()` (TCP или socket path);
     ошибка warm-up не фатальна, только `console.warn`.
 -   `SIGTERM`/`SIGINT` → `server.close()` → выход. На Linux это реально работает
-    (на Windows — нет, см. `deploy-plesk.md` §6).
+    (на Windows/iisnode не работал).
 -   `NODE_ENV=production` задаётся в Plesk (Application mode: production).
 -   Startup file: `server.js`; Application root — каталог с `package.json`.
     Сборка: `npm ci` → `npx prisma generate` (postinstall-хука нет) →

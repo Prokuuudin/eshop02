@@ -1,11 +1,11 @@
 ---
 name: production-check
-description: Perform a narrow read-only Hairshop Pro production check after an owner deployment. Use for post-deploy health or change verification, not staging tests or incident remediation.
+description: Perform a narrow read-only Hairshop Pro production check after a production deployment. Use for post-deploy health or change verification, not staging tests or incident remediation.
 ---
 
 # Hairshop Pro production check
 
-Verify only the deployed change and its immediate health signals. A merge does not prove that the owner deployed it; record the expected/deployed SHA or state that deployment identity is unconfirmed.
+Verify only the deployed change and its immediate health signals. A merge does not prove deployment: compare the expected SHA with the server checkout (`git rev-parse HEAD` over SSH when access exists) or state that deployment identity is unconfirmed.
 
 ## Check
 

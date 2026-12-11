@@ -114,6 +114,25 @@ export async function suppressedUserIds(db: Pick<ExtendedTransactionClient, '$qu
 }
 
 /**
+ * Ids of users whose normalized address has a confirmed newsletter sign-up (the key broadcasts
+ * read, lib/admin/broadcast-audience.ts; an unconfirmed double opt-in request is a different
+ * key and never counts). With `candidateIds` only those users are checked. A basis for
+ * marketing email only, never for in-app promo (lib/notification-eligibility.ts).
+ */
+export async function newsletterSubscriberUserIds(db: Pick<ExtendedTransactionClient, '$queryRaw'> = prisma, candidateIds?: string[]): Promise<string[]> {
+  if (candidateIds && candidateIds.length === 0) return []
+  const rows = candidateIds
+    ? await db.$queryRaw<Array<{ id: string }>>`
+        SELECT u.id FROM "User" u
+        JOIN "KeyValueSetting" k ON k.key = ${NEWSLETTER_SUBSCRIBER_PREFIX} || lower(btrim(u.email))
+        WHERE u.id IN (${Prisma.join(candidateIds)})`
+    : await db.$queryRaw<Array<{ id: string }>>`
+        SELECT u.id FROM "User" u
+        JOIN "KeyValueSetting" k ON k.key = ${NEWSLETTER_SUBSCRIBER_PREFIX} || lower(btrim(u.email))`
+  return rows.map((row) => row.id)
+}
+
+/**
  * Adds an email to the list. An existing row is kept as it is (the first, documented
  * reason wins and an admin entry is never downgraded by a later self-service click).
  * Returns whether a new row was created.

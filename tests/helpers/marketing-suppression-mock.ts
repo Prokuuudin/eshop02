@@ -11,6 +11,7 @@ export async function marketingSuppressionPassthrough(): Promise<Record<string, 
   return {
     MARKETING_SUPPRESSION_PREFIX: 'marketing:optout:',
     suppressedUserIds: vi.fn(async () => [] as string[]),
+    newsletterSubscriberUserIds: vi.fn(async () => [] as string[]),
     getMarketingSuppressions: vi.fn(async () => new Map()),
     isMarketingSuppressed: vi.fn(async () => false),
     carryMarketingSuppression: vi.fn(async () => false),

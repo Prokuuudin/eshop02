@@ -4,7 +4,7 @@ import { logApiError } from '@/lib/observability'
 import { requireAdminPermission } from '@/lib/server-auth'
 import { appendServerAudit } from '@/lib/server-audit'
 import { prisma } from '@/lib/prisma'
-import { sendMarketingEmail, suppressedUserIds } from '@/lib/marketing-suppression'
+import { newsletterSubscriberUserIds, sendMarketingEmail, suppressedUserIds } from '@/lib/marketing-suppression'
 import { marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
 import { getSiteUrl } from '@/lib/site-url'
 import { NOTIFICATION_TYPES, countPlans, planRecipient, type NotificationType } from '@/lib/notification-eligibility'
@@ -60,8 +60,12 @@ export async function POST(req: NextRequest): Promise<Response> {
       },
       select: { id: true, email: true, notificationChannel: true, notificationsSubscribed: true, marketingConsent: true },
     })
-    const suppressedIds = new Set(await suppressedUserIds(prisma, users.map((u) => u.id)))
-    const planned = users.map((u) => ({ u, plan: planRecipient(type, { ...u, marketingSuppressed: suppressedIds.has(u.id) }) }))
+    const userIdsFound = users.map((u) => u.id)
+    const [suppressedIds, subscribedIds] = await Promise.all([
+      suppressedUserIds(prisma, userIdsFound).then((list) => new Set(list)),
+      newsletterSubscriberUserIds(prisma, userIdsFound).then((list) => new Set(list)),
+    ])
+    const planned = users.map((u) => ({ u, plan: planRecipient(type, { ...u, marketingSuppressed: suppressedIds.has(u.id), newsletterSubscribed: subscribedIds.has(u.id) }) }))
     const counts = countPlans(planned.map((entry) => entry.plan))
     const ineligibleSkipped = userIds.length - users.length
     // Promo email always carries a signed unsubscribe link; without the secret none is sent.
@@ -113,9 +117,10 @@ export async function POST(req: NextRequest): Promise<Response> {
         if (type !== 'promo') {
           return sendMarketingEmail(u.email, title, buildHtml(title, message, type, link, siteUrl, null), { category: 'admin_notification', userId: u.id }, { attachments: emailAttachments })
         }
-        // Promo is a marketing email: consent and opt-out are re-read right before SMTP.
+        // Promo is a marketing email: the basis (account consent or a confirmed newsletter
+        // sign-up, as for broadcasts) and the opt-out are re-read right before SMTP.
         const unsubUrl = marketingUnsubUrl(u.email, baseUrl)
-        return sendMarketingEmail(u.email, title, buildHtml(title, message, type, link, siteUrl, unsubUrl), { category: 'admin_notification', userId: u.id, consent: 'user' }, { attachments: emailAttachments, listUnsubscribeUrl: unsubUrl })
+        return sendMarketingEmail(u.email, title, buildHtml(title, message, type, link, siteUrl, unsubUrl), { category: 'admin_notification', userId: u.id, consent: 'user_or_newsletter' }, { attachments: emailAttachments, listUnsubscribeUrl: unsubUrl })
       }
       for (let i = 0; i < emailRecipients.length; i += EMAIL_CONCURRENCY) {
         const results = await Promise.allSettled(emailRecipients.slice(i, i + EMAIL_CONCURRENCY).map(sendOne))

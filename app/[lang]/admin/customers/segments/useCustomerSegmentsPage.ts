@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import {
-    EMPTY_ANALYTICS, getSegmentDescription, getSegmentLabel,
-    type BroadcastAudienceChoice, type BroadcastResult, type CustomerRow,
+    BROADCAST_MAX_RECIPIENTS, EMPTY_ANALYTICS, getSegmentDescription, getSegmentLabel,
+    type BroadcastAudienceChoice, type BroadcastRecipientList, type BroadcastResult, type CustomerRow,
     type MarketingAudienceSummaryData, type CustomerSort, type FilterTab,
     type Segment, type SegmentAnalytics,
 } from './segment-model';
@@ -50,9 +50,14 @@ function useCustomerSegmentsPageState() {
     const [bTab, setBTab] = useState<'edit' | 'preview'>('edit');
     const [bSending, setBSending] = useState(false);
     const [bResult, setBResult] = useState<BroadcastResult | null>(null);
-    const [bAudience, setBAudience] = useState<BroadcastAudienceChoice>('segment');
+    // A marketing broadcast goes to everyone with a marketing basis unless the admin narrows it.
+    const [bAudience, setBAudience] = useState<BroadcastAudienceChoice>('marketing_all');
     const [audienceSummary, setAudienceSummary] = useState<MarketingAudienceSummaryData | null>(null);
     const [audienceVersion, setAudienceVersion] = useState(0);
+    // Picking by hand: the eligible recipients of «all subscribers» and the picked addresses.
+    const [manualList, setManualList] = useState<BroadcastRecipientList | null>(null);
+    const [manualError, setManualError] = useState(false);
+    const [manualSelected, setManualSelected] = useState<Set<string>>(new Set());
 
     // Who a broadcast can reach, counted on the server by the rules the send uses. Read when the
     // panel opens and after each send; no polling.
@@ -65,6 +70,40 @@ function useCustomerSegmentsPageState() {
             .catch(() => {});
         return () => { cancelled = true; };
     }, [showBroadcast, audienceVersion]);
+
+    // Who can be picked by hand, listed by the server with the rules the send uses. Read when
+    // the option is chosen and after each send; a picked address no longer listed is unpicked.
+    useEffect(() => {
+        if (!showBroadcast || bAudience !== 'manual') return;
+        let cancelled = false;
+        fetch('/api/admin/broadcast/recipients?list=marketing_all')
+            .then((res) => {
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                return res.json() as Promise<BroadcastRecipientList>;
+            })
+            .then((data) => {
+                if (cancelled) return;
+                setManualList(data);
+                setManualError(false);
+                const listed = new Set(data.recipients.map((r) => r.email));
+                setManualSelected((prev) => new Set([...prev].filter((email) => listed.has(email))));
+            })
+            .catch(() => { if (!cancelled) setManualError(true); });
+        return () => { cancelled = true; };
+    }, [showBroadcast, bAudience, audienceVersion]);
+
+    const toggleManual = (email: string) => {
+        setManualSelected((prev) => {
+            const next = new Set(prev);
+            if (next.has(email)) next.delete(email);
+            else next.add(email);
+            return next;
+        });
+    };
+    // Everyone listed, even above the limit: the send is then blocked with a warning, the
+    // selection is never cut down silently.
+    const selectAllManual = () => setManualSelected(new Set(manualList?.recipients.map((r) => r.email) ?? []));
+    const clearManual = () => setManualSelected(new Set());
 
     useEffect(() => {
         const timeout = window.setTimeout(() => {
@@ -134,9 +173,11 @@ function useCustomerSegmentsPageState() {
 
     // Recipients for broadcast = the chosen audience (segment tab without the search, or a list),
     // after basis, opt-out and one-per-address: the number the server will send to.
-    const broadcastAudienceKey = bAudience === 'segment' ? activeTab : bAudience;
+    // Picked by hand: the picked addresses (the server selects them again by the list rules).
+    const broadcastAudienceKey = bAudience === 'segment' ? activeTab : bAudience === 'manual' ? 'marketing_all' : bAudience;
     const broadcastAudienceCount = audienceSummary?.audiences[broadcastAudienceKey] ?? null;
-    const broadcastRecipientCount = broadcastAudienceCount?.eligible ?? 0;
+    const broadcastRecipientCount = bAudience === 'manual' ? manualSelected.size : (broadcastAudienceCount?.eligible ?? 0);
+    const broadcastCountReady = bAudience === 'manual' ? manualList !== null : broadcastAudienceCount !== null;
 
     const tabs: FilterTab[] = ['all', 'vip', 'regular', 'new', 'inactive'];
 
@@ -153,7 +194,9 @@ function useCustomerSegmentsPageState() {
                 body: JSON.stringify({
                     audience: bAudience === 'segment'
                         ? { segment: activeTab === 'all' ? undefined : activeTab }
-                        : { list: bAudience },
+                        : bAudience === 'manual'
+                          ? { list: 'marketing_all', emails: [...manualSelected] }
+                          : { list: bAudience },
                     subject: bSubject,
                     body: bBody,
                 }),
@@ -185,9 +228,9 @@ function useCustomerSegmentsPageState() {
         !bSending &&
         !!bSubject.trim() &&
         !!bBody.trim() &&
-        broadcastAudienceCount !== null &&
+        broadcastCountReady &&
         broadcastRecipientCount > 0 &&
-        broadcastRecipientCount <= 500;
+        broadcastRecipientCount <= BROADCAST_MAX_RECIPIENTS;
 
 
     return {
@@ -239,6 +282,13 @@ function useCustomerSegmentsPageState() {
         sortMark,
         broadcastRecipientCount,
         broadcastAudienceCount,
+        broadcastCountReady,
+        manualList,
+        manualError,
+        manualSelected,
+        toggleManual,
+        selectAllManual,
+        clearManual,
         bAudience,
         setBAudience,
         audienceSummary,

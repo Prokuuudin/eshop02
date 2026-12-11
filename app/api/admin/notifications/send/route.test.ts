@@ -342,7 +342,7 @@ describe('POST /api/admin/notifications/send — promo: marketing email separate
     vi.mocked(suppression.sendMarketingEmail).mockResolvedValueOnce('no_consent')
     userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'email', notificationsSubscribed: true, marketingConsent: true }])
     const json = await (await POST(promo())).json()
-    expect(vi.mocked(suppression.sendMarketingEmail).mock.calls[0]?.[3]).toEqual({ category: 'admin_notification', userId: 'u1', consent: 'user' })
+    expect(vi.mocked(suppression.sendMarketingEmail).mock.calls[0]?.[3]).toEqual({ category: 'admin_notification', userId: 'u1', consent: 'user_or_newsletter' })
     expect(json).toMatchObject({ emailsSent: 0, emailsStoppedAtSend: { no_consent: 1, opted_out: 0 } })
   })
 
@@ -359,6 +359,37 @@ describe('POST /api/admin/notifications/send — promo: marketing email separate
     const json = await (await POST(promo())).json()
     expect(json).toMatchObject({ appDelivered: 0, emailsSent: 0, emailExcluded: { opted_out: 1 }, appExcluded: { opted_out: 1 } })
     expect(notificationCreateManyMock).not.toHaveBeenCalled()
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('emails a client whose basis is a confirmed newsletter sign-up, but gives no in-app promo', async () => {
+    const suppression = await import('@/lib/marketing-suppression')
+    vi.mocked(suppression.newsletterSubscriberUserIds).mockResolvedValueOnce(['u1'])
+    userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'both', notificationsSubscribed: true, marketingConsent: false }])
+    const json = await (await POST(promo())).json()
+    expect(vi.mocked(suppression.newsletterSubscriberUserIds).mock.calls[0]?.[1]).toEqual(['u1'])
+    expect(json).toMatchObject({ appDelivered: 0, emailsPlanned: 1, emailsSent: 1, appExcluded: { no_consent: 1 } })
+    expect(notificationCreateManyMock).not.toHaveBeenCalled()
+    // The basis is re-read right before SMTP by the same rule as broadcasts.
+    expect(vi.mocked(suppression.sendMarketingEmail).mock.calls[0]?.[3]).toEqual({ category: 'admin_notification', userId: 'u1', consent: 'user_or_newsletter' })
+  })
+
+  it('an opt-out overrides a newsletter sign-up: no promo email', async () => {
+    const suppression = await import('@/lib/marketing-suppression')
+    vi.mocked(suppression.newsletterSubscriberUserIds).mockResolvedValueOnce(['u1'])
+    vi.mocked(suppression.suppressedUserIds).mockResolvedValueOnce(['u1'])
+    userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'email', notificationsSubscribed: true, marketingConsent: false }])
+    const json = await (await POST(promo())).json()
+    expect(json).toMatchObject({ emailsSent: 0, emailExcluded: { opted_out: 1 } })
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('a newsletter sign-up does not change non-promo types', async () => {
+    const suppression = await import('@/lib/marketing-suppression')
+    vi.mocked(suppression.newsletterSubscriberUserIds).mockResolvedValueOnce(['u1'])
+    userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'app', notificationsSubscribed: false, marketingConsent: false }])
+    const json = await (await POST(makeRequest({ userIds: ['u1'], title: 'T', message: 'M', type: 'info' }))).json()
+    expect(json).toMatchObject({ appDelivered: 0, emailsSent: 0, emailExcluded: { notifications_off: 1 } })
     expect(sendEmailMock).not.toHaveBeenCalled()
   })
 

@@ -2,10 +2,12 @@
  * Delivery rules for admin mass notifications, shared by the send route (authoritative)
  * and the admin page (preview badges only). Pure: no I/O, safe in client bundles.
  *
- * Promo email is a marketing email: it needs the client's marketing consent and no
- * opt-out, independent of the internal notification settings. Promo in the account
- * (in-app) needs the same effective consent (an opt-out overrides it, exactly as the
- * client's own account switch shows it) plus the notification settings. Every other
+ * Promo email is a marketing email: it needs a marketing basis — the client's marketing
+ * consent or a confirmed newsletter sign-up for the address, as broadcasts read it
+ * (lib/admin/broadcast-audience.ts) — and no opt-out, independent of the internal
+ * notification settings. Promo in the account (in-app) needs the account's own marketing
+ * consent (a newsletter sign-up is an email basis only; an opt-out overrides it, exactly as
+ * the client's own account switch shows it) plus the notification settings. Every other
  * type follows the notification settings only, as before.
  */
 
@@ -17,6 +19,8 @@ export type RecipientFlags = {
   notificationsSubscribed: boolean
   notificationChannel: string
   marketingConsent: boolean
+  /** The address has a confirmed newsletter sign-up (double opt-in done): an email basis only. */
+  newsletterSubscribed: boolean
   /** Email is on the marketing suppression list («Рассылки запрещены», unsubscribe link, erasure). */
   marketingSuppressed: boolean
 }
@@ -49,7 +53,7 @@ export function planRecipient(type: NotificationType, u: RecipientFlags): Recipi
 
   let emailReason: EmailExclusion | null = null
   if (type === 'promo') {
-    if (!u.marketingConsent) emailReason = 'no_consent'
+    if (!u.marketingConsent && !u.newsletterSubscribed) emailReason = 'no_consent'
   } else if (!u.notificationsSubscribed) emailReason = 'notifications_off'
   else if (!hasEmail(u.notificationChannel)) emailReason = 'channel'
   if (!emailReason && u.marketingSuppressed) emailReason = 'opted_out'

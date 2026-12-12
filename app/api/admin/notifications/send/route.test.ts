@@ -359,6 +359,19 @@ describe('POST /api/admin/notifications/send', () => {
       expect.objectContaining({ filename: 'Offer.pdf', contentType: 'application/pdf' }),
     ], text: 'Happy New Year\n\nBest wishes' }))
   })
+
+  it('does not call SMTP when the protected attachment cannot be read at send time', async () => {
+    getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
+    userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'email', notificationsSubscribed: true, marketingConsent: true }])
+    mediaFindManyMock
+      .mockResolvedValueOnce([{ name: 'offer.pdf', mimeType: 'application/pdf', size: 10, data: new Uint8Array([2]) }])
+      .mockRejectedValueOnce(new Error('synthetic read failure'))
+    const attachments = [{ path: '/api/media/offer.pdf', name: 'Offer.pdf' }]
+    const response = await POST(makeRequest({ userIds: ['u1'], title: 'T', message: 'M', attachments }))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ emailsSent: 0, emailsFailed: 1, emailsUnknown: 0 })
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
 })
 
 describe('POST /api/admin/notifications/send — «Рассылки запрещены»', () => {
@@ -389,6 +402,18 @@ describe('POST /api/admin/notifications/send — «Рассылки запрещ
     const res = await POST(makeRequest({ userIds: ['u1'], title: 'T', message: 'M', type: 'info' }))
 
     expect(await res.json()).toMatchObject({ emailsSent: 0, emailsFailed: 0, emailsStoppedAtSend: { opted_out: 1, no_consent: 0 } })
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('counts an opt-out found by the per-recipient recheck as stopped at send', async () => {
+    const suppression = await import('@/lib/marketing-suppression')
+    vi.mocked(suppression.suppressedUserIds).mockResolvedValueOnce([]).mockResolvedValueOnce(['u1'])
+    getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
+    userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'late@example.com', notificationChannel: 'email', notificationsSubscribed: true, marketingConsent: true }])
+
+    const res = await POST(makeRequest({ userIds: ['u1'], title: 'T', message: 'M', type: 'info' }))
+
+    expect(await res.json()).toMatchObject({ emailsSent: 0, emailsFailed: 0, emailExcluded: { opted_out: 0 }, emailsStoppedAtSend: { opted_out: 1, no_consent: 0 } })
     expect(sendEmailMock).not.toHaveBeenCalled()
   })
 })

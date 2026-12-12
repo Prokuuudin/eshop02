@@ -233,15 +233,17 @@ export async function POST(req: NextRequest): Promise<Response> {
             excludedReason: !plan.email ? plan.emailReason ?? 'channel_not_chosen'
               : eligibleEmailIds.has(u.id) ? undefined : 'shared_address',
             eligible: () => currentReason(prisma, u.id, u.email, 'email'),
-            submit: async correlationId => {
+            submit: async (correlationId, check) => {
               const { unsubUrl, subject, letter } = letterFor(u)
+              const files = await (lockedAttachments ??= loadAttachments()).catch(() => null)
+              if (!files) return 'not_started'
               return sendMarketingCampaignOnce(u.email, subject, letter.html, {
                 category: 'admin_notification', userId: u.id,
                 ...(type === 'promo' ? { consent: 'user_or_newsletter' } : {}),
               }, {
                 correlationId, text: letter.text, listUnsubscribeUrl: unsubUrl ?? undefined,
-                attachments: await (lockedAttachments ??= loadAttachments()),
-              })
+                attachments: files,
+              }, check)
             },
           })
         }
@@ -265,7 +267,8 @@ export async function POST(req: NextRequest): Promise<Response> {
         emailsSharedAddress: counts.email - emailRecipients.length,
         appExcluded: counts.appExcluded, emailExcluded: counts.emailExcluded,
         emailsStoppedAtSend: {
-          opted_out: countCampaign(groups, 'email', ['skipped'], 'suppressed'),
+          opted_out: countCampaign(groups, 'email', ['skipped'], 'suppressed')
+            + countCampaign(groups, 'email', ['skipped'], 'opted_out') - counts.emailExcluded.opted_out,
           no_consent: countCampaign(groups, 'email', ['skipped'], 'no_consent') - counts.emailExcluded.no_consent,
         },
       }),

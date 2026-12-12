@@ -207,11 +207,11 @@ export async function POST(request: NextRequest): Promise<Response> {
       const excludedReason = optedOut.has(address) ? 'suppressed' : consented.has(address) ? undefined : 'no_consent'
       return {
         channel: 'email', email: address, excludedReason,
-        submit: (correlationId) => {
+        submit: (correlationId, check) => {
           const { unsubUrl, subject: personalSubject, letter } = letterFor(recipient)
           return sendMarketingCampaignOnce(address, personalSubject, letter.html, {
             category: 'broadcast', consent: 'user_or_newsletter',
-          }, { correlationId, listUnsubscribeUrl: unsubUrl, text: letter.text })
+          }, { correlationId, listUnsubscribeUrl: unsubUrl, text: letter.text }, check)
         },
       }
     })

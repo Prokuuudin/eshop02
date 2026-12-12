@@ -12,7 +12,7 @@ export function simulateCampaign(tx: ExtendedTransactionClient, onCommit?: () =>
       if (!reason && job.channel === 'email') {
         reason = await job.eligible?.() ?? null
         if (!reason) {
-          const outcome = await job.submit?.('synthetic-correlation').catch(() => 'smtp_unknown' as const) ?? 'not_started'
+          const outcome = await job.submit?.('synthetic-correlation', async () => {}).catch(() => 'smtp_unknown' as const) ?? 'not_started'
           if (outcome === 'suppressed' || outcome === 'no_consent' || outcome === 'invitation_suppressed') reason = outcome
           else status = outcome
         }

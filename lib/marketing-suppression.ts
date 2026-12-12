@@ -272,7 +272,10 @@ export async function sendMarketingCampaignOnce(
   html: string,
   meta: Parameters<typeof marketingEmailExclusion>[1],
   options: SendEmailOptions,
+  checkOwnership?: () => Promise<void>,
 ): Promise<CampaignSubmission> {
   const exclusion = await marketingEmailExclusion(to, meta).catch(() => 'not_started' as const)
-  return exclusion ?? sendCampaignEmailOnce(to, subject, html, options)
+  if (exclusion) return exclusion
+  await checkOwnership?.()
+  return sendCampaignEmailOnce(to, subject, html, options)
 }

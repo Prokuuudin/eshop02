@@ -18,7 +18,7 @@ export type CampaignGroup = { channel: MailDeliveryChannel; status: MailDelivery
 type EmailJob = PlannedDelivery & {
   channel: 'email'
   eligible?: () => Promise<string | null>
-  submit?: (correlationId: string) => Promise<CampaignSubmission>
+  submit?: (correlationId: string, check: () => Promise<void>) => Promise<CampaignSubmission>
 }
 type AppJob = PlannedDelivery & {
   channel: 'app'
@@ -150,7 +150,7 @@ async function runJob(
   try {
     reason = await job.eligible?.() ?? null
     if (!reason) {
-      const submitted = await job.submit(correlationId).catch(() => 'smtp_unknown' as const)
+      const submitted = await job.submit(correlationId, check).catch(() => 'smtp_unknown' as const)
       if (submitted === 'suppressed' || submitted === 'no_consent' || submitted === 'invitation_suppressed') reason = submitted
       else outcome = submitted
     }
@@ -192,7 +192,7 @@ export async function executeCampaign(attempt: CampaignRequest, plan: ClaimPlan)
           data: { status: 'sending', revision: { increment: 1 }, updatedById: attempt.user.id },
         })
         if (!draft.count) return 'draft_conflict'
-        name = (await tx.mailDraft.findUniqueOrThrow({ where: { id: plan.draft.id }, select: { name: true } })).name
+        name = (await tx.mailDraft.findUniqueOrThrow({ where: { id: plan.draft.id }, select: { name: true } })).name.trim() || name
       }
       await createMailSend(tx, {
         ...plan, id, kind: 'campaign', actorId: attempt.user.id, actorName: attempt.user.name?.trim() || '—',

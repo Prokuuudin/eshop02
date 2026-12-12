@@ -6,6 +6,8 @@
 
 ## Production
 
+* **Linux cutover acceptance (2026-12-11):** the owner accepted the first-day review. The previous sustained CPU load did not recur (Plesk: 8.1% mean, 17.4% p95 over 24 hours). All three scheduled jobs ran as expected: GrinS stock, GrinS client import and admin email outbox. The priority deployment follow-up is to build in a separate release directory, switch to a verified release and support fast rollback. See [the day-one results and follow-up](docs/linux-plesk-production-cutover.md#суточная-эксплуатационная-проверка-2026-12-11).
+
 * **Hosting:** Linux Plesk + Passenger (Node 24) serves a git checkout of `main` at the deployed SHA; Plesk Git and "Redeploy" are not used. Deploy only with the owner's explicit approval for that release, via the SSH procedure in `docs/deploy-plesk.md` (checkout SHA → read-only-DB `build:plesk` → Passenger restart → `/api/health` → targeted acceptance; rollback = same with the previous SHA). Release handoffs state whether `npm ci`/`prisma generate`, env changes or migrations are needed.
 * **Vercel:** not the production host; previews = staging on a separate Neon branch.
 * **Neon:** production DB. `.env.local` points at it: never test mutations via local dev; use a temporary Neon branch. Builds never migrate; migrations run only via `npm run db:migrate:deploy` after approval.

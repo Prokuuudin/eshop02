@@ -4,7 +4,7 @@
  * the «Черновики» tab. Pure: safe in client bundles and unit-tested.
  */
 import type { MailDocument } from '@/lib/mailings/document';
-import type { MailDraftAudience, MailDraftContent, MailDraftStatus, MailScenario } from '@/lib/mailings/saved-mail';
+import { SAVED_MAIL_LIMITS, type MailDraftAudience, type MailDraftContent, type MailDraftStatus, type MailScenario } from '@/lib/mailings/saved-mail';
 import type { NotificationChannelChoice, NotificationType } from '@/lib/notification-eligibility';
 import { SENDING_STALE_MS } from '@/lib/mailings/draft-send-model';
 import { draftHasContent } from './editor/mail-editor-model';
@@ -26,6 +26,17 @@ export type OpenedDraft = {
     updatedByName: string
     sentAt: string | null
     sendResult: unknown
+};
+
+/**
+ * A new mailing started from a template (stage 4c, `?template=<id>`): the form opens with an
+ * independent copy of the template's content and no audience; the first save creates the draft.
+ */
+export type DraftSeed = {
+    scenario: MailScenario
+    /** The draft's starting name: the template's name. */
+    name: string
+    content: MailDraftContent
 };
 
 /** One draft of the «Черновики» list (GET /api/admin/mailings/drafts). */
@@ -51,21 +62,23 @@ type FormContent = {
     attachments: UploadedAttachment[]
 };
 
-/** The marketing form as a draft: only the fields of the chosen audience are kept. */
+/** The marketing form as a draft: only the fields of the chosen audience are kept (none chosen: null). */
 export function marketingDraftContent(form: FormContent & {
-    audience: MarketingAudienceChoice
+    audience: MarketingAudienceChoice | null
     segment: MarketingSegmentChoice
     emails: string[]
     userIds: string[]
     filter: NotificationFilter
 }): MailDraftContent {
-    const audience: MailDraftAudience = form.audience === 'accounts'
-        ? { kind: 'accounts', userIds: [...form.userIds].sort(), filter: form.filter }
-        : form.audience === 'manual'
-          ? { kind: 'manual', emails: [...form.emails].sort() }
-          : form.audience === 'segment'
-            ? { kind: 'segment', segment: form.segment }
-            : { kind: form.audience };
+    const audience: MailDraftAudience | null = form.audience === null
+        ? null
+        : form.audience === 'accounts'
+          ? { kind: 'accounts', userIds: [...form.userIds].sort(), filter: form.filter }
+          : form.audience === 'manual'
+            ? { kind: 'manual', emails: [...form.emails].sort() }
+            : form.audience === 'segment'
+              ? { kind: 'segment', segment: form.segment }
+              : { kind: form.audience };
     return baseContent(form, audience);
 }
 
@@ -74,7 +87,7 @@ export function serviceDraftContent(form: FormContent & { userIds: string[]; fil
     return baseContent(form, { kind: 'accounts', userIds: [...form.userIds].sort(), filter: form.filter });
 }
 
-function baseContent(form: FormContent, audience: MailDraftAudience): MailDraftContent {
+function baseContent(form: FormContent, audience: MailDraftAudience | null): MailDraftContent {
     return {
         version: 1,
         subject: form.subject,
@@ -99,7 +112,7 @@ export function draftMeaningful(content: MailDraftContent, name = ''): boolean {
 }
 
 /** The form's presets from an opened draft (its scenario, audience, type and list filter). */
-export function startFromDraft(start: MailingStart, draft: OpenedDraft): MailingStart {
+export function startFromDraft(start: MailingStart, draft: Pick<OpenedDraft, 'scenario' | 'content'>): MailingStart {
     const audience = draft.content.audience;
     const filter = audience?.filter;
     const kind = audience?.kind;
@@ -114,7 +127,11 @@ export function startFromDraft(start: MailingStart, draft: OpenedDraft): Mailing
     };
 }
 
-/** A draft left `sending` this long probably lost its process: shown as «результат неизвестен». */
+/**
+ * A draft `sending` this long without finishing: the send may still run or its process may have
+ * stopped — the server cannot tell yet (stage 5). It stays `sending` (never resent, never turned
+ * back into a draft); the interface only explains it and allows a copy without recipients.
+ */
 export function sendingLooksStale(status: string, updatedAt: string | null, now = Date.now()): boolean {
     return status === 'sending' && !!updatedAt && now - new Date(updatedAt).getTime() > SENDING_STALE_MS;
 }
@@ -125,7 +142,7 @@ export function draftStatusLabel(status: string, l: Translate, stale = false): s
     switch (status) {
         case 'draft': return l('Черновик', 'Draft', 'Melnraksts');
         case 'sending': return stale
-            ? l('Результат неизвестен (отправка прервана)', 'Result unknown (sending stopped)', 'Rezultāts nav zināms (sūtīšana pārtraukta)')
+            ? l('Отправка не подтверждена', 'Sending not confirmed', 'Sūtīšana nav apstiprināta')
             : l('Отправляется', 'Sending', 'Tiek sūtīts');
         case 'sent': return l('Отправлено', 'Sent', 'Nosūtīts');
         case 'partial': return l('Отправлено частично', 'Partly sent', 'Nosūtīts daļēji');
@@ -139,9 +156,9 @@ export function draftStatusHint(status: string, l: Translate, stale = false): st
     switch (status) {
         case 'sending': return stale
             ? l(
-                'Отправка не завершилась: часть сообщений могла уйти. Автоматического повтора нет. Чтобы отправить снова, создайте копию — получатели в копии не сохраняются, выберите их заново.',
-                'The send did not finish: some messages may have gone out. There is no automatic retry. To send again, make a copy — the copy keeps no recipients, choose them again.',
-                'Sūtīšana netika pabeigta: daļa ziņu varēja tikt nosūtīta. Automātiskas atkārtošanas nav. Lai sūtītu vēlreiz, izveidojiet kopiju — kopijā saņēmēji netiek saglabāti, izvēlieties tos no jauna.'
+                'Отправка началась давно и до сих пор не подтвердила завершение: она может ещё идти, а может быть прервана. Часть сообщений могла уйти. Этот черновик повторно не отправляется и автоматического повтора нет. Прежде чем отправлять копию (получатели в ней не сохраняются), убедитесь, что клиенты не получили сообщение.',
+                'The send started long ago and has not confirmed that it finished: it may still be running or may have been interrupted. Some messages may have gone out. This draft is not sent again and there is no automatic retry. Before sending a copy (it keeps no recipients), make sure the clients did not get the message.',
+                'Sūtīšana sākās sen un joprojām nav apstiprinājusi pabeigšanu: tā var vēl notikt vai būt pārtraukta. Daļa ziņu varēja tikt nosūtīta. Šis melnraksts atkārtoti netiek sūtīts, un automātiskas atkārtošanas nav. Pirms sūtāt kopiju (tajā saņēmēji netiek saglabāti), pārliecinieties, ka klienti ziņu nav saņēmuši.'
             )
             : l('Рассылка отправляется. Изменить её нельзя.', 'The mailing is being sent. It cannot be changed.', 'Izsūtne tiek sūtīta. To nevar mainīt.');
         case 'sent': return l('Рассылка отправлена. Её можно только посмотреть, скопировать или удалить.', 'The mailing has been sent. It can only be viewed, copied or deleted.', 'Izsūtne ir nosūtīta. To var tikai apskatīt, kopēt vai dzēst.');
@@ -163,7 +180,7 @@ export function draftStatusHint(status: string, l: Translate, stale = false): st
  * A comparison key of a draft's name and content that ignores object key order: the database
  * (jsonb) returns keys in its own order, and an opened draft must compare equal to the same form.
  */
-export function draftKey(name: string, content: MailDraftContent): string {
+export function draftKey(name: string, content: unknown): string {
     const canonical = (value: unknown): unknown => {
         if (Array.isArray(value)) return value.map(canonical);
         if (value && typeof value === 'object') {
@@ -174,6 +191,12 @@ export function draftKey(name: string, content: MailDraftContent): string {
         return value;
     };
     return JSON.stringify([name.trim(), canonical(content)]);
+}
+
+/** «Копия — <name>», within the name limit (drafts and templates). */
+export function copyDraftName(name: string, l: Translate): string {
+    const base = name.trim() || l('Без названия', 'Untitled', 'Bez nosaukuma');
+    return `${l('Копия', 'Copy', 'Kopija')} — ${base}`.slice(0, SAVED_MAIL_LIMITS.name);
 }
 
 /** The name shown for a draft without one. */

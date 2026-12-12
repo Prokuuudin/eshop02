@@ -13,7 +13,7 @@ import { useMailDraft } from './editor/useMailDraft';
 import { errorBlockIndex, mailErrorMessage } from './editor/mail-editor-model';
 import { useAccountSend } from './useAccountSend';
 import { useDraftPersistence, useLateBridge } from './useDraftPersistence';
-import { serviceDraftContent, type OpenedDraft } from './draft-model';
+import { serviceDraftContent, type DraftSeed, type OpenedDraft } from './draft-model';
 import { DraftStatusBar, copyDraftName } from './DraftStatusBar';
 import type { MailDocument } from '@/lib/mailings/document';
 import { AccountChannelField, AccountRecipientPicker, channelLabel } from './AccountRecipientPicker';
@@ -26,10 +26,12 @@ const ID = 'mailing-service';
  * (/api/admin/notifications/send with info/success/warning). Not for advertising: promo goes
  * through «Рекламная рассылка», which needs a marketing basis for every recipient.
  */
-export function ServiceNotificationComposer({ start, opened, active, onDraft }: {
+export function ServiceNotificationComposer({ start, opened, seed, active, onDraft }: {
     start: { type: ServiceNotificationType; filter: ServiceFilter }
     /** An opened saved draft of this scenario (stage 4b). */
     opened: OpenedDraft | null
+    /** A new notification from a template (stage 4c): its content, no recipients. */
+    seed: DraftSeed | null
     /** The scenario shown: only then is the form saved as a draft. */
     active: boolean
     onDraft: (id: string) => void
@@ -38,7 +40,7 @@ export function ServiceNotificationComposer({ start, opened, active, onDraft }: 
     const [type, setType] = useState<ServiceNotificationType>(start.type);
     // The administrator confirms each send is a service message (not a control: a reminder of the rule).
     const [confirmedService, setConfirmedService] = useState(false);
-    const saved = opened?.content ?? null;
+    const saved = opened?.content ?? seed?.content ?? null;
     const draft = useMailDraft(saved ? { subject: saved.subject, doc: saved.document as MailDocument } : undefined);
     const late = useLateBridge();
     const s = useAccountSend({
@@ -50,7 +52,7 @@ export function ServiceNotificationComposer({ start, opened, active, onDraft }: 
         userIds: [...s.selectedIds], filter: s.filter,
     }), [draft.subject, draft.doc, type, s.channel, s.card, s.attachments, s.selectedIds, s.filter]);
     const persistence = useDraftPersistence({
-        scenario: 'notification', opened, content, active,
+        scenario: 'notification', opened, seedName: seed?.name, content, active,
         warning: l(
             'Изменения ещё не сохранены в черновик. Уйти со страницы и потерять их?',
             'The changes are not saved to the draft yet. Leave the page and lose them?',

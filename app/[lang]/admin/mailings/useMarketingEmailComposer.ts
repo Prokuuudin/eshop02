@@ -13,7 +13,11 @@ import type { DraftSendBridge } from './useDraftPersistence';
 import type { MailDocument } from '@/lib/mailings/document';
 import type { MailDraftContent } from '@/lib/mailings/saved-mail';
 
-type ComposerStart = { audience: MarketingAudienceChoice; segment: MarketingSegmentChoice; promoFilter: PromoFilter };
+/**
+ * `audience` null: none chosen yet — a copy without recipients (Д1) or a mailing from a template
+ * (stage 4c). The administrator must choose it; nothing is preselected and nothing can be sent.
+ */
+type ComposerStart = { audience: MarketingAudienceChoice | null; segment: MarketingSegmentChoice; promoFilter: PromoFilter };
 /** The saved content of an opened draft (stage 4b) and the send through it. */
 type ComposerDraft = { content: MailDraftContent | null; send: DraftSendBridge };
 /** A refusal of the send (server response or a check before it), shown as a message. */
@@ -29,7 +33,8 @@ export type MailSendError = MailHint;
 function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail: boolean, saved: ComposerDraft) {
     const opened = saved.content;
     const draft = useMailDraft(opened ? { subject: opened.subject, doc: opened.document as MailDocument } : undefined);
-    const [audience, setAudience] = useState<MarketingAudienceChoice>(start.audience);
+    const [audience, setAudienceState] = useState<MarketingAudienceChoice | null>(start.audience);
+    const setAudience = (value: MarketingAudienceChoice) => setAudienceState(value);
     const viaAccounts = audience === 'accounts';
     const account = useAccountSend({
         type: 'promo', draft, initialFilter: start.promoFilter, active: viaAccounts, draftSend: saved.send,
@@ -90,10 +95,12 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
     const selectAllManual = () => setManualSelected(new Set(manualList?.recipients.map((r) => r.email) ?? []));
     const clearManual = () => setManualSelected(new Set());
 
-    const audienceKey = audience === 'segment' ? segment : audience === 'manual' || audience === 'accounts' ? 'marketing_all' : audience;
-    const audienceCount = summary?.audiences[audienceKey] ?? null;
+    const audienceKey = audience === null ? null : audience === 'segment' ? segment : audience === 'manual' || audience === 'accounts' ? 'marketing_all' : audience;
+    const audienceCount = audienceKey === null ? null : summary?.audiences[audienceKey] ?? null;
     const recipientCount = audience === 'manual' ? manualSelected.size : (audienceCount?.eligible ?? 0);
     const countReady = audience === 'manual' ? manualList !== null : audienceCount !== null;
+    // No audience chosen: the send is blocked until the administrator chooses one.
+    const audienceHint: MailSendError | null = audience === null ? { error: 'audience_required' } : null;
     // The picked addresses are left out: after a refused send the list is read again and drops
     // addresses no longer eligible, which must not hide the reason the send was refused.
     const inputKey = `${draft.key}|${audience}|${segment}`;
@@ -101,6 +108,10 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
 
     const sendBroadcast = async () => {
         if (sendingRef.current) return;
+        if (audienceHint) {
+            setSendError({ hint: audienceHint, key: inputKey });
+            return;
+        }
         if (draft.validation) {
             setSendError({ hint: draft.validation, key: inputKey });
             return;
@@ -150,7 +161,7 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
         }
     };
 
-    const broadcastCanSend = !sending && !draft.validation && countReady && recipientCount > 0 && recipientCount <= BROADCAST_MAX_RECIPIENTS;
+    const broadcastCanSend = audience !== null && !sending && !draft.validation && countReady && recipientCount > 0 && recipientCount <= BROADCAST_MAX_RECIPIENTS;
     const busy = viaAccounts ? account.sending : sending;
 
     return {
@@ -159,7 +170,7 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
         manualList, manualError, manualSelected, toggleManual, selectAllManual, clearManual,
         recipientCount, countReady, result, busy,
         sendError: viaAccounts ? account.sendError : shownError,
-        validation: viaAccounts ? account.validation : draft.validation,
+        validation: viaAccounts ? account.validation : audienceHint ?? draft.validation,
         canSend: viaAccounts ? account.canSend : broadcastCanSend,
         send: viaAccounts ? account.send : sendBroadcast,
         // The letter, the card or the attachments are unsent.

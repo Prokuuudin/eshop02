@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import type { NotificationType } from '@/lib/notification-eligibility';
 import {
-    CARD_MESSAGE_MAX, CARD_TITLE_MAX, MAX_ATTACHMENTS, hasMailVariables, isInternalPath, letterImages,
+    CARD_MESSAGE_MAX, CARD_TITLE_MAX, MAX_ATTACHMENTS, hasMailVariables, isInternalPath, letterImages, type AccountCard,
 } from './account-send-model';
 import type { MailDraft } from './editor/useMailDraft';
 import { emailReasonText, reasonsText } from './AccountRecipientPicker';
@@ -23,12 +23,15 @@ const CARD_STYLE: Record<NotificationType, { icon: React.ElementType; border: st
     promo: { icon: Tag, border: 'border-l-purple-400', iconColor: 'text-purple-500' },
 };
 
+/** What the card fields need: a send's state, or a template's card (stage 4c). */
+export type CardFieldsState = Pick<AccountSendState, 'card' | 'setCard' | 'type' | 'sendsEmail' | 'fillCardFromLetter' | 'attachments'>;
+
 /**
  * «В личном кабинете»: the card the client sees in the account (Р5) — title, plain text, an
  * internal link and an optional image from the letter's images. Not personalised.
  */
 export function AccountCardFields({ state, draft, idPrefix, disabled }: {
-    state: AccountSendState
+    state: CardFieldsState
     draft: MailDraft
     idPrefix: string
     disabled: boolean
@@ -43,8 +46,6 @@ export function AccountCardFields({ state, draft, idPrefix, disabled }: {
     const link = card.link.trim();
     const linkInvalid = !!link && !isInternalPath(link);
     const variables = hasMailVariables(card.title) || hasMailVariables(card.message);
-    const style = CARD_STYLE[state.type];
-    const Icon = style.icon;
 
     return (
         <section aria-labelledby={`${idPrefix}-card-title`} className="account-card space-y-3 rounded-lg border border-border p-4">
@@ -109,25 +110,42 @@ export function AccountCardFields({ state, draft, idPrefix, disabled }: {
 
             <div className="space-y-1">
                 <p className="text-sm font-medium">{l('Предпросмотр карточки', 'Card preview', 'Kartītes priekšskatījums')}</p>
-                <div className={`account-card__preview flex max-w-xl gap-3 rounded-lg border border-l-4 border-border bg-muted/40 p-4 ${style.border}`}>
-                    <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${style.iconColor}`} aria-hidden />
-                    <div className="min-w-0 flex-1">
-                        <p className="break-words text-sm font-semibold leading-snug">{title || '—'}</p>
-                        <p className="mt-1 whitespace-pre-line break-words text-xs leading-relaxed text-muted-foreground">{message || l('Текст карточки', 'Card text', 'Kartītes teksts')}</p>
-                        {card.image && (
-                            // eslint-disable-next-line @next/next/no-img-element -- uploaded mailing image, size unknown
-                            <img src={`/api/media/${card.image}`} alt="" className="mt-3 max-h-64 w-full rounded-lg object-cover" />
-                        )}
-                        {state.attachments.length > 0 && (
-                            <div className="mt-2 flex flex-wrap gap-2">
-                                {state.attachments.map((file) => <span key={file.path} className="rounded-md border border-border px-2 py-1 text-[11px] text-primary">📎 {file.name}</span>)}
-                            </div>
-                        )}
-                        {link && !linkInvalid && <p className="mt-2 text-xs font-medium text-primary">{l('Перейти →', 'Open →', 'Atvērt →')}</p>}
-                    </div>
-                </div>
+                <AccountCardPreview card={card} type={state.type} attachments={state.attachments} />
             </div>
         </section>
+    );
+}
+
+/** The card as the client sees it in the account (also the template preview, stage 4c). */
+export function AccountCardPreview({ card, type, attachments }: {
+    card: AccountCard
+    type: NotificationType
+    attachments: { path: string; name: string }[]
+}): React.ReactElement {
+    const { l } = useAdminLocale();
+    const title = card.title.trim();
+    const message = card.message.trim();
+    const link = card.link.trim();
+    const style = CARD_STYLE[type];
+    const Icon = style.icon;
+    return (
+        <div className={`account-card__preview flex max-w-xl gap-3 rounded-lg border border-l-4 border-border bg-muted/40 p-4 ${style.border}`}>
+            <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${style.iconColor}`} aria-hidden />
+            <div className="min-w-0 flex-1">
+                <p className="break-words text-sm font-semibold leading-snug">{title || '—'}</p>
+                <p className="mt-1 whitespace-pre-line break-words text-xs leading-relaxed text-muted-foreground">{message || l('Текст карточки', 'Card text', 'Kartītes teksts')}</p>
+                {card.image && (
+                    // eslint-disable-next-line @next/next/no-img-element -- uploaded mailing image, size unknown
+                    <img src={`/api/media/${card.image}`} alt="" className="mt-3 max-h-64 w-full rounded-lg object-cover" />
+                )}
+                {attachments.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                        {attachments.map((file) => <span key={file.path} className="rounded-md border border-border px-2 py-1 text-[11px] text-primary">📎 {file.name}</span>)}
+                    </div>
+                )}
+                {link && isInternalPath(link) && <p className="mt-2 text-xs font-medium text-primary">{l('Перейти →', 'Open →', 'Atvērt →')}</p>}
+            </div>
+        </div>
     );
 }
 

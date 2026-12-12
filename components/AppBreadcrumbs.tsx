@@ -229,6 +229,9 @@ export default function AppBreadcrumbs(): React.ReactElement {
             const isProductIdSegment = segments[index - 1] === 'product';
             const isBrandIdSegment = segments[index - 1] === 'brand';
             const isBlogSlugSegment = segments[index - 1] === 'blog';
+            // Mailing templates (stage 4c) differ from the account's order templates.
+            const inMailings = segments[index - 1] === 'mailings' && segment === 'templates';
+            const isMailTemplateSegment = segments[index - 1] === 'templates' && segments[index - 2] === 'mailings';
             const category = isCategoryIdSegment
                 ? categories.find((item) => item.id === decodeURIComponent(segment))
                 : undefined;
@@ -245,6 +248,10 @@ export default function AppBreadcrumbs(): React.ReactElement {
                 ? getBrandName(segment, brands)
                 : isBlogSlugSegment
                 ? getBlogPostTitle(segment, language, blogPostCache)
+                : inMailings
+                ? t('breadcrumb.mailTemplates', 'Templates')
+                : isMailTemplateSegment
+                ? t('breadcrumb.mailTemplate', 'Template')
                 : null;
             const label =
                 resolvedEntityLabel ??

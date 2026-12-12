@@ -225,6 +225,38 @@ export function draftAttachmentNames(content: MailDraftContent): string[] {
   return [...new Set(content.attachments.map((item) => mediaAssetNameFromPath(item.path)).filter((name): name is string => !!name))]
 }
 
+/** The template kind of a mailing scenario, and the scenario a template starts. */
+export const templateKindOfScenario = (scenario: MailScenario): MailTemplateKind => (scenario === 'marketing' ? 'marketing' : 'service')
+export const scenarioOfTemplateKind = (kind: MailTemplateKind): MailScenario => (kind === 'marketing' ? 'marketing' : 'notification')
+
+/** «Сохранить как шаблон» (stage 4c): the content only — never recipients, a channel or attachments. */
+export function templateContentFromDraft(content: MailDraftContent): MailTemplateContent {
+  return {
+    version: 1,
+    subject: content.subject,
+    document: structuredClone(content.document),
+    type: content.type,
+    card: structuredClone(content.card),
+  }
+}
+
+/**
+ * A new mailing from a template (stage 4c): an independent copy of its content. It keeps no link
+ * to the template, has no attachments and no audience — the admin chooses the recipients.
+ */
+export function draftContentFromTemplate(content: MailTemplateContent): MailDraftContent {
+  return {
+    version: 1,
+    subject: content.subject,
+    document: structuredClone(content.document),
+    type: content.type,
+    channel: 'both',
+    audience: null,
+    card: structuredClone(content.card),
+    attachments: [],
+  }
+}
+
 /**
  * Content of a copy (Д1): a copy of a mailing that was sent partly, whose result is unknown or
  * that is being sent carries no recipients — the admin chooses the audience again.

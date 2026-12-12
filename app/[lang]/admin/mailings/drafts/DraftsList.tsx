@@ -14,6 +14,7 @@ import { SAVED_MAIL_LIMITS } from '@/lib/mailings/saved-mail';
 import { mailErrorMessage } from '../editor/mail-editor-model';
 import { MAILINGS_PATH } from '../mailing-model';
 import { MailingsTabs } from '../MailingsTabs';
+import { MailingsHelp } from '../MailingsHelp';
 import { copyDraftName, duplicateDraft } from '../DraftStatusBar';
 import { draftDisplayName, draftStatusLabel, sendingLooksStale, type DraftListItem } from '../draft-model';
 
@@ -114,6 +115,7 @@ export default function DraftsList(): React.ReactElement {
             <div>
                 <h1 className="text-3xl font-bold">{l('Рассылки', 'Mailings', 'Izsūtnes')}</h1>
                 <MailingsTabs current="drafts" />
+                <MailingsHelp />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">

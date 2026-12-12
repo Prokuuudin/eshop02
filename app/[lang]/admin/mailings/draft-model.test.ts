@@ -3,7 +3,10 @@ import { parseMailDraftContent } from '@/lib/mailings/saved-mail';
 import { emptyMailDocument } from './editor/mail-editor-model';
 import { emptyAccountCard } from './account-send-model';
 import { parseMailingStart } from './mailing-model';
-import { draftKey, draftMeaningful, marketingDraftContent, sendingLooksStale, serviceDraftContent, startFromDraft, type OpenedDraft } from './draft-model';
+import {
+    copyDraftName, draftKey, draftMeaningful, draftStatusHint, draftStatusLabel, marketingDraftContent, sendingLooksStale,
+    serviceDraftContent, startFromDraft, type OpenedDraft,
+} from './draft-model';
 
 const form = {
     subject: '', doc: emptyMailDocument(), type: 'promo' as const, channel: 'both' as const, card: emptyAccountCard(), attachments: [],
@@ -21,6 +24,12 @@ describe('draft content of the form', () => {
         const service = serviceDraftContent({ ...form, type: 'warning', userIds: ['u1'], filter: 'email' });
         expect(parseMailDraftContent('notification', service).ok).toBe(true);
         expect(parseMailDraftContent('marketing', marketingDraftContent(form)).ok).toBe(true);
+    });
+
+    it('no audience chosen (a copy, a mailing from a template) is saved as none — never as the default', () => {
+        const content = marketingDraftContent({ ...form, audience: null, emails: ['a@example.test'], userIds: ['u1'] });
+        expect(content.audience).toBeNull();
+        expect(parseMailDraftContent('marketing', content).ok).toBe(true);
     });
 
     it('an empty form, an audience, a channel or a filter alone is not worth a draft', () => {
@@ -53,7 +62,8 @@ describe('startFromDraft', () => {
         expect(startFromDraft(start, opened({ audience: { kind: 'accounts', userIds: [], filter: 'promo_app' } }))).toMatchObject({ audience: 'accounts', promoFilter: 'promo_app' });
         expect(startFromDraft(start, opened({ type: 'warning', audience: { kind: 'accounts', userIds: [], filter: 'email' } }, 'notification')))
             .toMatchObject({ scenario: 'notification', type: 'warning', serviceFilter: 'email' });
-        // A copy without recipients (Д1) opens with the default audience.
+        // A copy without recipients (Д1): the start keeps the default, but the marketing form
+        // (MailingCenter) starts with no audience chosen when the saved content has none.
         expect(startFromDraft(start, opened({ audience: null })).audience).toBe(start.audience);
     });
 });
@@ -64,5 +74,22 @@ describe('sendingLooksStale', () => {
         expect(sendingLooksStale('sending', '2026-12-12T11:00:00Z', now)).toBe(true);
         expect(sendingLooksStale('sending', '2026-12-12T11:45:00Z', now)).toBe(false);
         expect(sendingLooksStale('sent', '2026-12-12T11:00:00Z', now)).toBe(false);
+    });
+
+    it('a long send is "not confirmed", never shown as unknown or as stopped', () => {
+        const l = (ru: string) => ru;
+        expect(draftStatusLabel('sending', l, true)).toBe('Отправка не подтверждена');
+        expect(draftStatusLabel('sending', l, true)).not.toMatch(/неизвестен|прервана/u);
+        expect(draftStatusHint('sending', l, true)).toMatch(/может ещё идти/u);
+        expect(draftStatusLabel('unknown', l)).toBe('Результат неизвестен');
+    });
+});
+
+describe('copyDraftName', () => {
+    it('prefixes «Копия» and keeps the name limit', () => {
+        const l = (ru: string) => ru;
+        expect(copyDraftName(' Promo ', l)).toBe('Копия — Promo');
+        expect(copyDraftName('', l)).toBe('Копия — Без названия');
+        expect(copyDraftName('x'.repeat(200), l)).toHaveLength(120);
     });
 });

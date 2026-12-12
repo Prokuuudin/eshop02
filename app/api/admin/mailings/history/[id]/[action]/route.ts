@@ -38,7 +38,7 @@ export async function GET(request: NextRequest, { params }: Context): Promise<Re
     where: { sendId: id, anonymizedAt: null, ...(cursor ? { id: { gt: cursor } } : {}) },
     select: {
       id: true, channel: true, status: true, reason: true, emailMask: true, accountId: true, finishedAt: true,
-      attempts: { orderBy: { number: 'asc' }, select: { number: true, startedAt: true, finishedAt: true, outcome: true } },
+      attempts: { orderBy: { number: 'asc' }, select: { number: true, startedAt: true, finishedAt: true, outcome: true, errorCode: true } },
     },
     take: HISTORY_PAGE_SIZE + 1, orderBy: { id: 'asc' },
   })

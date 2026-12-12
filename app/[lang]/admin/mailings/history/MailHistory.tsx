@@ -12,6 +12,7 @@ import { isBroadcastBannerName } from '@/lib/broadcast-banner';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import { MailingsHelp } from '../MailingsHelp';
 import { MailingsTabs } from '../MailingsTabs';
+import { attemptLabelKey } from './history-labels';
 
 const API = '/api/admin/mailings/history';
 type Translate = ReturnType<typeof useAdminLocale>['l'];
@@ -29,7 +30,7 @@ type Detail = Row & {
 };
 type Delivery = {
     id: string; channel: string; status: string; reason: string | null; emailMask: string | null; accountId: string | null;
-    attempts: { number: number; startedAt: string; finishedAt: string | null; outcome: string | null }[];
+    attempts: { number: number; startedAt: string; finishedAt: string | null; outcome: string | null; errorCode?: string | null }[];
 };
 const emptyPage = { rows: [], next: null };
 const ALL = 'all';
@@ -47,6 +48,7 @@ function label(status: string, l: Translate): string {
         case 'app_created': return l('Создано в кабинете', 'Created in account', 'Izveidots kontā');
         case 'failed_confirmed': return l('Подтверждённая ошибка', 'Confirmed failure', 'Apstiprināta kļūda');
         case 'not_started': return l('Не начиналось', 'Not started', 'Nav sākts');
+        case 'send_not_started': return l('Отправка не начиналась', 'Sending did not start', 'Sūtīšana netika sākta');
         case 'pending': return l('Ожидает', 'Pending', 'Gaida');
         case 'started': return l('Попытка начата', 'Attempt started', 'Mēģinājums sākts');
         case 'skipped': return l('Исключено', 'Excluded', 'Izslēgts');
@@ -353,7 +355,7 @@ export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft }: {
                         <ul>{deliveries.rows.map(row => <li key={row.id}>
                             {row.emailMask ?? row.accountId ?? '—'} · {channelName(row.channel, l)} · {label(row.status, l)}
                             {row.reason ? ` (${reasonLabel(row.reason, l)})` : ''}
-                            {row.attempts.map(attempt => <span key={attempt.number}> · #{attempt.number} {dateTime(attempt.startedAt)}{attempt.outcome ? ` ${label(attempt.outcome, l)}` : ''}</span>)}
+                            {row.attempts.map(attempt => <span key={attempt.number}> · #{attempt.number} {dateTime(attempt.startedAt)}{attemptLabelKey(attempt) ? ` ${label(attemptLabelKey(attempt) as string, l)}` : ''}</span>)}
                         </li>)}</ul>
                         {deliveryCursor && <Button variant="outline" onClick={() => setDeliveryCursor(null)}>{l('Сначала', 'First', 'Sākums')}</Button>}
                         {deliveries.next && <Button variant="outline" onClick={() => setDeliveryCursor(deliveries.next)}>{l('Ещё получатели', 'More recipients', 'Vairāk saņēmēju')}</Button>}

@@ -140,7 +140,8 @@ export default function TemplateEditor({ opened, kind, editable, canSend }: {
                             </Button>
                         )}
                     </div>
-                    {opened && (
+                    {/* Who wrote the opened template (not shown for a copy made in this tab). */}
+                    {opened && state.id === opened.id && (
                         <p className="text-[11px] text-muted-foreground">
                             {l('Автор', 'Author', 'Autors')}: {opened.createdByName}, {dateTime(opened.createdAt)} · {l('изменил', 'changed by', 'mainīja')} {opened.updatedByName}, {dateTime(opened.updatedAt)}
                         </p>

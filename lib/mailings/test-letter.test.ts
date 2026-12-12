@@ -4,7 +4,7 @@ import type { MailDocument } from './document'
 
 const doc: MailDocument = {
   version: 1,
-  preheader: 'Winter preview',
+  preheader: 'For <{first_name}> {last_name} & {email}',
   blocks: [
     { id: 't1', type: 'text', content: [{ type: 'paragraph', children: [{ text: 'Hello {first_name} {last_name} <{email}>' }] }] },
     { id: 'b1', type: 'button', label: 'Shop', link: '/lv/sale', align: 'center' },
@@ -19,12 +19,22 @@ describe('test letter (stage 5c)', () => {
     const { subject, html, text } = result.letter
     expect(subject).toBe(`${TEST_SUBJECT_PREFIX}Offer for Anna`)
     expect(html).toContain('Hello Anna Test &lt;recipient@example.test&gt;')
+    expect(html).toContain('For &lt;Anna&gt; Test &amp; recipient@example.test')
+    expect(html).not.toContain('border-top:4px solid')
     expect(html).toContain(`https://shop.example.test${TEST_FOOTER_PATH}`)
     expect(html).toContain('https://shop.example.test/lv/sale')
     for (const output of [html, text]) {
       expect(output).not.toMatch(/token=|unsubscribe\?|\{first_name\}/u)
     }
     expect(text).toContain(`https://shop.example.test${TEST_FOOTER_PATH}`)
+  })
+
+  it('uses the account promotional accent and keeps the safe marketing footer', () => {
+    const result = buildTestLetter({ ...base, type: 'promo', accountPromo: true })
+    if (!result.ok) throw new Error(result.error)
+    expect(result.letter.html).toContain('border-top:4px solid #7c3aed')
+    expect(result.letter.html).toContain('bgcolor="#7c3aed"')
+    expect(result.letter.html).toContain(TEST_FOOTER_PATH)
   })
 
   it('renders a service letter without an unsubscribe footer, with the accent of its type', () => {

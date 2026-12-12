@@ -70,6 +70,7 @@ export function SendTestEmail({ draft }: { draft: DraftPersistence }): React.Rea
                 headers: { 'Content-Type': 'application/json', 'Idempotency-Key': requestKey },
                 body: JSON.stringify({
                     scenario: draft.scenario, content: templateContentFromDraft(draft.content), testAddressId: chosen,
+                    accountPromo: draft.scenario === 'marketing' && draft.content.audience?.kind === 'accounts',
                     ...(needsConfirm && confirmed ? { confirmAfterUnknown: true } : {}),
                 }),
             });

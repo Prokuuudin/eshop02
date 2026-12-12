@@ -25,6 +25,7 @@ export function buildTestLetter(input: {
   subject: string
   doc: MailDocument
   type: NotificationType
+  accountPromo?: boolean
   siteUrl: string
   assetSrc: (asset: string) => string
 }): { ok: true; letter: TestLetter } | { ok: false; error: TestLetterError } {
@@ -34,8 +35,8 @@ export function buildTestLetter(input: {
     siteUrl: input.siteUrl,
     assetSrc: input.assetSrc,
     unsubUrl: footer,
-    // A service letter keeps the accent of its type, as the notification route renders it.
-    ...(marketing ? {} : { accent: NOTIFICATION_ACCENT[input.type] }),
+    // Account promo uses the same accent as the notification route.
+    accent: !marketing || input.accountPromo ? NOTIFICATION_ACCENT[input.type] : undefined,
   })
   if (htmlByteLength(letter.html) > MAIL_LIMITS.renderedHtmlBytes) return { ok: false, error: 'rendered_too_large' }
   return { ok: true, letter: { ...letter, subject: TEST_SUBJECT_PREFIX + renderVars(input.subject, TEST_LETTER_VARS) } }

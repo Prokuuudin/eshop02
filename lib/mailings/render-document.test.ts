@@ -60,6 +60,15 @@ describe('renderMailDocument', () => {
     expect(html).toMatch(/<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center"[^>]*><tr><td bgcolor="#4f46e5"/u)
   })
 
+  it('escapes resolved preheader values once and preserves unsupported placeholders', () => {
+    const source: MailDocument = { version: 1, preheader: 'For {first_name} {last_name} & {email} {unknown} {constructor}', blocks: [] }
+    const personal = applyDocumentVars(source, { first_name: '<Anna>', last_name: "O'Neil", email: 'a@example.test' })
+    expect(renderMailDocument(personal, options).html).toContain(
+      'For &lt;Anna&gt; O&#039;Neil &amp; a@example.test {unknown} {constructor}',
+    )
+    expect(source.preheader).toContain('{first_name}')
+  })
+
   it('adds a hidden preheader and the approved unsubscribe footer last', () => {
     expect(html).toContain('mso-hide:all">Winter offer inside</div>')
     for (const label of UNSUBSCRIBE_LABELS) expect(html).toContain(`>${label}</a>`)

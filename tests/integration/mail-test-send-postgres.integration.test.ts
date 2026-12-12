@@ -38,7 +38,10 @@ vi.mock('@/lib/mailings/test-addresses', async (importOriginal) => {
 
 const text = (value: string) => ({ version: 1, blocks: [{ id: 't', type: 'text', content: [{ type: 'paragraph', children: [{ text: value }] }] }] })
 const emptyCard = { title: '', message: '', link: '', image: '' }
-const marketing = (subject = 'Synthetic offer {first_name}') => ({ version: 1, subject, document: text('Hello {first_name}'), type: 'promo', card: emptyCard })
+const marketing = (subject = 'Synthetic offer {first_name}') => ({
+  version: 1, subject, document: { ...text('Hello {first_name}'), preheader: '<{first_name}> {last_name} & {email}' },
+  type: 'promo', card: emptyCard,
+})
 const service = () => ({ version: 1, subject: 'Synthetic notice', document: text('Order update'), type: 'info', card: { ...emptyCard, title: 'Card', message: 'Card text' } })
 
 suite('test letters on isolated PostgreSQL', () => {
@@ -144,6 +147,8 @@ suite('test letters on isolated PostgreSQL', () => {
     expect(to).toBe(address)
     expect(subject).toBe('[Тест] Synthetic offer Anna')
     expect(html).toContain('Hello Anna')
+    expect(html).toContain('&lt;Anna&gt; Test &amp; recipient@example.test')
+    expect(html).not.toContain('border-top:4px solid')
     expect(html).toContain('https://shop.test/lv/privacy')
     expect(html).not.toMatch(/token=|unsubscribe\?/u)
     expect(options).not.toHaveProperty('listUnsubscribeUrl')
@@ -166,6 +171,20 @@ suite('test letters on isolated PostgreSQL', () => {
     const listed = await (await testRoute.GET()).json()
     expect(listed.tests).toHaveLength(1)
     expect(listed.tests[0]).toMatchObject({ id: stored.id, delivery: { status: 'smtp_accepted' } })
+  })
+
+  it('uses the account promotional layout without adding account effects or client unsubscribe headers', async () => {
+    const body = { scenario: 'marketing', accountPromo: true, content: marketing(), testAddressId: addressId }
+    expect((await post(body)).status).toBe(200)
+    expect(sendEmailMock).toHaveBeenCalledTimes(1)
+    const [to, , html, options] = sendEmailMock.mock.calls[0]
+    expect(to).toBe(address)
+    expect(html).toContain('border-top:4px solid #7c3aed')
+    expect(html).toContain('https://shop.test/lv/privacy')
+    expect(html).not.toMatch(/token=|unsubscribe\?/u)
+    expect(options).not.toHaveProperty('listUnsubscribeUrl')
+    expect(options).not.toHaveProperty('attachments')
+    expect(await prisma.userNotification.count({ where: { userId: clientId } })).toBe(0)
   })
 
   it('replays the same key without a second letter and refuses the key for another letter', async () => {

@@ -43,6 +43,11 @@ export async function POST(request: NextRequest): Promise<Response> {
     const scenario = body.scenario as MailScenario
     if (!MAIL_SCENARIOS.includes(scenario)) return NextResponse.json({ error: 'invalid_scenario' }, { status: 400 })
     if (!allowed(actor, scenario)) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
+    if (body.accountPromo !== undefined && typeof body.accountPromo !== 'boolean') {
+      return NextResponse.json({ error: 'invalid_body' }, { status: 400 })
+    }
+    const accountPromo = scenario === 'marketing' && body.accountPromo === true
+    if (accountPromo && !mailingCapabilities(actor).canNotify) return NextResponse.json({ error: 'forbidden' }, { status: 403 })
     const attempt = readCampaignRequest({ request, user: actor }, 'test', body)
     if (!attempt) return NextResponse.json({ error: 'invalid_idempotency_key' }, { status: 400 })
     // The same key returns the stored result: an unknown SMTP outcome is never sent again.
@@ -66,7 +71,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     const siteUrl = getSiteUrl()
     const assetSrc = mailImageSrc(siteUrl)
     if (documentImageAssets(doc).length && !assetSrc) return NextResponse.json({ error: 'image_https_unavailable' }, { status: 503 })
-    const built = buildTestLetter({ subject, doc, type: parsed.content.type, siteUrl, assetSrc: assetSrc ?? (() => '') })
+    const built = buildTestLetter({ subject, doc, type: parsed.content.type, accountPromo, siteUrl, assetSrc: assetSrc ?? (() => '') })
     if (!built.ok) return NextResponse.json({ error: built.error }, { status: 400 })
     const letter = built.letter
 

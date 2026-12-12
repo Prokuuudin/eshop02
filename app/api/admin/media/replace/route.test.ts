@@ -75,6 +75,13 @@ describe('POST /api/admin/media/replace', () => {
     expect((await res.json()).error).toBe('not_found')
   })
 
+  it('returns 409 media_in_use for an attachment a mailing uses', async () => {
+    mediaUpdateMock.mockResolvedValue('in_use')
+    const res = await POST(makeRequest('a.png', PNG()))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('media_in_use')
+  })
+
   it('updates bytes in place keeping the same name and path', async () => {
     mediaUpdateMock.mockResolvedValue('replaced')
 

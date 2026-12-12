@@ -62,10 +62,11 @@ export async function DELETE(request: NextRequest): Promise<Response> {
 
     // Existence is decided under the row lock, so a concurrent or repeated
     // delete reports the file as missing instead of auditing it twice.
-    const deleted = valid.length ? await deleteMediaAssets(valid, { actor, request }) : []
-    const missing = valid.filter((name) => !deleted.includes(name))
+    const { deleted, inUse } = valid.length ? await deleteMediaAssets(valid, { actor, request }) : { deleted: [], inUse: [] }
+    const missing = valid.filter((name) => !deleted.includes(name) && !inUse.includes(name))
 
-    return NextResponse.json({ ok: true, deleted: deleted.length, errors: [...invalid, ...missing] })
+    // `inUse`: attachments of a mailing draft or of a card sent to client accounts — kept.
+    return NextResponse.json({ ok: true, deleted: deleted.length, errors: [...invalid, ...missing], inUse })
   } catch {
     return NextResponse.json({ error: 'failed_to_delete' }, { status: 500 })
   }

@@ -8,7 +8,9 @@ import { Prisma } from '@/generated/prisma/client'
 // what the SELECT … FOR UPDATE row lock guarantees for the same asset.
 
 type Asset = { mimeType: string; size: number; data: Uint8Array; updatedAt: number }
-type State = { assets: Record<string, Asset>; audits: Array<{ actorId: string; input: Record<string, unknown> }>; clock: number }
+// `inUse`: names a mailing references (the real query reads MailDraft and UserNotification;
+// tests/integration/mail-drafts-postgres.integration.test.ts runs it on PostgreSQL).
+type State = { assets: Record<string, Asset>; audits: Array<{ actorId: string; input: Record<string, unknown> }>; clock: number; inUse: string[] }
 
 const h = vi.hoisted(() => ({
   state: null as unknown as State,
@@ -24,6 +26,7 @@ function makeTx(s: State) {
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       h.rawQueries.push(strings.join('?'))
       const names = values[0] as string[]
+      if (strings.join('?').includes('unnest(')) return names.filter((name) => s.inUse.includes(name)).sort().map((name) => ({ name }))
       return names.filter((name) => s.assets[name]).sort().map((name) => ({
         name, mimeType: s.assets[name].mimeType, size: s.assets[name].size, sha256: sha(s.assets[name].data),
       }))
@@ -85,6 +88,7 @@ function seed(assets: Record<string, Uint8Array> = { 'logo.png': OLD }): void {
     assets: Object.fromEntries(Object.entries(assets).map(([name, data]) => [name, { mimeType: 'image/png', size: data.length, data, updatedAt: 0 }])),
     audits: [],
     clock: 0,
+    inUse: [],
   }
 }
 
@@ -103,7 +107,7 @@ it('preserves broadcast media during replacement and bulk deletion of other file
   seed({ [name]: OLD, 'logo.png': OLD })
   await expect(replaceMediaAsset(name, { mimeType: 'image/png', size: NEW.length, bytes: NEW }, audit))
     .resolves.toBe('protected')
-  await expect(deleteMediaAssets([name, 'logo.png'], audit)).resolves.toEqual(['logo.png'])
+  await expect(deleteMediaAssets([name, 'logo.png'], audit)).resolves.toEqual({ deleted: ['logo.png'], inUse: [] })
   expect(h.state.assets[name]).toMatchObject({ data: OLD, updatedAt: 0 })
   expect(h.state.audits.map(({ input }) => [input.action, input.entityId])).toEqual([['media.deleted', 'logo.png']])
 })
@@ -168,6 +172,16 @@ describe('replaceMediaAsset', () => {
     expect(h.appendServerAudit).not.toHaveBeenCalled()
   })
 
+  it('refuses to replace an attachment a mailing uses, after locking it, without an event', async () => {
+    h.state.inUse = ['logo.png']
+    await expect(replaceMediaAsset('logo.png', { mimeType: 'image/png', size: NEW.length, bytes: NEW }, audit)).resolves.toBe('in_use')
+
+    expect(h.state.assets['logo.png']).toMatchObject({ data: OLD, updatedAt: 0 })
+    expect(h.appendServerAudit).not.toHaveBeenCalled()
+    expect(h.rawQueries[0]).toMatch(/FOR UPDATE/u)
+    expect(h.rawQueries[1]).toMatch(/"MailDraft"[\s\S]*"UserNotification"/u)
+  })
+
   it('restores the previous bytes when the audit append fails', async () => {
     h.appendServerAudit.mockRejectedValueOnce(new Error('audit unavailable'))
     const before = structuredClone(h.state)
@@ -204,7 +218,7 @@ describe('deleteMediaAssets', () => {
   beforeEach(() => seed({ 'a.png': OLD, 'b.png': NEW }))
 
   it('deletes existing assets and audits each with one shared request id', async () => {
-    await expect(deleteMediaAssets(['b.png', 'a.png', 'missing.png'], audit)).resolves.toEqual(['a.png', 'b.png'])
+    await expect(deleteMediaAssets(['b.png', 'a.png', 'missing.png'], audit)).resolves.toEqual({ deleted: ['a.png', 'b.png'], inUse: [] })
 
     expect(h.state.assets).toEqual({})
     const inputs = h.state.audits.map((row) => row.input)
@@ -218,18 +232,31 @@ describe('deleteMediaAssets', () => {
     expect(inputs[1].requestId).toBe(inputs[0].requestId)
   })
 
+  it('keeps attachments a mailing uses and deletes the rest of the batch', async () => {
+    h.state.inUse = ['b.png']
+    await expect(deleteMediaAssets(['a.png', 'b.png'], audit)).resolves.toEqual({ deleted: ['a.png'], inUse: ['b.png'] })
+
+    expect(Object.keys(h.state.assets)).toEqual(['b.png'])
+    expect(h.state.audits.map(({ input }) => input.entityId)).toEqual(['a.png'])
+  })
+
+  it('an in-use check only covers files that exist', async () => {
+    h.state.inUse = ['missing.png']
+    await expect(deleteMediaAssets(['missing.png'], audit)).resolves.toEqual({ deleted: [], inUse: [] })
+  })
+
   it('a repeated delete is a no-op without events', async () => {
     await deleteMediaAssets(['a.png'], audit)
     vi.clearAllMocks()
 
-    await expect(deleteMediaAssets(['a.png'], audit)).resolves.toEqual([])
+    await expect(deleteMediaAssets(['a.png'], audit)).resolves.toEqual({ deleted: [], inUse: [] })
     expect(h.appendServerAudit).not.toHaveBeenCalled()
   })
 
   it('concurrent deletes of one file audit it exactly once', async () => {
     const results = await Promise.all([deleteMediaAssets(['a.png'], audit), deleteMediaAssets(['a.png', 'a.png'], audit)])
 
-    expect(results.map((names) => names.length).sort()).toEqual([0, 1])
+    expect(results.map(({ deleted }) => deleted.length).sort()).toEqual([0, 1])
     expect(h.state.audits).toHaveLength(1)
   })
 

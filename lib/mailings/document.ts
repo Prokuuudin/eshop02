@@ -32,7 +32,8 @@ export const MAIL_LIMITS = {
 } as const
 
 // Control characters other than tab and line feed are refused (not stripped silently).
-const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/u
+export const MAIL_CONTROL_CHARACTERS = /[\u0000-\u0008\u000b-\u001f\u007f]/u
+const CONTROL = MAIL_CONTROL_CHARACTERS
 
 /**
  * A link in a mailing: an internal path of the shop (`/lv/catalog`, made absolute when rendered)
@@ -91,11 +92,18 @@ const block = z.discriminatedUnion('type', [
 
 const inlinesLength = (list: { text: string }[]): number => list.reduce((sum, item) => sum + item.text.length, 0)
 
-export const mailDocumentSchema = z.strictObject({
+const mailDocumentShape = z.strictObject({
   version: z.literal(1),
   preheader: plainText(MAIL_LIMITS.preheader).optional(),
   blocks: z.array(block).min(1, 'required').max(MAIL_LIMITS.blocks, 'too_many'),
-}).superRefine((doc, ctx) => {
+})
+
+/**
+ * The limits that span blocks (unique ids, image and button counts, text lengths). Shared with
+ * the lenient schema of saved drafts (lib/mailings/saved-mail.ts): a draft may be unfinished but
+ * never larger than a letter may be.
+ */
+export function checkMailDocumentLimits(doc: z.infer<typeof mailDocumentShape>, ctx: z.RefinementCtx): void {
   const ids = new Set<string>()
   let images = 0
   let buttons = 0
@@ -126,7 +134,9 @@ export const mailDocumentSchema = z.strictObject({
   if (images > MAIL_LIMITS.images) ctx.addIssue({ code: 'custom', message: 'too_many_images', path: ['blocks'] })
   if (buttons > MAIL_LIMITS.buttons) ctx.addIssue({ code: 'custom', message: 'too_many_buttons', path: ['blocks'] })
   if (total > MAIL_LIMITS.documentText) ctx.addIssue({ code: 'custom', message: 'too_long', path: ['blocks'] })
-})
+}
+
+export const mailDocumentSchema = mailDocumentShape.superRefine(checkMailDocumentLimits)
 
 export type MailDocument = z.infer<typeof mailDocumentSchema>
 export type MailBlock = MailDocument['blocks'][number]

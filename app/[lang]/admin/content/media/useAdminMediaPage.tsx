@@ -56,6 +56,12 @@ function useAdminMediaPageState() {
         setMessage({ text, error });
         setTimeout(() => setMessage(null), 4000);
     };
+    // Attachments of a mailing draft or of a card sent to client accounts are kept (stage 4).
+    const inUseMessage = (name: string) => l(
+        `Файл «${name}» используется в рассылке (черновик или отправленное уведомление) — удалить или заменить его нельзя.`,
+        `File “${name}” is used in a mailing (a draft or a sent notification) and cannot be deleted or replaced.`,
+        `Fails “${name}” tiek izmantots izsūtnē (melnrakstā vai nosūtītā paziņojumā), to nevar dzēst vai aizstāt.`,
+    );
 
     // ── Load media files ────────────────────────────────────────────────────────
 
@@ -182,6 +188,10 @@ function useAdminMediaPageState() {
             fd.append('name', selected.name);
             fd.append('file', file);
             const res = await fetch('/api/admin/media/replace', { method: 'POST', body: fd });
+            if (res.status === 409 && ((await res.json().catch(() => null)) as { error?: string } | null)?.error === 'media_in_use') {
+                showMsg(inUseMessage(selected.name), true);
+                return;
+            }
             if (!res.ok) throw new Error();
             showMsg(l(`Файл «${selected.name}» заменён. Все ссылки на него обновлены автоматически.`, `File “${selected.name}” replaced. All references were updated automatically.`, `Fails “${selected.name}” aizstāts. Visas atsauces atjauninātas automātiski.`));
             await loadFiles();
@@ -203,7 +213,10 @@ function useAdminMediaPageState() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ names: [file.name] }),
         });
-        if (res.ok) {
+        const data = res.ok ? ((await res.json().catch(() => null)) as { inUse?: string[] } | null) : null;
+        if (data?.inUse?.includes(file.name)) {
+            showMsg(inUseMessage(file.name), true);
+        } else if (res.ok) {
             if (selected?.name === file.name) setSelected(null);
             showMsg(l(`Файл «${file.name}» удалён.`, `File “${file.name}” deleted.`, `Fails “${file.name}” dzēsts.`));
             await loadFiles();
@@ -226,11 +239,13 @@ function useAdminMediaPageState() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ names }),
             });
-            const data = (await res.json()) as { deleted: number; errors: string[] };
+            const data = (await res.json()) as { deleted: number; errors: string[]; inUse?: string[] };
+            const inUse = data.inUse?.length ?? 0;
             setCheckedNames(new Set());
-            if (selected && names.includes(selected.name)) setSelected(null);
+            if (selected && names.includes(selected.name) && !data.inUse?.includes(selected.name)) setSelected(null);
             showMsg(
-                l(`Удалено: ${data.deleted}${data.errors.length ? `, ошибок: ${data.errors.length}` : ''}`, `Deleted: ${data.deleted}${data.errors.length ? `, errors: ${data.errors.length}` : ''}`, `Dzēsti: ${data.deleted}${data.errors.length ? `, kļūdas: ${data.errors.length}` : ''}`)
+                l(`Удалено: ${data.deleted}${data.errors.length ? `, ошибок: ${data.errors.length}` : ''}${inUse ? `, используются в рассылках и не удалены: ${inUse}` : ''}`, `Deleted: ${data.deleted}${data.errors.length ? `, errors: ${data.errors.length}` : ''}${inUse ? `, used in mailings and kept: ${inUse}` : ''}`, `Dzēsti: ${data.deleted}${data.errors.length ? `, kļūdas: ${data.errors.length}` : ''}${inUse ? `, izmantoti izsūtnēs un nav dzēsti: ${inUse}` : ''}`),
+                inUse > 0,
             );
             await loadFiles();
         } catch {

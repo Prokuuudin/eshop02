@@ -43,6 +43,10 @@ export async function POST(request: NextRequest): Promise<Response> {
     if (result === 'protected') {
       return NextResponse.json({ error: 'protected_media' }, { status: 409 })
     }
+    if (result === 'in_use') {
+      // An attachment of a mailing draft or of a card already sent to client accounts.
+      return NextResponse.json({ error: 'media_in_use' }, { status: 409 })
+    }
 
     return NextResponse.json({ ok: true, path: mediaPath(name) })
   } catch {

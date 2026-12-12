@@ -1039,7 +1039,7 @@ model MailDraft {
   name            String                      // ≤ 120; по умолчанию «Без названия — <дата>»
   scenario        String                      // 'marketing' | 'notification'
   access          String                      // 'marketing_email' | 'notify' — вычисляет сервер
-  status          String    @default("draft") // draft | sending | sent | partial
+  status          String    @default("draft") // draft | sending | sent | partial | unknown (Д3)
   revision        Int       @default(1)
   content         Json                        // снимок формы, см. ниже
   attachmentNames String[]  @default([])      // имена MediaAsset вложений — для проверки «используется»
@@ -1232,13 +1232,41 @@ model MailTemplate {
 - Merge 4a — отдельным согласованием; production-деплой — только после завершения 4a, 4b и 4c.
 
 ### Ход PR 4a
-- [ ] Модели и SQL миграции; собственный Prisma Client в worktree.
-- [ ] Чистые схемы содержимого (`lib/mailings/saved-mail.ts`) и серверное хранилище с атомарной версией.
-- [ ] API черновиков и шаблонов, права, аудит.
-- [ ] Защита вложений в `lib/media-asset-store.ts` (единая точка удаления и замены) + сообщения медиатеки.
-- [ ] Тесты: модели, маршруты (401/403/404/409), интеграция на изолированном Postgres; миграция — Docker
-  Postgres и временная Neon-ветка (удалить после проверки).
+- [x] Модели и SQL миграции `20261211230000_mail_drafts_templates` (только `CREATE TABLE` ×2 + 2 индекса;
+  SQL извлечён из `prisma migrate diff`); собственный Prisma Client в worktree.
+- [x] Чистые схемы (`lib/mailings/saved-mail.ts`), хранилища `lib/mailings/draft-store.ts`,
+  `template-store.ts`: каждая запись — один условный `UPDATE/DELETE … WHERE id, revision[, status, access]`,
+  проигравший получает 409 и ничего не пишет (Д6).
+- [x] API `app/api/admin/mailings/{drafts,templates}[/id[/duplicate]]`, права, аудит.
+- [x] Защита вложений в `lib/media-asset-store.ts` (единая точка удаления и замены всех маршрутов
+  медиатеки) + сообщения медиатеки RU/EN/LV.
+- [x] Тесты: схемы, маршруты (401/403/404/409/400), интеграция на изолированном Postgres (в CI-задаче
+  `account-merge-postgres`); миграция на Docker Postgres — PASS.
+- [x] Миграция на временной Neon-ветке от production (2026-12-12, `mail4a-migration-check-20261212`,
+  LSN 0/9E3F6308, срок до 12-19): до миграции схема ветки = схема `main` (diff пуст); `prisma migrate deploy`
+  применил только `20261211230000_mail_drafts_templates`; после — diff с новой схемой пуст, `migrate status`
+  «up to date», таблицы пустые. Ветка без дочерних и не используемая окружениями удалена сразу после
+  проверки. Известное и прежнее: в истории БД есть `20260802170000_add_admin_mfa`, которой нет локально
+  (не мешает `migrate deploy`).
 - [ ] CI на итоговом HEAD; PR.
+
+Решения реализации 4a (в пределах утверждённого плана):
+- `access` двух значений: рекламный черновик без аудитории (новый или копия по Д1) → `marketing_email`.
+  Platform admin имеет все права, поэтому `canNotify` ⇒ `canMarketingEmail`.
+- Шаблоны: читают все с `canOpen`; рекламные меняют все с `canOpen`, служебные — только `canNotify`.
+- Сохранение (PUT) — только `draft`; переименование и удаление — в любом статусе, кроме `sending`;
+  копия `partial`, `unknown` и `sending` — без аудитории (Д1), `draft`/`sent` — с аудиторией.
+- Имя по умолчанию пустое (интерфейс 4b покажет «Без названия»); имя копии передаёт клиент, иначе имя источника.
+- Содержимое ≤ 512 КБ; мягкая форма документа — та же структура и лимиты `MAIL_LIMITS`
+  (`checkMailDocumentLimits` общий со строгой схемой), но пустые тексты, ссылки и картинки допустимы.
+- Используемым считается файл из `MailDraft.attachmentNames` или из `UserNotification.attachments[].path`
+  (`/api/media/<имя>` как есть или percent-encoded). Удаление пропускает такие файлы (`inUse` в ответе),
+  замена отвечает 409 `media_in_use`. Порядок блокировок: медиатека `FOR UPDATE` → проверка; черновик
+  `FOR SHARE` на файлы вложений → запись; гонки проверены на Postgres.
+- Колонки `createdById`/`updatedById` обеих таблиц внесены в реестр `USER_REFERENCES` как история
+  сотрудников (слияние аккаунта сотрудника с ними блокируется, как с прочей историей).
+- Остаточный риск (существовал до 4a): между проверкой файлов в `notifications/send` и созданием карточек
+  файл может быть удалён; закрывается в 4b, когда отправка идёт из черновика с защищёнными вложениями.
 
 ## Переход со старых интерфейсов
 

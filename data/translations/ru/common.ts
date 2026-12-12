@@ -363,6 +363,7 @@ const ruCommon: Record<string, string> = {
   'breadcrumb.breakdown': 'Товары и категории',
   'breadcrumb.notifications': 'Уведомления',
   'breadcrumb.mailings': 'Рассылки',
+  'breadcrumb.testAddresses': 'Тестовые адреса',
   'breadcrumb.send': 'Рассылка',
   'breadcrumb.adminLog': 'Лог администраторов',
   'breadcrumb.designSystem': 'Дизайн-система',

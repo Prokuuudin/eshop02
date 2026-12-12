@@ -44,6 +44,7 @@ export const PAGE_ROUTES: readonly string[] = [
     '/admin/mailings/drafts',
     '/admin/mailings/templates',
     '/admin/mailings/templates/[id]',
+    '/admin/mailings/test-addresses',
     '/admin/mailings/history',
     '/admin/marketing/analytics',
     '/admin/marketing/campaigns',

@@ -17,6 +17,8 @@ export class MailSendAssetError extends Error {
 type AudienceSummary =
   | { kind: 'manual' | 'accounts' }
   | { kind: 'segment' | 'list'; key: string }
+  /** Stage 5c: one allowlisted test address, by its id (never the address itself). */
+  | { kind: 'test'; key: string }
 
 export type PlannedDelivery = {
   targetKey?: string

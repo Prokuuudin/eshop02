@@ -4,7 +4,7 @@ import { mailingsHelp } from './mailings-help';
 describe('mailings help', () => {
     it('has every part in every language', () => {
         const ru = mailingsHelp('ru');
-        expect(ru.map((s) => s.id)).toEqual(['create', 'drafts', 'autosave', 'conflict', 'templates', 'statuses', 'no-retry']);
+        expect(ru.map((s) => s.id)).toEqual(['create', 'drafts', 'autosave', 'conflict', 'templates', 'statuses', 'no-retry', 'test-letter']);
         for (const language of ['ru', 'en', 'lv'] as const) {
             const sections = mailingsHelp(language);
             expect(sections.map((s) => s.id)).toEqual(ru.map((s) => s.id));

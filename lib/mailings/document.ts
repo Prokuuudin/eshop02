@@ -206,13 +206,14 @@ export function documentImageAssets(doc: MailDocument): string[] {
 }
 
 /**
- * Personalisation: `{first_name}` `{last_name}` `{email}` in text only (never in links, labels or
+ * Personalisation: `{first_name}` `{last_name}` `{email}` in preheader and text (never in links, labels or
  * alt). Values are inserted as text; the renderer escapes them like the rest of the text.
  */
 export function applyDocumentVars(doc: MailDocument, vars: Record<string, string>): MailDocument {
   const mapInlines = (list: MailInline[]): MailInline[] => list.map((item) => ({ ...item, text: renderVars(item.text, vars) }))
   return {
     ...doc,
+    ...(doc.preheader === undefined ? {} : { preheader: renderVars(doc.preheader, vars) }),
     blocks: doc.blocks.map((b) => b.type !== 'text' ? b : {
       ...b,
       content: b.content.map((node) => node.type === 'list'
@@ -234,7 +235,7 @@ export function accountMailVars(name: string | null | undefined, email: string):
 
 /** Replaces {name} placeholders; unknown placeholders stay as written. */
 export function renderVars(template: string, vars: Record<string, string>): string {
-  return template.replace(/\{(\w+)\}/g, (_, key: string) => vars[key] ?? `{${key}}`)
+  return template.replace(/\{(\w+)\}/g, (placeholder, key: string) => Object.hasOwn(vars, key) ? vars[key] : placeholder)
 }
 
 const paragraphs = (text: string): MailTextNode[] =>

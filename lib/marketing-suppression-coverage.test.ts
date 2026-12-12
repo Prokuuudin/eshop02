@@ -53,7 +53,9 @@ describe('marketing email goes through the suppression check', () => {
     const callers = [...filesUnder('app'), ...filesUnder('lib')]
       .filter(file => /\bsendCampaignEmailOnce\(/u.test(read(file)))
       .map(file => file.split(path.sep).join('/')).sort()
-    expect(callers).toEqual(['lib/mailer.ts', 'lib/marketing-suppression.ts'])
+    // Besides the gate: the stage 5c test letter, sent only to an operator's allowlisted address
+    // (never a customer, no audience selection), so the customer opt-out list does not apply.
+    expect(callers).toEqual(['app/api/admin/mailings/test/route.ts', 'lib/mailer.ts', 'lib/marketing-suppression.ts'])
   })
 
   it('every sendEmail call site in app/ and lib/ is either the guard itself or a known service sender', () => {

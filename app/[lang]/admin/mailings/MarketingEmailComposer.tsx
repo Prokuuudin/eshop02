@@ -240,8 +240,9 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
                 <div role="status" className={`rounded-lg border px-4 py-3 ${s.result.failed === 0 ? 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-900/20' : 'border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-900/20'}`}>
                     <p className="text-sm font-medium">
                         {l('Рассылка завершена:', 'Broadcast completed:', 'Izsūtne pabeigta:')}{' '}
-                        <span className="text-green-700 dark:text-green-400">{s.result.sent} {l('отправлено', 'sent', 'nosūtīti')}</span>
-                        {s.result.failed > 0 && <span className="text-red-600 dark:text-red-400"> · {s.result.failed} {l('ошибок', 'failed', 'kļūdas')}</span>}
+                        <span className="text-green-700 dark:text-green-400">{s.result.sent} {l('принято SMTP', 'accepted by SMTP', 'SMTP pieņēma')}</span>
+                        {!!s.result.unknown && <span> · {s.result.unknown} {l('с неизвестным исходом SMTP', 'with unknown SMTP outcome', 'ar nezināmu SMTP iznākumu')}</span>}
+                        {s.result.failed > (s.result.unknown ?? 0) && <span className="text-red-600 dark:text-red-400"> · {s.result.failed - (s.result.unknown ?? 0)} {l('не принято SMTP', 'not accepted by SMTP', 'SMTP nepieņēma')}</span>}
                     </p>
                     {((s.result.noConsent ?? 0) + (s.result.optedOut ?? 0)) > 0 && (
                         <p className="mt-1 text-xs text-muted-foreground">
@@ -252,9 +253,6 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
                         <p className="mt-1 text-xs text-muted-foreground">
                             {l(`Не отправлено выбранным адресам, которые уже недоступны для рассылки: ${s.result.notEligible}`, `Not sent to picked addresses that may no longer receive it: ${s.result.notEligible}`, `Nav nosūtīts atlasītajām adresēm, kuras vairs nav pieejamas izsūtnei: ${s.result.notEligible}`)}
                         </p>
-                    )}
-                    {s.result.failedEmails.length > 0 && (
-                        <p className="mt-1 text-xs text-muted-foreground">{l('Не доставлено:', 'Not delivered:', 'Nav piegādāts:')} {s.result.failedEmails.join(', ')}</p>
                     )}
                 </div>
             )}

@@ -10,7 +10,7 @@ vi.mock('@/lib/server-auth', () => ({
   requireAdminPermission: vi.fn(async () => admin),
 }))
 // SMTP is captured: no email leaves the test.
-vi.mock('@/lib/mailer', () => ({ sendEmail: vi.fn(async () => undefined) }))
+vi.mock('@/lib/mailer', () => ({ sendCampaignEmailOnce: vi.fn(async () => 'smtp_accepted') }))
 
 // Real SQL on an isolated database: who a broadcast goes to (lib/admin/broadcast-audience.ts),
 // in the order segment → marketing basis → opt-out → one per address → limit 500, and the admin
@@ -20,7 +20,7 @@ const suite = enabled ? describe : describe.skip
 
 suite('broadcast audience (isolated Postgres)', () => {
   let prisma: typeof import('@/lib/prisma')['prisma']
-  let sendEmail: typeof import('@/lib/mailer')['sendEmail']
+  let sendEmail: typeof import('@/lib/mailer')['sendCampaignEmailOnce']
   let broadcast: typeof import('@/app/api/admin/broadcast/route')['POST']
   let summaryGET: typeof import('@/app/api/admin/marketing-audience/route')['GET']
   let audienceLib: typeof import('@/lib/admin/broadcast-audience')
@@ -43,7 +43,7 @@ suite('broadcast audience (isolated Postgres)', () => {
   const optOut = (email: string, source: 'admin' | 'self_service' | 'erasure') => ({ key: `marketing:optout:${email}`, value: { at: new Date().toISOString(), source } })
 
   async function reset(): Promise<void> {
-    await prisma.$executeRawUnsafe('TRUNCATE TABLE "Order", "KeyValueSetting", "AuditLog" CASCADE')
+    await prisma.$executeRawUnsafe('TRUNCATE TABLE "Order", "KeyValueSetting", "AuditLog", "MailSend" CASCADE')
     await prisma.$executeRawUnsafe(`DELETE FROM "User" WHERE id <> '${admin.id}'`)
     vi.mocked(sendEmail).mockClear()
   }
@@ -70,7 +70,7 @@ suite('broadcast audience (isolated Postgres)', () => {
   beforeAll(async () => {
     assertNotProductionDatabaseUrl(process.env.DATABASE_URL, 'broadcast audience integration tests')
     prisma = (await import('@/lib/prisma')).prisma
-    sendEmail = (await import('@/lib/mailer')).sendEmail
+    sendEmail = (await import('@/lib/mailer')).sendCampaignEmailOnce
     broadcast = (await import('@/app/api/admin/broadcast/route')).POST
     summaryGET = (await import('@/app/api/admin/marketing-audience/route')).GET
     audienceLib = await import('@/lib/admin/broadcast-audience')
@@ -100,8 +100,8 @@ suite('broadcast audience (isolated Postgres)', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ ok: true, sent: 3, failed: 0, skipped: 0 })
     expect(sentTo()).toEqual([mail('seg-1'), mail('seg-2'), mail('seg-3')])
-    const audit = await prisma.auditLog.findFirst({ where: { action: 'broadcast.prepared' } })
-    expect(audit?.after).toMatchObject({ audience: 'segment', segment: 'all', candidates: 520, recipients: 3, optedOut: 1, noConsent: 516 })
+    const audit = await prisma.auditLog.findFirst({ where: { action: 'mail_send.started' } })
+    expect(audit?.after).toMatchObject({ count: 3 })
     expect(JSON.stringify(audit?.after)).not.toContain('@example.invalid')
   })
 
@@ -198,8 +198,8 @@ suite('broadcast audience (isolated Postgres)', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ sent: 1, notEligible: 6 })
     expect(sentTo()).toEqual([mail('guest')])
-    const audit = await prisma.auditLog.findFirst({ where: { action: 'broadcast.prepared' } })
-    expect(audit?.after).toMatchObject({ audience: 'list', list: 'marketing_all', selection: 'manual', selected: 7, recipients: 1, notEligible: 6 })
+    const audit = await prisma.auditLog.findFirst({ where: { action: 'mail_send.started' } })
+    expect(audit?.after).toMatchObject({ count: 7 })
     expect(JSON.stringify(audit?.after)).not.toContain('@example.invalid')
   })
 

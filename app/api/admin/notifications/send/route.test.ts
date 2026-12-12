@@ -8,21 +8,19 @@ const {
   userFindManyMock,
   mediaFindManyMock,
   notificationCreateManyMock,
-  mailSendFindFirstMock,
 } = vi.hoisted(() => ({
   getServerUserMock: vi.fn(),
   sendEmailMock: vi.fn(),
   userFindManyMock: vi.fn(),
   mediaFindManyMock: vi.fn(),
   notificationCreateManyMock: vi.fn(),
-  mailSendFindFirstMock: vi.fn(),
 }))
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/marketing-suppression', async () => (await import('@/tests/helpers/marketing-suppression-mock')).marketingSuppressionPassthrough())
 vi.mock('@/lib/server-auth', () => ({ requireAdminPermission: getServerUserMock }))
 vi.mock('@/lib/server-audit', () => ({ appendServerAudit: vi.fn() }))
-vi.mock('@/lib/mailer', () => ({ sendEmail: sendEmailMock }))
+vi.mock('@/lib/mailer', () => ({ sendCampaignEmailOnce: sendEmailMock }))
 const unsub = vi.hoisted(() => ({ available: true }))
 vi.mock('@/lib/newsletter-store', () => ({
   marketingUnsubAvailable: vi.fn(() => unsub.available),
@@ -31,8 +29,11 @@ vi.mock('@/lib/newsletter-store', () => ({
 vi.mock('@/lib/site-url', () => ({ getSiteUrl: vi.fn(() => 'https://shop.test') }))
 vi.mock('@/lib/prisma', () => ({
   prisma: {
-    mailSend: { findFirst: mailSendFindFirstMock },
-    user: { findMany: userFindManyMock },
+    user: {
+      findMany: userFindManyMock,
+      findFirst: async ({ where }: { where: { id: string } }) =>
+        (await userFindManyMock.mock.results.at(-1)?.value as { id: string }[] | undefined)?.find(u => u.id === where.id) ?? null,
+    },
     mediaAsset: { findMany: mediaFindManyMock },
     userNotification: { createMany: notificationCreateManyMock },
     $transaction: vi.fn((callback: (client: unknown) => unknown) => callback({
@@ -41,36 +42,48 @@ vi.mock('@/lib/prisma', () => ({
   },
 }))
 
-function makeRequest(body: unknown): NextRequest {
+vi.mock('@/lib/mailings/campaign', async (original) => {
+  const { simulateCampaign } = await import('@/tests/helpers/campaign-route-mock')
+  const { prisma } = await import('@/lib/prisma')
+  const cards: unknown[] = []
+  const tx = {
+    ...prisma,
+    userNotification: { create: async ({ data }: { data: unknown }) => { cards.push(data); return { id: 'synthetic-card' } } },
+  }
+  return {
+    ...await original<typeof import('@/lib/mailings/campaign')>(), replayCampaign: vi.fn(async () => null),
+    executeCampaign: simulateCampaign(tx as never, () => {
+      if (cards.length) notificationCreateManyMock({ data: cards.splice(0) })
+    }),
+  }
+})
+function makeRequest(body: unknown, key = 'route-test-key'): NextRequest {
   return new NextRequest('http://localhost/api/admin/notifications/send', {
     method: 'POST',
     body: JSON.stringify(body),
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(key ? { 'Idempotency-Key': key } : {}) },
   })
 }
 
 describe('POST /api/admin/notifications/send', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    sendEmailMock.mockResolvedValue('smtp_accepted')
     unsub.available = true
-    mailSendFindFirstMock.mockResolvedValue(null)
     userFindManyMock.mockImplementation(({ where }: { where: { id: { in: string[] } } }) => Promise.resolve(where.id.in.map((id) => ({ id, email: `${id}@example.com`, notificationChannel: 'app', notificationsSubscribed: true, marketingConsent: true }))))
   })
 
-  it('keeps dry-run available when a newer campaign blocks legacy writes', async () => {
+  it('requires a key for sending but not for dry-run', async () => {
     getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
-    mailSendFindFirstMock.mockResolvedValue({ id: 'existing-send' })
     const body = { userIds: ['u1'], title: 'T', message: 'M', channel: 'app' }
-    const res = await POST(makeRequest(body))
-    expect(res.status).toBe(503)
-    expect(await res.json()).toEqual({ error: 'mail_send_requires_reconciliation' })
+    const res = await POST(makeRequest(body, ''))
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'invalid_idempotency_key' })
     expect(userFindManyMock).not.toHaveBeenCalled()
     expect(notificationCreateManyMock).not.toHaveBeenCalled()
     expect(sendEmailMock).not.toHaveBeenCalled()
-    expect((await POST(makeRequest({ ...body, dryRun: true }))).status).toBe(200)
-    expect(mailSendFindFirstMock).toHaveBeenCalledTimes(1)
+    expect((await POST(makeRequest({ ...body, dryRun: true }, ''))).status).toBe(200)
   })
-
   it('queries only registered customers and excludes technical addresses', async () => {
     getServerUserMock.mockResolvedValue({ id: 'admin-1', email: 'admin@example.com', platformRole: 'admin' })
     await POST(makeRequest({ userIds: ['u1'], title: 'Hello', message: 'Message', channel: 'app' }))
@@ -158,7 +171,7 @@ describe('POST /api/admin/notifications/send', () => {
       { id: 'u2', email: 'bob@example.com', notificationChannel: 'email', notificationsSubscribed: true, marketingConsent: true },
     ])
     notificationCreateManyMock.mockResolvedValue({ count: 2 })
-    sendEmailMock.mockResolvedValue(undefined)
+    sendEmailMock.mockResolvedValue('smtp_accepted')
     const res = await POST(makeRequest({
       userIds: ['u1', 'u2'],
       title: 'Sale',
@@ -182,7 +195,7 @@ describe('POST /api/admin/notifications/send', () => {
       { id: 'u1', email: 'alice@example.com', notificationChannel: 'email', notificationsSubscribed: true, marketingConsent: true },
       { id: 'u2', email: 'bob@example.com', notificationChannel: 'email', notificationsSubscribed: true, marketingConsent: true },
     ])
-    sendEmailMock.mockResolvedValue(undefined)
+    sendEmailMock.mockResolvedValue('smtp_accepted')
     const res = await POST(makeRequest({ userIds: ['u1', 'u2'], title: 'Sale', message: 'Big discounts', type: 'success' }))
     const json = await res.json()
     expect(res.status).toBe(200)
@@ -197,7 +210,7 @@ describe('POST /api/admin/notifications/send', () => {
       { id: 'u1', email: 'alice@example.com', notificationChannel: 'both', notificationsSubscribed: true, marketingConsent: true },
     ])
     notificationCreateManyMock.mockResolvedValue({ count: 1 })
-    sendEmailMock.mockResolvedValue(undefined)
+    sendEmailMock.mockResolvedValue('smtp_accepted')
     const emailOnly = await (await POST(makeRequest({ userIds: ['u1'], title: 'T', message: 'M', type: 'info', channel: 'email' }))).json()
     expect(emailOnly).toMatchObject({ appDelivered: 0, emailsSent: 1, channel: 'email', channelNotChosen: { app: 1, email: 0 } })
     expect(notificationCreateManyMock).not.toHaveBeenCalled()
@@ -260,7 +273,7 @@ describe('POST /api/admin/notifications/send', () => {
       { id: 'u1', email: 'alice@example.com', notificationChannel: 'both', notificationsSubscribed: true, marketingConsent: true },
     ])
     notificationCreateManyMock.mockResolvedValue({ count: 1 })
-    sendEmailMock.mockResolvedValue(undefined)
+    sendEmailMock.mockResolvedValue('smtp_accepted')
     const res = await POST(makeRequest({
       userIds: ['u1'],
       title: 'T',
@@ -333,7 +346,7 @@ describe('POST /api/admin/notifications/send', () => {
       { name: 'greeting.png', mimeType: 'image/png', size: 8, data: new Uint8Array([1]) },
       { name: 'offer.pdf', mimeType: 'application/pdf', size: 10, data: new Uint8Array([2]) },
     ])
-    sendEmailMock.mockResolvedValue(undefined)
+    sendEmailMock.mockResolvedValue('smtp_accepted')
     const attachments = [
       { path: '/api/media/greeting.png', name: 'Greeting.png' },
       { path: '/api/media/offer.pdf', name: 'Offer.pdf' },
@@ -341,10 +354,10 @@ describe('POST /api/admin/notifications/send', () => {
     const response = await POST(makeRequest({ userIds: ['u1'], title: 'Happy New Year', message: 'Best wishes', attachments }))
     expect(response.status).toBe(200)
     expect(notificationCreateManyMock).toHaveBeenCalledWith({ data: expect.arrayContaining([expect.objectContaining({ attachments })]) })
-    expect(sendEmailMock).toHaveBeenCalledWith(expect.any(String), 'Happy New Year', expect.any(String), { attachments: [
+    expect(sendEmailMock).toHaveBeenCalledWith(expect.any(String), 'Happy New Year', expect.any(String), expect.objectContaining({ attachments: [
       expect.objectContaining({ filename: 'Greeting.png', contentType: 'image/png' }),
       expect.objectContaining({ filename: 'Offer.pdf', contentType: 'application/pdf' }),
-    ], text: 'Happy New Year\n\nBest wishes' })
+    ], text: 'Happy New Year\n\nBest wishes' }))
   })
 })
 
@@ -369,7 +382,7 @@ describe('POST /api/admin/notifications/send — «Рассылки запрещ
 
   it('counts a block found at send time as suppressed, not as sent or failed', async () => {
     const suppression = await import('@/lib/marketing-suppression')
-    vi.mocked(suppression.sendMarketingEmail).mockResolvedValueOnce('suppressed')
+    vi.mocked(suppression.marketingEmailExclusion).mockResolvedValueOnce('suppressed')
     getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
     userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'late@example.com', notificationChannel: 'email', notificationsSubscribed: true, marketingConsent: true }])
 
@@ -383,9 +396,10 @@ describe('POST /api/admin/notifications/send — «Рассылки запрещ
 describe('POST /api/admin/notifications/send — promo: marketing email separate from notifications', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    sendEmailMock.mockResolvedValue('smtp_accepted')
     unsub.available = true
     getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
-    sendEmailMock.mockResolvedValue(undefined)
+    sendEmailMock.mockResolvedValue('smtp_accepted')
     notificationCreateManyMock.mockResolvedValue({ count: 1 })
   })
 
@@ -404,10 +418,10 @@ describe('POST /api/admin/notifications/send — promo: marketing email separate
 
   it('re-reads consent right before SMTP and counts a withdrawal during the send', async () => {
     const suppression = await import('@/lib/marketing-suppression')
-    vi.mocked(suppression.sendMarketingEmail).mockResolvedValueOnce('no_consent')
+    vi.mocked(suppression.marketingEmailExclusion).mockResolvedValueOnce('no_consent')
     userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'email', notificationsSubscribed: true, marketingConsent: true }])
     const json = await (await POST(promo())).json()
-    expect(vi.mocked(suppression.sendMarketingEmail).mock.calls[0]?.[3]).toEqual({ category: 'admin_notification', userId: 'u1', consent: 'user_or_newsletter' })
+    expect(vi.mocked(suppression.marketingEmailExclusion).mock.calls[0]?.[1]).toEqual({ category: 'admin_notification', userId: 'u1', consent: 'user_or_newsletter' })
     expect(json).toMatchObject({ emailsSent: 0, emailsStoppedAtSend: { no_consent: 1, opted_out: 0 } })
   })
 
@@ -429,14 +443,14 @@ describe('POST /api/admin/notifications/send — promo: marketing email separate
 
   it('emails a client whose basis is a confirmed newsletter sign-up, but gives no in-app promo', async () => {
     const suppression = await import('@/lib/marketing-suppression')
-    vi.mocked(suppression.newsletterSubscriberUserIds).mockResolvedValueOnce(['u1'])
+    vi.mocked(suppression.newsletterSubscriberUserIds).mockResolvedValueOnce(['u1']).mockResolvedValueOnce(['u1'])
     userFindManyMock.mockResolvedValue([{ id: 'u1', email: 'u1@example.com', notificationChannel: 'both', notificationsSubscribed: true, marketingConsent: false }])
     const json = await (await POST(promo())).json()
     expect(vi.mocked(suppression.newsletterSubscriberUserIds).mock.calls[0]?.[1]).toEqual(['u1'])
     expect(json).toMatchObject({ appDelivered: 0, emailsPlanned: 1, emailsSent: 1, appExcluded: { no_consent: 1 } })
     expect(notificationCreateManyMock).not.toHaveBeenCalled()
     // The basis is re-read right before SMTP by the same rule as broadcasts.
-    expect(vi.mocked(suppression.sendMarketingEmail).mock.calls[0]?.[3]).toEqual({ category: 'admin_notification', userId: 'u1', consent: 'user_or_newsletter' })
+    expect(vi.mocked(suppression.marketingEmailExclusion).mock.calls[0]?.[1]).toEqual({ category: 'admin_notification', userId: 'u1', consent: 'user_or_newsletter' })
   })
 
   it('an opt-out overrides a newsletter sign-up: no promo email', async () => {
@@ -508,9 +522,10 @@ describe('POST /api/admin/notifications/send — separate email and account view
 
   beforeEach(() => {
     vi.clearAllMocks()
+    sendEmailMock.mockResolvedValue('smtp_accepted')
     unsub.available = true
     getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
-    sendEmailMock.mockResolvedValue(undefined)
+    sendEmailMock.mockResolvedValue('smtp_accepted')
     notificationCreateManyMock.mockResolvedValue({ count: 1 })
     userFindManyMock.mockResolvedValue([both])
     mediaFindManyMock.mockImplementation(async ({ where }: { where: { name: { in: string[] } } }) =>
@@ -538,8 +553,10 @@ describe('POST /api/admin/notifications/send — separate email and account view
   it('promo document letters keep consent, the unsubscribe footer and List-Unsubscribe', async () => {
     await POST(makeRequest({ userIds: ['u1'], type: 'promo', channel: 'email', title: 'Sale', email: { content } }))
     const suppression = await import('@/lib/marketing-suppression')
-    expect(vi.mocked(suppression.sendMarketingEmail)).toHaveBeenCalledWith('u1@example.com', 'Sale', expect.stringContaining('>Отписаться от рекламных писем</a>'),
-      expect.objectContaining({ consent: 'user_or_newsletter' }), expect.objectContaining({ listUnsubscribeUrl: expect.stringContaining('token=signed') }))
+    expect(vi.mocked(suppression.marketingEmailExclusion)).toHaveBeenCalledWith('u1@example.com',
+      expect.objectContaining({ consent: 'user_or_newsletter' }))
+    expect(sendEmailMock).toHaveBeenCalledWith('u1@example.com', 'Sale', expect.stringContaining('>Отписаться от рекламных писем</a>'),
+      expect.objectContaining({ listUnsubscribeUrl: expect.stringContaining('token=signed') }))
     expect(sendEmailMock.mock.calls[0]![2]).toContain('border-top:4px solid #7c3aed')
   })
 

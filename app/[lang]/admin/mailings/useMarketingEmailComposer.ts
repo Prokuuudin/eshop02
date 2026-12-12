@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useCampaignKey } from './campaign-key';
 import {
     BROADCAST_MAX_RECIPIENTS,
     type BroadcastRecipientList, type BroadcastResult, type MarketingAudienceSummaryData,
@@ -46,6 +47,7 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
     const [sending, setSending] = useState(false);
     // State updates are async: a ref stops a second click that lands before the re-render.
     const sendingRef = useRef(false);
+    const campaignKey = useCampaignKey();
     const [result, setResult] = useState<BroadcastResult | null>(null);
     const [segment, setSegment] = useState<MarketingSegmentChoice>(start.segment);
     const [summary, setSummary] = useState<MarketingAudienceSummaryData | null>(null);
@@ -127,13 +129,13 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
                 setSendError({ hint: ref.hint, key: inputKey });
                 return;
             }
+            const body = JSON.stringify({ draftId: ref.draftId, draftRevision: ref.draftRevision });
             let res: Response;
             try {
                 res = await fetch('/api/admin/broadcast', {
                     method: 'POST',
-                    // A key per click: a technical retry is replayed, not sent twice.
-                    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
-                    body: JSON.stringify({ draftId: ref.draftId, draftRevision: ref.draftRevision }),
+                    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': campaignKey(body) },
+                    body,
                 });
             } catch (error) {
                 await saved.send.settle('network');

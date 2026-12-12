@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { logApiError } from '@/lib/observability'
 import { requireAdminPermission } from '@/lib/server-auth'
-import { appendServerAudit } from '@/lib/server-audit'
-import { legacyCampaignSendingBlocked } from '@/lib/mailings/send-store'
+import { countCampaign, executeCampaign, readCampaignRequest, replayCampaign, type CampaignJob } from '@/lib/mailings/campaign'
+import { MailSendAssetError } from '@/lib/mailings/send-store'
+import type { ExtendedTransactionClient } from '@/lib/prisma'
 import { prisma } from '@/lib/prisma'
-import { newsletterSubscriberUserIds, sendMarketingEmail, suppressedUserIds } from '@/lib/marketing-suppression'
+import { newsletterSubscriberUserIds, sendMarketingCampaignOnce, suppressedUserIds } from '@/lib/marketing-suppression'
 import { marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
 import { getSiteUrl } from '@/lib/site-url'
 import { NOTIFICATION_TYPES, countPlans, isNotificationChannelChoice, narrowPlan, planRecipient, type NotificationChannelChoice, type NotificationType } from '@/lib/notification-eligibility'
@@ -13,8 +14,8 @@ import { MAIL_LIMITS, accountMailVars, applyDocumentVars, documentHasText, docum
 import { htmlByteLength, renderMailDocument } from '@/lib/mailings/render-document'
 import { mailImageSrc, verifyMailImages } from '@/lib/mailings/document-assets'
 import { isBroadcastBannerName } from '@/lib/broadcast-banner'
-import { beginDraftSend, finishDraftSend, loadDraftForSend, readDraftRef } from '@/lib/mailings/draft-send'
-import { accountBodyFromDraft, type DeliveryTally } from '@/lib/mailings/draft-send-model'
+import { loadDraftForSend, readDraftRef } from '@/lib/mailings/draft-send'
+import { accountBodyFromDraft } from '@/lib/mailings/draft-send-model'
 
 export const runtime = 'nodejs'
 const MAX_RECIPIENTS = 500
@@ -39,8 +40,11 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (!caller || caller instanceof NextResponse || caller.platformRole !== 'admin') return caller instanceof NextResponse ? caller : NextResponse.json({ error: 'forbidden' }, { status: 403 })
     type Body = { userIds?: unknown; title?: unknown; message?: unknown; type?: unknown; link?: unknown; attachments?: unknown; dryRun?: unknown; channel?: unknown; email?: unknown; app?: unknown } | null
     const raw = await req.json().catch(() => null) as Body
-    if (raw?.dryRun !== true && await legacyCampaignSendingBlocked()) {
-      return NextResponse.json({ error: 'mail_send_requires_reconciliation' }, { status: 503 })
+    const attempt = raw?.dryRun === true ? null : readCampaignRequest({ request: req, user: caller }, 'accounts', raw)
+    if (raw?.dryRun !== true && !attempt) return NextResponse.json({ error: 'invalid_idempotency_key' }, { status: 400 })
+    if (attempt) {
+      const replay = await replayCampaign(attempt)
+      if (replay) return NextResponse.json(replay.body, { status: replay.status })
     }
     // Stage 4b: `draftId` + `draftRevision` send the saved draft at that revision; the request is
     // then built from the draft (never from the form) and runs every check below. Without them the
@@ -48,12 +52,13 @@ export async function POST(req: NextRequest): Promise<Response> {
     const draftRef = readDraftRef(raw)
     if (draftRef === 'invalid') return NextResponse.json({ error: 'invalid_draft' }, { status: 400 })
     let body: Body = raw
-    let draftContent: Parameters<typeof beginDraftSend>[1] | null = null
     if (draftRef) {
       if (raw?.dryRun === true) return NextResponse.json({ error: 'invalid_draft' }, { status: 400 })
       const loaded = await loadDraftForSend(draftRef, caller, 'accounts')
-      if (!loaded.ok) return NextResponse.json(loaded.body, { status: loaded.status })
-      draftContent = loaded.content
+      if (!loaded.ok) {
+        const raced = attempt ? await replayCampaign(attempt) : null
+        return NextResponse.json(raced?.body ?? loaded.body, { status: raced?.status ?? loaded.status })
+      }
       body = accountBodyFromDraft(loaded.content) as Body
     }
     const userIds = [...new Set(Array.isArray(body?.userIds) ? body.userIds.filter((id): id is string => typeof id === 'string' && id.length > 0) : [])]
@@ -147,7 +152,6 @@ export async function POST(req: NextRequest): Promise<Response> {
     const attachmentAssets = attachments.map((item) => ({ item, asset: assets.find((asset) => asset.name === assetName(item.path))! }))
     if (attachmentAssets.reduce((sum, entry) => sum + entry.asset.size, 0) > 20 * 1024 * 1024) return NextResponse.json({ error: 'attachments_too_large' }, { status: 400 })
 
-    const appRecipients = planned.filter((entry) => entry.plan.app).map((entry) => entry.u)
     // One email per address, even if several accounts share it (e.g. in different case).
     const emailAddresses = new Set<string>()
     const emailRecipients = planned.filter((entry) => entry.plan.email).map((entry) => entry.u).filter((u) => {
@@ -174,77 +178,102 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (emailRecipients.some((u) => htmlByteLength(letterFor(u).letter.html) > MAIL_LIMITS.renderedHtmlBytes)) {
       return NextResponse.json({ error: 'rendered_too_large', max: MAIL_LIMITS.renderedHtmlBytes }, { status: 400 })
     }
-    // Every check passed: a draft moves to `sending` only now, at the confirmed revision (Д4).
-    let draftSending: number | null = null
-    if (draftRef && draftContent) {
-      const begun = await beginDraftSend(draftRef, draftContent, 'accounts', { user: caller, request: req })
-      if (!begun.ok) return NextResponse.json(begun.body, { status: begun.status })
-      draftSending = begun.revision
-    }
-    const now = new Date()
+    if (!attempt) return NextResponse.json({ error: 'invalid_idempotency_key' }, { status: 400 })
     const imageUrl = typeof appImage === 'string' ? `/api/media/${appImage}` : undefined
-    let emailsSent = 0; let emailsFailed = 0; let stoppedOptedOut = 0; let stoppedNoConsent = 0
-    // Cards created and letters accepted; an error after delivery began leaves the result uncertain.
-    const tally: DeliveryTally = { delivered: 0, failed: 0, interrupted: false }
-    let cardsCreated = 0
-    // Set once something may have reached a client: the cards are committed, or SMTP was called.
-    let deliveryBegan = false
-    try {
-      if (appRecipients.length) {
-        await prisma.userNotification.createMany({ data: appRecipients.map((u) => ({ userId: u.id, type, title, message, link, ...(imageUrl ? { imageUrl } : {}), attachments, channel: u.notificationChannel, createdAt: now })) })
-        cardsCreated = appRecipients.length
-        deliveryBegan = true
-      }
-      if (emailRecipients.length) {
-        deliveryBegan = true
-        const emailAttachments = attachmentAssets.map(({ item, asset }) => ({ filename: item.name, content: Buffer.from(asset.data), contentType: asset.mimeType }))
-        const sendOne = (u: typeof emailRecipients[number]) => {
-          const { unsubUrl, subject, letter } = letterFor(u)
-          if (type !== 'promo') {
-            return sendMarketingEmail(u.email, subject, letter.html, { category: 'admin_notification', userId: u.id }, { attachments: emailAttachments, text: letter.text })
-          }
-          // Promo is a marketing email: the basis (account consent or a confirmed newsletter
-          // sign-up, as for broadcasts) and the opt-out are re-read right before SMTP.
-          return sendMarketingEmail(u.email, subject, letter.html, { category: 'admin_notification', userId: u.id, consent: 'user_or_newsletter' }, { attachments: emailAttachments, listUnsubscribeUrl: unsubUrl ?? undefined, text: letter.text })
-        }
-        for (let i = 0; i < emailRecipients.length; i += EMAIL_CONCURRENCY) {
-          const results = await Promise.allSettled(emailRecipients.slice(i, i + EMAIL_CONCURRENCY).map(sendOne))
-          emailsSent += results.filter((r) => r.status === 'fulfilled' && r.value === 'sent').length
-          stoppedOptedOut += results.filter((r) => r.status === 'fulfilled' && r.value === 'suppressed').length
-          stoppedNoConsent += results.filter((r) => r.status === 'fulfilled' && r.value === 'no_consent').length
-          emailsFailed += results.filter((r) => r.status === 'rejected').length
-        }
-      }
-    } catch (error) {
-      if (draftRef && draftSending !== null) {
-        // An error after delivery began leaves the result uncertain (Д3); before it, nothing went out (Д2).
-        Object.assign(tally, { delivered: cardsCreated + emailsSent, failed: emailsFailed, interrupted: deliveryBegan })
-        const draft = await finishDraftSend(draftRef.id, draftSending, tally, { route: 'accounts', appDelivered: cardsCreated, emailsSent, emailsFailed }, { user: caller, request: req }).catch(() => null)
-        logApiError('[admin/notifications/send] draft send interrupted', error)
-        return NextResponse.json({ error: 'server_error', ...(draft ? { draft: { id: draftRef.id, ...draft } } : {}) }, { status: 500 })
-      }
-      throw error
+    const eligibleEmailIds = new Set(emailRecipients.map(u => u.id))
+    const sampleDoc = hasDocument
+      ? applyDocumentVars(doc, accountMailVars('Sample Recipient', 'recipient@example.test')) : doc
+    const preview = renderMailDocument(sampleDoc, {
+      siteUrl, assetSrc: assetSrc ?? (() => ''), accent: NOTIFICATION_ACCENT[type],
+      unsubUrl: type === 'promo' ? new URL('/lv', baseUrl).href : null,
+    })
+    const channels = channel === 'both' ? ['app', 'email'] as const : [channel]
+    const jobs: CampaignJob[] = []
+    const currentReason = async (db: ExtendedTransactionClient, id: string, address: string, medium: 'app' | 'email') => {
+      const user = await db.user.findFirst({
+        where: { id, platformRole: 'customer', mustChangePassword: false, email: address },
+        select: { email: true, notificationChannel: true, notificationsSubscribed: true, marketingConsent: true },
+      })
+      if (!user || /@(?:client\.local|deleted\.invalid)$/iu.test(user.email)) return 'not_eligible'
+      const [suppressed, subscribed] = await Promise.all([suppressedUserIds(db, [id]), newsletterSubscriberUserIds(db, [id])])
+      const fresh = narrowPlan(planRecipient(type, { ...user, marketingSuppressed: suppressed.includes(id), newsletterSubscribed: subscribed.includes(id) }), channel)
+      return fresh[medium] ? null : (medium === 'app' ? fresh.appReason : fresh.emailReason) ?? 'channel_not_chosen'
     }
-    const result = {
-      selected: userIds.length, ineligibleSkipped, channel, channelNotChosen, appDelivered: appRecipients.length,
-      emailsPlanned: counts.email, emailsSent, emailsFailed,
-      // Planned accounts sharing an address with another planned account: one email per address.
-      emailsSharedAddress: counts.email - emailRecipients.length,
-      appExcluded: counts.appExcluded, emailExcluded: counts.emailExcluded,
-      // Changed between planning and SMTP (a block or a withdrawal during the send).
-      emailsStoppedAtSend: { opted_out: stoppedOptedOut, no_consent: stoppedNoConsent },
+    // Read the protected attachment bytes after the snapshot commits its references.
+    let lockedAttachments: Promise<{ filename: string; content: Buffer; contentType: string }[]> | undefined
+    const loadAttachments = async () => {
+      const rows = requestedNames.length ? await prisma.mediaAsset.findMany({
+        where: { name: { in: requestedNames } }, select: { name: true, mimeType: true, data: true },
+      }) : []
+      return attachments.map(item => {
+        const asset = rows.find(row => row.name === assetName(item.path))
+        if (!asset) throw new Error('mail_send_attachment_missing')
+        return { filename: item.name, content: Buffer.from(asset.data), contentType: asset.mimeType }
+      })
     }
-    Object.assign(tally, { delivered: cardsCreated + emailsSent, failed: emailsFailed })
-    const draft = draftRef && draftSending !== null
-      ? { id: draftRef.id, ...await finishDraftSend(draftRef.id, draftSending, tally, {
-          route: 'accounts', selected: result.selected, appDelivered: result.appDelivered, emailsPlanned: result.emailsPlanned,
-          emailsSent, emailsFailed, emailsStoppedAtSend: result.emailsStoppedAtSend,
-        }, { user: caller, request: req }) }
-      : null
-    await prisma.$transaction(async (tx) => appendServerAudit(tx, req, caller, { action: 'notification.delivery_completed', entityType: 'notification_batch', entityId: `batch:${now.toISOString()}`, after: { ...result, title, type, link, delivery: type === 'promo' ? 'marketing_consent' : 'customer_preferences', ...(draft ? { draftId: draft.id } : {}) } }))
-    return NextResponse.json({ ok: true, ...result, ...(draft ? { draft } : {}) })
+    for (const medium of ['app', 'email'] as const) {
+      for (const { u, plan } of planned) {
+        if (medium === 'app') {
+          jobs.push({
+            channel: 'app', accountId: u.id,
+            excludedReason: plan.app ? undefined : plan.appReason ?? 'channel_not_chosen',
+            create: async tx => {
+              const reason = await currentReason(tx, u.id, u.email, 'app')
+              if (reason) return { reason }
+              const notification = await tx.userNotification.create({
+                data: { userId: u.id, type, title, message, link, imageUrl, attachments, channel: u.notificationChannel },
+                select: { id: true },
+              })
+              return { notificationId: notification.id }
+            },
+          })
+        } else {
+          jobs.push({
+            channel: 'email', accountId: u.id, email: u.email,
+            excludedReason: !plan.email ? plan.emailReason ?? 'channel_not_chosen'
+              : eligibleEmailIds.has(u.id) ? undefined : 'shared_address',
+            eligible: () => currentReason(prisma, u.id, u.email, 'email'),
+            submit: async correlationId => {
+              const { unsubUrl, subject, letter } = letterFor(u)
+              return sendMarketingCampaignOnce(u.email, subject, letter.html, {
+                category: 'admin_notification', userId: u.id,
+                ...(type === 'promo' ? { consent: 'user_or_newsletter' } : {}),
+              }, {
+                correlationId, text: letter.text, listUnsubscribeUrl: unsubUrl ?? undefined,
+                attachments: await (lockedAttachments ??= loadAttachments()),
+              })
+            },
+          })
+        }
+      }
+      for (let i = 0; i < ineligibleSkipped; i++) jobs.push({ channel: medium, excludedReason: 'not_eligible' })
+    }
+    const result = await executeCampaign(attempt, {
+      draft: draftRef, scenario: type === 'promo' ? 'marketing' : 'notification', access: 'notify',
+      channels: [...channels], jobs, concurrency: EMAIL_CONCURRENCY, audience: { kind: 'accounts' },
+      content: { version: 1, subject: emailSubject, document: doc, type, card: {
+        title, message, link: rawLink, image: typeof appImage === 'string' ? appImage : '',
+      } },
+      preview, attachments: attachments.map(item => ({ name: assetName(item.path) as string, fileName: item.name })),
+      response: groups => ({
+        selected: userIds.length, ineligibleSkipped, channel, channelNotChosen,
+        appDelivered: countCampaign(groups, 'app', ['app_created']),
+        emailsPlanned: counts.email,
+        emailsSent: countCampaign(groups, 'email', ['smtp_accepted']),
+        emailsFailed: countCampaign(groups, 'email', ['failed_confirmed', 'smtp_unknown', 'not_started']),
+        emailsUnknown: countCampaign(groups, 'email', ['smtp_unknown']),
+        emailsSharedAddress: counts.email - emailRecipients.length,
+        appExcluded: counts.appExcluded, emailExcluded: counts.emailExcluded,
+        emailsStoppedAtSend: {
+          opted_out: countCampaign(groups, 'email', ['skipped'], 'suppressed'),
+          no_consent: countCampaign(groups, 'email', ['skipped'], 'no_consent') - counts.emailExcluded.no_consent,
+        },
+      }),
+    })
+    return NextResponse.json(result.body, { status: result.status })
   } catch (error) {
-    logApiError('[admin/notifications/send]', error)
+    if (error instanceof MailSendAssetError) return NextResponse.json({ error: error.code }, { status: 400 })
+    logApiError('mail_campaign_notification_failed')
     return NextResponse.json({ error: 'server_error' }, { status: 500 })
   }
 }

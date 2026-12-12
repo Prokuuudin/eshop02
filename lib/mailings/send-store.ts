@@ -9,11 +9,17 @@ import { documentImageAssets } from './document'
 import { parseMailTemplateContent, type MailDraftAccess, type MailScenario, type MailTemplateContent } from './saved-mail'
 
 type SendAsset = { name: string; purpose: MailSendAssetPurpose; fileName: string }
+export class MailSendAssetError extends Error {
+  constructor(readonly code: 'asset_not_found' | 'attachments_too_large') {
+    super(code === 'asset_not_found' ? 'Mail send asset missing' : 'Mail send attachments too large')
+  }
+}
 type AudienceSummary =
   | { kind: 'manual' | 'accounts' }
   | { kind: 'segment' | 'list'; key: string }
 
-type PlannedDelivery = {
+export type PlannedDelivery = {
+  targetKey?: string
   channel: MailDeliveryChannel
   accountId?: string
   subscriberId?: string
@@ -21,7 +27,8 @@ type PlannedDelivery = {
   excludedReason?: string
 }
 
-type MailSendPlan = {
+export type MailSendPlan = {
+  id?: string
   kind: MailSendKind
   actorId: string
   actorName: string
@@ -37,6 +44,7 @@ type MailSendPlan = {
   audience: AudienceSummary | null
   content: MailTemplateContent
   preview: { html: string; text: string }
+  totals?: Prisma.InputJsonObject
   attachments: { name: string; fileName: string }[]
   deliveries: PlannedDelivery[]
 }
@@ -98,12 +106,15 @@ export async function createMailSend(tx: ExtendedTransactionClient, plan: MailSe
   const locked = new Map((await lockMediaAssets(tx, assetNames)).map(asset => [asset.name, asset]))
   const assets = assetRefs.map(ref => {
     const asset = locked.get(ref.name)
-    if (!asset) throw new Error('Mail send asset missing')
+    if (!asset) throw new MailSendAssetError('asset_not_found')
     return {
       assetName: asset.name, purpose: ref.purpose, fileName: ref.fileName,
       mimeType: asset.mimeType, size: asset.size, sha256: asset.sha256,
     }
   })
+  if (attachments.reduce((total, attachment) => total + (locked.get(attachment.name)?.size ?? 0), 0) > 20 * 1024 * 1024) {
+    throw new MailSendAssetError('attachments_too_large')
+  }
 
   const audience = plan.audience && ('key' in plan.audience
     ? { kind: plan.audience.kind, key: plan.audience.key }
@@ -118,6 +129,7 @@ export async function createMailSend(tx: ExtendedTransactionClient, plan: MailSe
 
   const { id } = await tx.mailSend.create({
     data: {
+      id: plan.id,
       kind: plan.kind,
       actorId: plan.actorId,
       actorName: plan.actorName,
@@ -135,9 +147,10 @@ export async function createMailSend(tx: ExtendedTransactionClient, plan: MailSe
       heartbeatAt: now,
       snapshotVersion: 1,
       snapshot,
+      totals: plan.totals,
       deliveries: { createMany: { data: plan.deliveries.map(delivery => ({
         channel: delivery.channel,
-        targetKey: randomUUID(),
+        targetKey: delivery.targetKey ?? randomUUID(),
         accountId: delivery.accountId,
         subscriberId: delivery.subscriberId,
         emailMask: maskRecipient(delivery.email),

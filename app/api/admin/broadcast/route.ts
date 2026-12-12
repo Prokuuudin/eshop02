@@ -1,13 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { logApiError } from '@/lib/observability'
 import { requireAdmin } from "@/lib/server-auth"
-import { sendMarketingEmail } from '@/lib/marketing-suppression'
+import { sendMarketingCampaignOnce } from '@/lib/marketing-suppression'
 import { getSiteUrl } from '@/lib/site-url'
 import { getMarketingConsentedSet, getMarketingOptedOutSet, marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
 import { CUSTOMER_SEGMENTS, type CustomerSegment } from '@/lib/admin/customer-segments'
 import { BROADCAST_LISTS, broadcastAudienceKey, getBroadcastAudienceCount, getBroadcastRecipients, type BroadcastAudience, type BroadcastList } from '@/lib/admin/broadcast-audience'
-import { invitationBatchId } from '@/lib/invitation-dispatch'
-import { prepareAuditedDelivery, recordAuditedDelivery } from '@/lib/audited-delivery'
 import { prisma } from '@/lib/prisma'
 import {
   BROADCAST_BANNER_ALT_MAX_LENGTH, BROADCAST_BANNER_MAX_BYTES,
@@ -19,18 +17,14 @@ import {
 } from '@/lib/mailings/document'
 import { htmlByteLength, renderMailDocument } from '@/lib/mailings/render-document'
 import { mailImageSrc, verifyMailImages } from '@/lib/mailings/document-assets'
-import { beginDraftSend, finishDraftSend, loadDraftForSend, readDraftRef } from '@/lib/mailings/draft-send'
-import { broadcastBodyFromDraft, type DeliveryTally } from '@/lib/mailings/draft-send-model'
-import type { MailDraftContent } from '@/lib/mailings/saved-mail'
-import { legacyCampaignSendingBlocked } from '@/lib/mailings/send-store'
+import { loadDraftForSend, readDraftRef } from '@/lib/mailings/draft-send'
+import { broadcastBodyFromDraft } from '@/lib/mailings/draft-send-model'
+import { countCampaign, executeCampaign, readCampaignRequest, replayCampaign, type CampaignJob } from '@/lib/mailings/campaign'
 
 export const runtime = 'nodejs'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const MAX_RECIPIENTS = 500
-const BROADCAST_EVENTS = { prepared: 'broadcast.prepared', recorded: 'broadcast.delivery_recorded' }
-type BroadcastResult = { channel: 'email'; sent: number; failed: number; skipped: number; optedOut?: number; noConsent?: number }
-
 type Recipient = { email: string; firstName: string; lastName: string }
 
 /**
@@ -73,9 +67,6 @@ export async function POST(request: NextRequest): Promise<Response> {
   if (actor instanceof NextResponse) return actor
 
   try {
-    if (await legacyCampaignSendingBlocked()) {
-      return NextResponse.json({ error: 'mail_send_requires_reconciliation' }, { status: 503 })
-    }
     type Body = {
       recipients?: Recipient[]
       audience?: { segment?: CustomerSegment; list?: BroadcastList; emails?: unknown }
@@ -86,21 +77,24 @@ export async function POST(request: NextRequest): Promise<Response> {
       content?: unknown
     }
     const raw = (await request.json()) as Body
+    const attempt = readCampaignRequest({ request, user: actor }, 'broadcast', raw)
+    if (!attempt) return NextResponse.json({ error: 'invalid_idempotency_key' }, { status: 400 })
+    const replay = await replayCampaign(attempt, true)
+    if (replay) return NextResponse.json(replay.body, { status: replay.status })
     // Stage 4b: `draftId` + `draftRevision` send the saved draft at that revision; the request is
     // then built from the draft (never from the form) and runs every check below. Without them the
     // request is handled as before.
     const draftRef = readDraftRef(raw)
     if (draftRef === 'invalid') return NextResponse.json({ error: 'invalid_draft' }, { status: 400 })
     let body: Body = raw
-    let draftContent: MailDraftContent | null = null
     if (draftRef) {
       const loaded = await loadDraftForSend(draftRef, actor, 'broadcast')
-      if (!loaded.ok) return NextResponse.json(loaded.body, { status: loaded.status })
-      draftContent = loaded.content
+      if (!loaded.ok) {
+        const raced = await replayCampaign(attempt, true)
+        return NextResponse.json(raced?.body ?? loaded.body, { status: raced?.status ?? loaded.status })
+      }
       body = broadcastBodyFromDraft(loaded.content) as Body
     }
-    const batchId = invitationBatchId(request, actor.id, 'broadcast')
-    if (!batchId) return NextResponse.json({ error: 'invalid_idempotency_key' }, { status: 400 })
     // Every broadcast email carries a signed unsubscribe link: refuse before the send is
     // claimed in the audit, instead of failing on the first recipient.
     if (!marketingUnsubAvailable()) {
@@ -170,7 +164,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     // newsletter sign-up, or the same address in different case) never mean two copies.
     const seen = new Set<string>()
     const recipients = serverRecipients.filter((r) => {
-      if (!r.email || !EMAIL_RE.test(r.email)) return false
+      if (typeof r?.email !== 'string' || !EMAIL_RE.test(r.email)) return false
       const address = r.email.trim().toLowerCase()
       if (seen.has(address)) return false
       seen.add(address)
@@ -194,153 +188,56 @@ export async function POST(request: NextRequest): Promise<Response> {
       }
     }
 
-    let sent = 0
-    let failed = 0
-    let skipped = 0
-    let optedOutSkipped = 0
-    let noConsentSkipped = 0
-    const failedEmails: string[] = []
-
     // Honour prior opt-outs — never mail an address that unsubscribed (GDPR Art. 7(3)).
     // For an audience these re-check the selection (a change meanwhile still applies).
     const optedOut = await getMarketingOptedOutSet(recipients.map((r) => r.email))
-    const optedOutCount = recipients.filter((r) => optedOut.has(r.email.toLowerCase())).length
     // A broadcast is a marketing email: only addresses with marketing consent (account
     // consent or a newsletter sign-up) receive it; the rest are skipped and counted.
     const consented = await getMarketingConsentedSet(recipients.map((r) => r.email))
-    const noConsentCount = recipients.filter((r) => !optedOut.has(r.email.toLowerCase()) && !consented.has(r.email.trim().toLowerCase())).length
     // The final HTML of every letter (personalisation and footer included) must fit the limit;
     // checked before the send is claimed, so nothing is half sent.
     const tooLarge = recipients.some((r) => !optedOut.has(r.email.toLowerCase()) && consented.has(r.email.trim().toLowerCase())
       && htmlByteLength(letterFor(r).letter.html) > MAIL_LIMITS.renderedHtmlBytes)
     if (tooLarge) return NextResponse.json({ error: 'rendered_too_large', max: MAIL_LIMITS.renderedHtmlBytes }, { status: 400 })
 
-    // Audit the send before SMTP (counts only — no addresses, subject or body).
-    // A technical retry with the same Idempotency-Key replays the recorded
-    // outcome; it only sends again when nothing was delivered.
-    // Every check passed: a draft moves to `sending` only now, at the confirmed revision (Д4).
-    let draftSending: number | null = null
-    if (draftRef && draftContent) {
-      const begun = await beginDraftSend(draftRef, draftContent, 'broadcast', { user: actor, request })
-      if (!begun.ok) return NextResponse.json(begun.body, { status: begun.status })
-      draftSending = begun.revision
-    }
-    const tally: DeliveryTally = { delivered: 0, failed: 0, interrupted: false }
-    const finishDraft = async (counters: Record<string, unknown>) => (draftRef && draftSending !== null
-      ? { id: draftRef.id, ...await finishDraftSend(draftRef.id, draftSending, tally, { route: 'broadcast', ...counters }, { user: actor, request }) }
-      : null)
-
-    const target = { entityType: 'broadcast', entityId: batchId }
-    const claim = await prepareAuditedDelivery({
-      request, actor, batchId, actions: BROADCAST_EVENTS, target,
-      after: pickedEmails && audience && 'list' in audience
-        ? {
-            channel: 'email',
-            audience: 'list',
-            segment: null,
-            list: audience.list,
-            selection: 'manual',
-            // Counts only: how many were picked and why some were left out.
-            selected: pickedEmails.length,
-            recipients: recipients.length,
-            notEligible,
-            optedOut: optedOutCount,
-            noConsent: noConsentCount,
-          }
-        : audience && audienceCount
-        ? {
-            channel: 'email',
-            audience: 'list' in audience ? 'list' : 'segment',
-            segment: 'list' in audience ? null : broadcastAudienceKey(audience),
-            list: 'list' in audience ? audience.list : null,
-            // Addresses of the audience and why the rest were left out (counts only).
-            candidates: audienceCount.candidates,
-            recipients: recipients.length,
-            optedOut: audienceCount.optedOut + optedOutCount,
-            noConsent: audienceCount.noBasis + noConsentCount,
-            undeliverable: audienceCount.undeliverable,
-          }
-        : {
-            channel: 'email',
-            audience: 'manual',
-            segment: null,
-            recipients: recipients.length,
-            optedOut: optedOutCount,
-            noConsent: noConsentCount,
-          },
-      retryable: (result) => (result as BroadcastResult | null)?.sent === 0,
-    })
-    // This request delivered nothing in both cases: a draft returns to `draft` (Д2).
-    if (claim.kind === 'in_progress') {
-      const draft = await finishDraft({ claim: 'in_progress' })
-      return NextResponse.json({ error: 'in_progress', ...(draft ? { draft } : {}) }, { status: 409 })
-    }
-    if (claim.kind === 'replay') {
-      const result = claim.result as BroadcastResult
-      const draft = await finishDraft({ claim: 'replay' })
-      return NextResponse.json({ ok: true, sent: result.sent, failed: result.failed, skipped: result.skipped, optedOut: result.optedOut ?? 0, noConsent: result.noConsent ?? 0, failedEmails: [], replayed: true, ...(draft ? { draft } : {}) })
-    }
-
-    // Set once SMTP was called for a recipient: an error after that leaves the result uncertain (Д3).
-    let deliveryBegan = false
-    try {
-      for (const recipient of recipients) {
-        if (optedOut.has(recipient.email.toLowerCase())) {
-          skipped++
-          optedOutSkipped++
-          continue
-        }
-        if (!consented.has(recipient.email.trim().toLowerCase())) {
-          skipped++
-          noConsentSkipped++
-          continue
-        }
-
-        const { unsubUrl, subject: personalSubject, letter } = letterFor(recipient)
-
-        try {
-          deliveryBegan = true
-          // Re-checked right before SMTP: a block set while this broadcast runs still applies.
-          const delivery = await sendMarketingEmail(
-            recipient.email, personalSubject, letter.html, { category: 'broadcast', consent: 'user_or_newsletter' },
-            { listUnsubscribeUrl: unsubUrl, text: letter.text },
-          )
-          if (delivery === 'suppressed') {
-            skipped++
-            optedOutSkipped++
-            continue
-          }
-          if (delivery === 'no_consent') {
-            skipped++
-            noConsentSkipped++
-            continue
-          }
-          sent++
-        } catch {
-          failed++
-          if (failedEmails.length < 10) failedEmails.push(recipient.email)
-        }
+    const sample = applyDocumentVars(doc, { first_name: 'Sample', last_name: 'Recipient', email: 'recipient@example.test' })
+    const preview = renderMailDocument(sample, { siteUrl: baseUrl, assetSrc: assetSrc ?? (() => ''), unsubUrl: new URL('/lv', baseUrl).href })
+    const jobs: CampaignJob[] = recipients.map(recipient => {
+      const address = recipient.email.trim().toLowerCase()
+      const excludedReason = optedOut.has(address) ? 'suppressed' : consented.has(address) ? undefined : 'no_consent'
+      return {
+        channel: 'email', email: address, excludedReason,
+        submit: (correlationId) => {
+          const { unsubUrl, subject: personalSubject, letter } = letterFor(recipient)
+          return sendMarketingCampaignOnce(address, personalSubject, letter.html, {
+            category: 'broadcast', consent: 'user_or_newsletter',
+          }, { correlationId, listUnsubscribeUrl: unsubUrl, text: letter.text })
+        },
       }
-    } catch (error) {
-      if (draftRef && draftSending !== null) {
-        Object.assign(tally, { delivered: sent, failed, interrupted: deliveryBegan })
-        const draft = await finishDraft({ sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped }).catch(() => null)
-        logApiError('[broadcast] draft send interrupted', error)
-        return NextResponse.json({ error: 'internal_error', ...(draft ? { draft } : {}) }, { status: 500 })
-      }
-      throw error
-    }
-
-    Object.assign(tally, { delivered: sent, failed })
-    const draft = await finishDraft({ sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped, ...(pickedEmails ? { notEligible } : {}) })
-    await recordAuditedDelivery({
-      request, actor, batchId, actions: BROADCAST_EVENTS, target,
-      result: { channel: 'email', sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped } satisfies BroadcastResult,
     })
-
-    return NextResponse.json({ ok: true, sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped, failedEmails, ...(pickedEmails ? { notEligible } : {}), ...(draft ? { draft } : {}) })
-  } catch (err) {
-    logApiError("[broadcast]", err)
+    for (const address of pickedEmails ?? []) {
+      if (!seen.has(address)) jobs.push({ channel: 'email', email: address, excludedReason: 'not_eligible' })
+    }
+    const result = await executeCampaign(attempt, {
+      draft: draftRef, scenario: 'marketing', access: 'marketing_email', channels: ['email'], jobs,
+      audience: !audience || pickedEmails ? { kind: 'manual' } : 'list' in audience
+        ? { kind: 'list', key: audience.list } : { kind: 'segment', key: broadcastAudienceKey(audience) },
+      content: { version: 1, subject, document: doc, type: 'promo', card: { title: '', message: '', image: '', link: '' } },
+      preview, attachments: [],
+      response: groups => ({
+        sent: countCampaign(groups, 'email', ['smtp_accepted']),
+        failed: countCampaign(groups, 'email', ['failed_confirmed', 'smtp_unknown', 'not_started']),
+        unknown: countCampaign(groups, 'email', ['smtp_unknown']),
+        skipped: countCampaign(groups, 'email', ['skipped']) - notEligible,
+        optedOut: countCampaign(groups, 'email', ['skipped'], 'suppressed'),
+        noConsent: countCampaign(groups, 'email', ['skipped'], 'no_consent'),
+        failedEmails: [], ...(pickedEmails ? { notEligible } : {}),
+        ...(audienceCount ? { candidates: audienceCount.candidates, excludedAtSelection: audienceCount.candidates - audienceCount.eligible } : {}),
+      }),
+    })
+    return NextResponse.json(result.body, { status: result.status })
+  } catch {
+    logApiError('mail_campaign_broadcast_failed')
     return NextResponse.json({ error: 'internal_error' }, { status: 500 })
   }
 }

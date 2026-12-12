@@ -43,7 +43,7 @@ function htmlToText(html: string): string {
     .trim()
 }
 
-type SendEmailOptions = {
+export type SendEmailOptions = {
   /** Absolute URL that unsubscribes the recipient. Adds RFC 8058 one-click headers
    *  so mail clients can surface a native "Unsubscribe" control for marketing mail. */
   listUnsubscribeUrl?: string
@@ -52,18 +52,25 @@ type SendEmailOptions = {
   attachments?: Array<{ filename: string; content: Buffer; contentType: string }>
 }
 
-export async function sendEmail(
-  to: string,
-  subject: string,
-  html: string,
-  options: SendEmailOptions = {}
-): Promise<void> {
+function mailMessage(to: string, subject: string, html: string, options: SendEmailOptions) {
   const headers: Record<string, string> = {}
   if (options.listUnsubscribeUrl) {
     headers['List-Unsubscribe'] = `<${options.listUnsubscribeUrl}>`
     headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click'
   }
 
+  return {
+    from: process.env.SMTP_FROM ?? process.env.SMTP_USER,
+    to,
+    subject,
+    html,
+    text: options.text ?? htmlToText(html),
+    headers: Object.keys(headers).length ? headers : undefined,
+    attachments: options.attachments?.length ? options.attachments : undefined,
+  }
+}
+
+export async function sendEmail(to: string, subject: string, html: string, options: SendEmailOptions = {}): Promise<void> {
   const transport = createTransport()
   if (!transport) {
     logOperationalEvent({
@@ -75,15 +82,7 @@ export async function sendEmail(
     })
     return
   }
-  const message = {
-    from: process.env.SMTP_FROM ?? process.env.SMTP_USER,
-    to,
-    subject,
-    html,
-    text: options.text ?? htmlToText(html),
-    headers: Object.keys(headers).length ? headers : undefined,
-    attachments: options.attachments?.length ? options.attachments : undefined,
-  }
+  const message = mailMessage(to, subject, html, options)
   let lastError: unknown
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
@@ -108,4 +107,33 @@ export async function sendEmail(
     }
   }
   throw lastError
+}
+
+export type CampaignEmailResult = 'smtp_accepted' | 'failed_confirmed' | 'smtp_unknown' | 'not_started'
+
+/** One submission through the existing transport. A lost final SMTP reply is never retried. */
+export async function sendCampaignEmailOnce(
+  to: string, subject: string, html: string, options: SendEmailOptions = {},
+): Promise<CampaignEmailResult> {
+  if (!to || /[,;]/u.test(to)) throw new Error('campaign_email_single_recipient_required')
+  let transport: ReturnType<typeof createTransport>
+  try {
+    transport = createTransport()
+  } catch {
+    return 'not_started'
+  }
+  if (!transport) return 'not_started'
+  try {
+    const info = await transport.sendMail(mailMessage(to, subject, html, options))
+    return info.accepted.length === 1 && info.rejected.length === 0 && /^250\b/u.test(info.response)
+      ? 'smtp_accepted' : 'smtp_unknown'
+  } catch (error) {
+    const { responseCode, command } = (error ?? {}) as { responseCode?: number; command?: string }
+    // A concrete negative SMTP reply is evidence. A socket/timeout code alone is not.
+    if (typeof responseCode === 'number' && responseCode >= 400 && responseCode < 600
+      && command && /^(?:CONN|EHLO|HELO|STARTTLS|AUTH(?: .*)?|MAIL FROM|RCPT TO|DATA)$/u.test(command)) {
+      return 'failed_confirmed'
+    }
+    return 'smtp_unknown'
+  }
 }

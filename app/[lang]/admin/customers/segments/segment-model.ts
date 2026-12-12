@@ -9,7 +9,7 @@ export interface CustomerRow extends Omit<ApiCustomerRow, 'segment'> {
     segment: Segment;
 }
 
-export type BroadcastResult = { sent: number; failed: number; failedEmails: string[]; optedOut?: number; noConsent?: number; notEligible?: number };
+export type BroadcastResult = { sent: number; failed: number; failedEmails: string[]; unknown?: number; optedOut?: number; noConsent?: number; notEligible?: number };
 /**
  * Broadcast audience: a list of everyone with a marketing basis (the default), addresses picked
  * by hand from that list, subscribers without an account, or the selected segment tab.

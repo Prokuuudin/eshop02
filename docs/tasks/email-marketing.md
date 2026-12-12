@@ -1397,6 +1397,9 @@ model MailTemplate {
 Проверки 4c (2026-12-12):
 - `tsc` — чисто; `eslint` изменённых файлов — чисто; `check:encoding` — PASS; модели и справка — 180 тестов
   в 17 файлах (`saved-mail`, `draft-model`, `template-model`, `mailings-help`, крошки и др.).
+- `test:unit` — 4703/4704, единственный сбой — известный нестабильный `lib/sync/manual-price-query.test.ts`
+  (таймаут под нагрузкой; отдельно — 11/11). Локальная production-сборка (`npm run build`, изолированная БД) —
+  PASS (`rc=0`, предупреждения только прежние: swiper.css, `duration-[…]`).
 - Интеграция на изолированном Postgres (`tests/integration/mail-templates-postgres.integration.test.ts`, 7 тестов,
   добавлен в CI-задачу `account-merge-postgres`; mailer — mock): полный цикл (создание, правка, конфликт второго
   администратора, копия, переименование, удаление, аудит); строгое содержимое (аудитория/канал/вложения → 400);

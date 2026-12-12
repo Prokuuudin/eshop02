@@ -110,6 +110,9 @@ export const USER_REFERENCES: readonly UserReference[] = [
   actor('MailDraft', 'updatedById', false),
   actor('MailTemplate', 'createdById', false),
   actor('MailTemplate', 'updatedById', false),
+  actor('MailSend', 'actorId', false),
+  // The slot records the original recipient; the merge recovery record keeps the old id.
+  { table: 'MailDelivery', column: 'accountId', role: 'subject', policy: 'keep', match: 'id', fk: false },
   // Audit rows about the account (entityType 'user'): the hash chain must stay intact.
   { table: 'AuditLog', column: 'entityId', role: 'subject', policy: 'keep', match: 'auditSubject', fk: false },
 ]
@@ -127,6 +130,7 @@ export const NOT_USER_REFERENCES: readonly string[] = [
   // Staff identity copies inside the audit row itself (the id is AuditLog.actorUserId).
   'AuditLog.adminEmail', 'AuditLog.adminName', 'AuditLog.userAgent',
   'AccessRequest.reviewedByEmail',
+  'MailSend.actorName', 'MailSend.subject', 'MailSend.ownerToken',
   // Free text / unrelated keys.
   'Order.customerComment', 'ContactMessage.subject', 'BrandLineReviewItem.subjectKey', 'User.customerType',
 ]

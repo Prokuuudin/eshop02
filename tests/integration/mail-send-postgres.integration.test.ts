@@ -41,6 +41,9 @@ suite('mail send foundation on isolated PostgreSQL', () => {
     ;({ prisma } = await import('@/lib/prisma'))
     sends = await import('@/lib/mailings/send-store')
     media = await import('@/lib/media-asset-store')
+    await prisma.user.create({
+      data: { id: actorId, email: `${actorId}@example.test`, passwordHash: '$2b$12$synthetic', name: 'Synthetic operator', platformRole: 'admin' },
+    })
   })
 
   afterEach(async () => {
@@ -53,7 +56,14 @@ suite('mail send foundation on isolated PostgreSQL', () => {
   })
 
   afterAll(async () => {
+    await prisma?.user.deleteMany({ where: { id: actorId } })
     await prisma?.$disconnect()
+  })
+
+  it('refuses to create a dangling account link after a recipient account has gone', async () => {
+    const input = plan({ deliveries: [{ channel: 'app', accountId: randomUUID() }] })
+    await expect(prisma.$transaction(tx => sends.createMailSend(tx, input))).rejects.toThrow('account_owner_missing')
+    expect(await prisma.mailSend.count({ where: { actorId } })).toBe(0)
   })
 
   it('applies the additive SQL and enforces immutable claims and masked history', async () => {

@@ -2,6 +2,7 @@ import 'server-only'
 
 import { randomUUID } from 'node:crypto'
 import type { MailDeliveryChannel, MailSend, MailSendAssetPurpose, MailSendKind, Prisma } from '@/generated/prisma/client'
+import { AccountOwnerMissingError } from '@/lib/account-owner-lock'
 import { lockMediaAssets } from '@/lib/media-asset-store'
 import { prisma, type ExtendedTransactionClient } from '@/lib/prisma'
 import { documentImageAssets } from './document'
@@ -71,6 +72,18 @@ export async function createMailSend(tx: ExtendedTransactionClient, plan: MailSe
   const parsed = parseMailTemplateContent(plan.scenario === 'marketing' ? 'marketing' : 'service', plan.content)
   if (!parsed.ok) throw new Error('Invalid mail send content')
   const content = parsed.content
+  const accountIds = new Set([plan.actorId])
+  for (const delivery of plan.deliveries) {
+    if (delivery.accountId) accountIds.add(delivery.accountId)
+  }
+  // Match account-owner-lock.ts in one round trip. A merge must see the historical
+  // link or finish before we read the owner. Acquire user locks before asset locks.
+  const foundAccounts = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "User" WHERE id = ANY(${[...accountIds]}) ORDER BY id FOR KEY SHARE`
+  if (foundAccounts.length !== accountIds.size) {
+    for (const { id } of foundAccounts) accountIds.delete(id)
+    throw new AccountOwnerMissingError([...accountIds][0])
+  }
   const assetRefs: SendAsset[] = [...new Set(documentImageAssets(content.document))]
     .map(name => ({ name, purpose: 'letter_image', fileName: name }))
   if (content.card.image) {

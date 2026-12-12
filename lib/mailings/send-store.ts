@@ -1,0 +1,140 @@
+import 'server-only'
+
+import { randomUUID } from 'node:crypto'
+import type { MailDeliveryChannel, MailSend, MailSendAssetPurpose, MailSendKind, Prisma } from '@/generated/prisma/client'
+import { lockMediaAssets } from '@/lib/media-asset-store'
+import { prisma, type ExtendedTransactionClient } from '@/lib/prisma'
+import { documentImageAssets } from './document'
+import { parseMailTemplateContent, type MailDraftAccess, type MailScenario, type MailTemplateContent } from './saved-mail'
+
+type SendAsset = { name: string; purpose: MailSendAssetPurpose; fileName: string }
+type AudienceSummary =
+  | { kind: 'manual' | 'accounts' }
+  | { kind: 'segment' | 'list'; key: string }
+
+type PlannedDelivery = {
+  channel: MailDeliveryChannel
+  accountId?: string
+  subscriberId?: string
+  email?: string
+  excludedReason?: string
+}
+
+type MailSendPlan = {
+  kind: MailSendKind
+  actorId: string
+  actorName: string
+  name: string
+  scenario: MailScenario
+  access: MailDraftAccess
+  channels: MailDeliveryChannel[]
+  idempotencyKey: string
+  requestHash: string
+  draft?: { id: string; revision: number }
+  sourceTemplateId?: string
+  ownerToken: string
+  audience: AudienceSummary | null
+  content: MailTemplateContent
+  preview: { html: string; text: string }
+  attachments: { name: string; fileName: string }[]
+  deliveries: PlannedDelivery[]
+}
+
+function maskRecipient(email: string | undefined): string | null {
+  const domain = email?.trim().toLowerCase().split('@')[1]
+  return domain && /^[a-z0-9][a-z0-9.-]{0,252}$/u.test(domain) ? `***@${domain}` : null
+}
+
+/** Before any legacy delivery, refuse to bypass a journal left by a newer release. */
+export async function legacyCampaignSendingBlocked(): Promise<boolean> {
+  return (await prisma.mailSend.findFirst({ where: { kind: 'campaign' }, select: { id: true } })) !== null
+}
+
+export async function findMailSendByKey(
+  tx: ExtendedTransactionClient,
+  actorId: string,
+  kind: MailSendKind,
+  idempotencyKey: string,
+): Promise<Pick<MailSend, 'id' | 'requestHash' | 'status' | 'totals'> | null> {
+  return tx.mailSend.findUnique({
+    where: { actorId_kind_idempotencyKey: { actorId, kind, idempotencyKey } },
+    select: { id: true, requestHash: true, status: true, totals: true },
+  })
+}
+
+/**
+ * Persist a deduplicated plan and synthetic preview in the caller's claim transaction.
+ * The caller resolves the actor, audience and permissions and guards the draft revision.
+ * No recipient address or personalised preview belongs in this snapshot.
+ */
+export async function createMailSend(tx: ExtendedTransactionClient, plan: MailSendPlan): Promise<string> {
+  const parsed = parseMailTemplateContent(plan.scenario === 'marketing' ? 'marketing' : 'service', plan.content)
+  if (!parsed.ok) throw new Error('Invalid mail send content')
+  const content = parsed.content
+  const assetRefs: SendAsset[] = [...new Set(documentImageAssets(content.document))]
+    .map(name => ({ name, purpose: 'letter_image', fileName: name }))
+  if (content.card.image) {
+    assetRefs.push({ name: content.card.image, purpose: 'card_image', fileName: content.card.image })
+  }
+  const attachments = plan.attachments.map(({ name, fileName }) => ({ name, fileName }))
+  const uniqueAttachments = new Map(attachments.map(attachment => [attachment.name, attachment]))
+  for (const attachment of uniqueAttachments.values()) {
+    assetRefs.push({ name: attachment.name, purpose: 'attachment', fileName: attachment.fileName })
+  }
+  const assetNames = [...new Set(assetRefs.map(ref => ref.name))]
+  const locked = new Map((await lockMediaAssets(tx, assetNames)).map(asset => [asset.name, asset]))
+  const assets = assetRefs.map(ref => {
+    const asset = locked.get(ref.name)
+    if (!asset) throw new Error('Mail send asset missing')
+    return {
+      assetName: asset.name, purpose: ref.purpose, fileName: ref.fileName,
+      mimeType: asset.mimeType, size: asset.size, sha256: asset.sha256,
+    }
+  })
+
+  const audience = plan.audience && ('key' in plan.audience
+    ? { kind: plan.audience.kind, key: plan.audience.key }
+    : { kind: plan.audience.kind })
+  const snapshot = {
+    content,
+    audience,
+    attachments,
+    preview: { html: plan.preview.html, text: plan.preview.text },
+  } satisfies Prisma.InputJsonObject
+  const now = new Date()
+
+  const { id } = await tx.mailSend.create({
+    data: {
+      kind: plan.kind,
+      actorId: plan.actorId,
+      actorName: plan.actorName,
+      name: plan.name,
+      subject: content.subject,
+      scenario: plan.scenario,
+      access: plan.access,
+      channels: plan.channels,
+      idempotencyKey: plan.idempotencyKey,
+      requestHash: plan.requestHash,
+      draftId: plan.draft?.id,
+      draftRevision: plan.draft?.revision,
+      sourceTemplateId: plan.sourceTemplateId,
+      ownerToken: plan.ownerToken,
+      heartbeatAt: now,
+      snapshotVersion: 1,
+      snapshot,
+      deliveries: { createMany: { data: plan.deliveries.map(delivery => ({
+        channel: delivery.channel,
+        targetKey: randomUUID(),
+        accountId: delivery.accountId,
+        subscriberId: delivery.subscriberId,
+        emailMask: maskRecipient(delivery.email),
+        status: delivery.excludedReason ? 'skipped' : 'pending',
+        reason: delivery.excludedReason,
+        finishedAt: delivery.excludedReason ? now : undefined,
+      })) } },
+      assets: { createMany: { data: assets } },
+    },
+    select: { id: true },
+  })
+  return id
+}

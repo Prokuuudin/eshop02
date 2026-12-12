@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { logApiError } from '@/lib/observability'
 import { requireAdminPermission } from '@/lib/server-auth'
 import { appendServerAudit } from '@/lib/server-audit'
+import { legacyCampaignSendingBlocked } from '@/lib/mailings/send-store'
 import { prisma } from '@/lib/prisma'
 import { newsletterSubscriberUserIds, sendMarketingEmail, suppressedUserIds } from '@/lib/marketing-suppression'
 import { marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
@@ -38,6 +39,9 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (!caller || caller instanceof NextResponse || caller.platformRole !== 'admin') return caller instanceof NextResponse ? caller : NextResponse.json({ error: 'forbidden' }, { status: 403 })
     type Body = { userIds?: unknown; title?: unknown; message?: unknown; type?: unknown; link?: unknown; attachments?: unknown; dryRun?: unknown; channel?: unknown; email?: unknown; app?: unknown } | null
     const raw = await req.json().catch(() => null) as Body
+    if (raw?.dryRun !== true && await legacyCampaignSendingBlocked()) {
+      return NextResponse.json({ error: 'mail_send_requires_reconciliation' }, { status: 503 })
+    }
     // Stage 4b: `draftId` + `draftRevision` send the saved draft at that revision; the request is
     // then built from the draft (never from the form) and runs every check below. Without them the
     // request is handled as before.

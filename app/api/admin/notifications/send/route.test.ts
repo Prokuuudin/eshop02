@@ -8,12 +8,14 @@ const {
   userFindManyMock,
   mediaFindManyMock,
   notificationCreateManyMock,
+  mailSendFindFirstMock,
 } = vi.hoisted(() => ({
   getServerUserMock: vi.fn(),
   sendEmailMock: vi.fn(),
   userFindManyMock: vi.fn(),
   mediaFindManyMock: vi.fn(),
   notificationCreateManyMock: vi.fn(),
+  mailSendFindFirstMock: vi.fn(),
 }))
 
 vi.mock('server-only', () => ({}))
@@ -29,6 +31,7 @@ vi.mock('@/lib/newsletter-store', () => ({
 vi.mock('@/lib/site-url', () => ({ getSiteUrl: vi.fn(() => 'https://shop.test') }))
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    mailSend: { findFirst: mailSendFindFirstMock },
     user: { findMany: userFindManyMock },
     mediaAsset: { findMany: mediaFindManyMock },
     userNotification: { createMany: notificationCreateManyMock },
@@ -50,7 +53,22 @@ describe('POST /api/admin/notifications/send', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     unsub.available = true
+    mailSendFindFirstMock.mockResolvedValue(null)
     userFindManyMock.mockImplementation(({ where }: { where: { id: { in: string[] } } }) => Promise.resolve(where.id.in.map((id) => ({ id, email: `${id}@example.com`, notificationChannel: 'app', notificationsSubscribed: true, marketingConsent: true }))))
+  })
+
+  it('keeps dry-run available when a newer campaign blocks legacy writes', async () => {
+    getServerUserMock.mockResolvedValue({ id: 'a1', platformRole: 'admin' })
+    mailSendFindFirstMock.mockResolvedValue({ id: 'existing-send' })
+    const body = { userIds: ['u1'], title: 'T', message: 'M', channel: 'app' }
+    const res = await POST(makeRequest(body))
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: 'mail_send_requires_reconciliation' })
+    expect(userFindManyMock).not.toHaveBeenCalled()
+    expect(notificationCreateManyMock).not.toHaveBeenCalled()
+    expect(sendEmailMock).not.toHaveBeenCalled()
+    expect((await POST(makeRequest({ ...body, dryRun: true }))).status).toBe(200)
+    expect(mailSendFindFirstMock).toHaveBeenCalledTimes(1)
   })
 
   it('queries only registered customers and excludes technical addresses', async () => {

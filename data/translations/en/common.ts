@@ -231,6 +231,8 @@ const enCommon: Record<string, string> = {
   'breadcrumb.customers': 'Customers',
   'breadcrumb.segments': 'Segments',
   'breadcrumb.drafts': 'Drafts',
+  'breadcrumb.mailTemplates': 'Mailing templates',
+  'breadcrumb.mailTemplate': 'Template',
   'breadcrumb.history': 'History',
   'breadcrumb.system': 'System',
   'breadcrumb.logs': 'Logs',

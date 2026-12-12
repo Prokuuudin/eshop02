@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  SAVED_MAIL_LIMITS, allowedDraftAccess, allowedTemplateKinds, draftAttachmentNames, duplicateDraftContent,
-  mailDraftAccess, mediaAssetNameFromPath, parseMailDraftContent, parseMailTemplateContent, type MailDraftContent,
+  SAVED_MAIL_LIMITS, allowedDraftAccess, allowedTemplateKinds, draftAttachmentNames, draftContentFromTemplate, duplicateDraftContent,
+  mailDraftAccess, mediaAssetNameFromPath, parseMailDraftContent, parseMailTemplateContent, scenarioOfTemplateKind,
+  templateContentFromDraft, templateKindOfScenario, type MailDraftContent,
 } from './saved-mail'
 import { MAIL_LIMITS, parseMailDocument } from './document'
 
@@ -180,3 +181,51 @@ describe('duplicateDraftContent (Д1)', () => {
     expect(copy.audience).not.toBe(content.audience)
   })
 })
+
+describe('templates and mailings (stage 4c)', () => {
+  const parseOk = (input: unknown, scenario: 'marketing' | 'notification'): MailDraftContent => {
+    const parsed = parseMailDraftContent(scenario, input)
+    if (!parsed.ok) throw new Error(`${parsed.error} ${parsed.path}`)
+    return parsed.content
+  }
+  const full = () => parseOk(draft({
+    subject: 'Hello {first_name}',
+    type: 'info',
+    channel: 'email',
+    audience: { kind: 'accounts', userIds: ['u1', 'u2'], filter: 'email' },
+    card: { title: 'Card', message: 'Text', link: '/lv/catalog', image: BANNER },
+    attachments: [{ path: '/api/media/file.pdf', name: 'file.pdf', size: 3, mimeType: 'application/pdf' }],
+  }), 'notification')
+
+  it('a template from a mailing keeps the content and drops recipients, channel and attachments', () => {
+    const source = full()
+    const template = templateContentFromDraft(source)
+    expect(Object.keys(template).sort()).toEqual(['card', 'document', 'subject', 'type', 'version'])
+    expect(template).toMatchObject({ subject: 'Hello {first_name}', type: 'info', card: { image: BANNER } })
+    expect(parseMailTemplateContent('service', template).ok).toBe(true)
+    // An independent copy: changing the mailing afterwards does not change the template.
+    ;(source.document.blocks[0] as { id: string }).id = 'changed'
+    source.card.title = 'Changed'
+    expect(template.document.blocks[0]).toMatchObject({ id: 'b1' })
+    expect(template.card.title).toBe('Card')
+  })
+
+  it('a mailing from a template has no audience and no attachments, and does not share objects', () => {
+    const template = templateContentFromDraft(full())
+    const content = draftContentFromTemplate(template)
+    expect(content).toMatchObject({ audience: null, attachments: [], channel: 'both', subject: 'Hello {first_name}', type: 'info' })
+    expect(parseMailDraftContent('notification', content).ok).toBe(true)
+    template.card.title = 'Edited later'
+    ;(template.document.blocks[0] as { id: string }).id = 'edited'
+    expect(content.card.title).toBe('Card')
+    expect(content.document.blocks[0]).toMatchObject({ id: 'b1' })
+  })
+
+  it('maps scenarios and template kinds both ways', () => {
+    expect(templateKindOfScenario('marketing')).toBe('marketing')
+    expect(templateKindOfScenario('notification')).toBe('service')
+    expect(scenarioOfTemplateKind('marketing')).toBe('marketing')
+    expect(scenarioOfTemplateKind('service')).toBe('notification')
+  })
+})
+

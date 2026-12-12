@@ -17,6 +17,9 @@ export type DraftSendBridge = {
 };
 
 export type DraftPersistence = {
+    scenario: MailScenario
+    /** The form as it would be saved: «Сохранить как шаблон» copies its content (stage 4c). */
+    content: MailDraftContent
     state: SaverState
     name: string
     setName: (name: string) => void
@@ -59,9 +62,11 @@ function outcomeOf(res: Response, data: Record<string, unknown>, id: string | nu
  * overwriting a newer revision. The page address gets `?draft=<id>` so the work continues after
  * the browser is closed. `active` is false for the scenario not shown: it then saves nothing.
  */
-export function useDraftPersistence({ scenario, opened, content, active, warning, copyName }: {
+export function useDraftPersistence({ scenario, opened, seedName, content, active, warning, copyName }: {
     scenario: MailScenario
     opened: OpenedDraft | null
+    /** The starting name of a new mailing from a template (stage 4c). */
+    seedName?: string
     content: MailDraftContent
     active: boolean
     /** The leave-the-page question while changes are unsaved. */
@@ -69,7 +74,7 @@ export function useDraftPersistence({ scenario, opened, content, active, warning
     /** The name of a copy made after a conflict. */
     copyName: (name: string) => string
 }): DraftPersistence {
-    const [name, setName] = useState(opened?.name ?? '');
+    const [name, setName] = useState(opened?.name ?? seedName ?? '');
     const key = useMemo(() => draftKey(name, content), [name, content]);
     const [state, setState] = useState<SaverState | null>(null);
     const [saver] = useState<DraftSaver>(() => createDraftSaver({
@@ -181,7 +186,7 @@ export function useDraftPersistence({ scenario, opened, content, active, warning
     }), [saver]);
 
     return {
-        state: current, name, setName, readonly,
+        scenario, content, state: current, name, setName, readonly,
         save: () => saver.flush(),
         saveAsCopy, openSaved, bridge,
     };

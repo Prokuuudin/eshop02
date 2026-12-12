@@ -10,22 +10,28 @@ import { ServiceNotificationComposer } from './ServiceNotificationComposer';
 import { MailingsTabs } from './MailingsTabs';
 import { DraftStatusBar, copyDraftName } from './DraftStatusBar';
 import { useDraftPersistence, useLateBridge } from './useDraftPersistence';
-import { marketingDraftContent, type OpenedDraft } from './draft-model';
+import { marketingDraftContent, type DraftSeed, type OpenedDraft } from './draft-model';
+import { MailingsHelp } from './MailingsHelp';
 
-function MarketingScenario({ start, canMarketingEmail, canNotify, opened, active, onDraft }: {
+function MarketingScenario({ start, canMarketingEmail, canNotify, opened, seed, active, onDraft }: {
     start: MailingStart
     canMarketingEmail: boolean
     canNotify: boolean
     opened: OpenedDraft | null
+    /** A new mailing from a template (stage 4c). */
+    seed: DraftSeed | null
     active: boolean
     onDraft: (id: string) => void
 }): React.ReactElement {
     const { l } = useAdminLocale();
     const late = useLateBridge();
+    const saved = opened?.content ?? seed?.content ?? null;
+    // A saved or copied mailing without an audience (Д1) and one from a template start with none
+    // chosen: the default audience is offered only to a new, empty form.
     const state = useMarketingEmailComposer(
-        { audience: start.audience, segment: start.segment, promoFilter: start.promoFilter },
+        { audience: saved && !saved.audience ? null : start.audience, segment: start.segment, promoFilter: start.promoFilter },
         canMarketingEmail,
-        { content: opened?.content ?? null, send: late.bridge },
+        { content: saved, send: late.bridge },
     );
     const { draft, account } = state;
     const content = useMemo(() => marketingDraftContent({
@@ -33,7 +39,7 @@ function MarketingScenario({ start, canMarketingEmail, canNotify, opened, active
         audience: state.audience, segment: state.segment, emails: [...state.manualSelected], userIds: [...account.selectedIds], filter: account.filter,
     }), [draft.subject, draft.doc, account.channel, account.card, account.attachments, state.audience, state.segment, state.manualSelected, account.selectedIds, account.filter]);
     const persistence = useDraftPersistence({
-        scenario: 'marketing', opened, content, active,
+        scenario: 'marketing', opened, seedName: seed?.name, content, active,
         warning: l(
             'Изменения ещё не сохранены в черновик. Уйти со страницы и потерять их?',
             'The changes are not saved to the draft yet. Leave the page and lose them?',
@@ -57,7 +63,7 @@ function MarketingScenario({ start, canMarketingEmail, canNotify, opened, active
  * Offers only the scenarios and audiences the server allowed (page.tsx); the APIs behind them keep
  * their own permission checks, and the audience decides which one is called.
  */
-export default function MailingCenter({ canMarketingEmail, canNotify, start, opened, draftMissing }: {
+export default function MailingCenter({ canMarketingEmail, canNotify, start, opened, seed, draftMissing, templateMissing }: {
     canMarketingEmail: boolean
     canNotify: boolean
     start: MailingStart
@@ -65,11 +71,16 @@ export default function MailingCenter({ canMarketingEmail, canNotify, start, ope
     opened: OpenedDraft | null
     /** `?draft=<id>` named a draft that does not exist or is not the caller's. */
     draftMissing: boolean
+    /** `?template=<id>` (stage 4c): the template's content as a new mailing. */
+    seed: DraftSeed | null
+    /** `?template=<id>` named a template that does not exist or that the caller may not send. */
+    templateMissing: boolean
 }): React.ReactElement {
     const { l } = useAdminLocale();
-    const [scenario, setScenario] = useState<MailingScenario | null>(opened?.scenario ?? start.scenario);
-    // A saved draft keeps its scenario: «Новая рассылка» starts an empty form instead.
-    const [draftScenario, setDraftScenario] = useState<MailingScenario | null>(opened?.scenario ?? null);
+    const [scenario, setScenario] = useState<MailingScenario | null>(opened?.scenario ?? seed?.scenario ?? start.scenario);
+    // A saved draft keeps its scenario, and so does a mailing from a template (its kind decides
+    // it): «Новая рассылка» starts an empty form instead.
+    const [draftScenario, setDraftScenario] = useState<MailingScenario | null>(opened?.scenario ?? seed?.scenario ?? null);
     const onMarketingDraft = useCallback(() => setDraftScenario('marketing'), []);
     const onServiceDraft = useCallback(() => setDraftScenario('notification'), []);
     const canMarketing = marketingAudiences({ canMarketingEmail, canNotify }).length > 0;
@@ -99,6 +110,7 @@ export default function MailingCenter({ canMarketingEmail, canNotify, start, ope
             <div>
                 <h1 className="text-3xl font-bold">{l('Рассылки', 'Mailings', 'Izsūtnes')}</h1>
                 <MailingsTabs current="create" />
+                <MailingsHelp />
                 <p className="mt-2 text-sm text-muted-foreground">
                     {l(
                         'Создание рассылки. Проверьте получателей, содержимое и предпросмотр — отменить отправленное сообщение нельзя.',
@@ -111,6 +123,20 @@ export default function MailingCenter({ canMarketingEmail, canNotify, start, ope
             {draftMissing && (
                 <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
                     {l('Черновик не найден: он удалён или у вас нет к нему доступа. Открыта новая рассылка.', 'The draft was not found: it was deleted or you have no access to it. A new mailing is open.', 'Melnraksts nav atrasts: tas ir dzēsts vai jums nav piekļuves. Atvērta jauna izsūtne.')}
+                </p>
+            )}
+            {templateMissing && (
+                <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+                    {l('Шаблон не найден или недоступен для отправки. Открыта новая рассылка.', 'The template was not found or cannot be sent by you. A new mailing is open.', 'Veidne nav atrasta vai jums nav pieejama sūtīšanai. Atvērta jauna izsūtne.')}
+                </p>
+            )}
+            {seed && (
+                <p role="status" className="rounded-md border border-border bg-muted/40 p-3 text-sm">
+                    {l(
+                        `Новая рассылка из шаблона «${seed.name || 'Без названия'}». Это независимая копия: изменения или удаление шаблона её не затронут. Выберите получателей; черновик сохранится автоматически.`,
+                        `A new mailing from the template «${seed.name || 'Untitled'}». It is an independent copy: changing or deleting the template does not affect it. Choose the recipients; the draft is saved automatically.`,
+                        `Jauna izsūtne no veidnes «${seed.name || 'Bez nosaukuma'}». Tā ir neatkarīga kopija: veidnes maiņa vai dzēšana to neietekmē. Izvēlieties saņēmējus; melnraksts tiks saglabāts automātiski.`
+                    )}
                 </p>
             )}
             {scenarios.length === 0 ? (
@@ -144,13 +170,15 @@ export default function MailingCenter({ canMarketingEmail, canNotify, start, ope
                     {canMarketing && (
                         <section hidden={scenario !== 'marketing'} className="rounded-xl border border-border bg-card p-5">
                             <MarketingScenario start={start} canMarketingEmail={canMarketingEmail} canNotify={canNotify}
-                                opened={opened?.scenario === 'marketing' ? opened : null} active={scenario === 'marketing'} onDraft={onMarketingDraft} />
+                                opened={opened?.scenario === 'marketing' ? opened : null} seed={seed?.scenario === 'marketing' ? seed : null}
+                                active={scenario === 'marketing'} onDraft={onMarketingDraft} />
                         </section>
                     )}
                     {canNotify && (
                         <section hidden={scenario !== 'notification'} className="rounded-xl border border-border bg-card p-5">
                             <ServiceNotificationComposer start={{ type: start.type, filter: start.serviceFilter }}
-                                opened={opened?.scenario === 'notification' ? opened : null} active={scenario === 'notification'} onDraft={onServiceDraft} />
+                                opened={opened?.scenario === 'notification' ? opened : null} seed={seed?.scenario === 'notification' ? seed : null}
+                                active={scenario === 'notification'} onDraft={onServiceDraft} />
                         </section>
                     )}
                 </>

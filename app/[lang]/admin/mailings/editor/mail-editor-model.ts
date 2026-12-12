@@ -301,6 +301,8 @@ export function mailErrorMessage(error: { error?: string; path?: string; reason?
         case 'banner_https_unavailable':
         case 'image_https_unavailable': return l('Изображения сейчас нельзя отправить: адрес сайта не https.', 'Images cannot be sent now: the site address is not https.', 'Attēlus pašlaik nevar nosūtīt: vietnes adrese nav https.');
         case 'unsubscribe_unavailable': return l('Отправка недоступна: не настроена ссылка отписки.', 'Sending is unavailable: the unsubscribe link is not configured.', 'Sūtīšana nav pieejama: nav iestatīta atteikšanās saite.');
+        case 'audience_required': return l('Выберите получателей рассылки.', 'Choose the recipients of the mailing.', 'Izvēlieties izsūtnes saņēmējus.');
+        case 'template_conflict': return l('Шаблон уже изменён в другой вкладке или другим администратором. Выберите вариант в строке шаблона.', 'The template was already changed in another tab or by another administrator. Choose an option in the template line.', 'Veidne jau ir mainīta citā cilnē vai cita administratora. Izvēlieties iespēju veidnes rindā.');
         case 'no_recipients': return l('Нет получателей, которым можно отправить это письмо.', 'No recipient may receive this letter.', 'Nav saņēmēju, kuriem drīkst sūtīt šo vēstuli.');
         case 'too_many_recipients': return l(`Больше ${error.max ?? 500} получателей. Выберите более узкую аудиторию.`, `More than ${error.max ?? 500} recipients. Select a narrower audience.`, `Vairāk nekā ${error.max ?? 500} saņēmēju. Izvēlieties šaurāku auditoriju.`);
         // notifications/send: the account card and attachments.

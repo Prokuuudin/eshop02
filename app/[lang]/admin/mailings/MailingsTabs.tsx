@@ -5,8 +5,8 @@ import LocalizedLink from '@/components/LocalizedLink';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import { MAILINGS_PATH } from './mailing-model';
 
-/** The sections of the mailings centre: «Создать рассылку» and «Черновики» (stage 4b). */
-export function MailingsTabs({ current }: { current: 'create' | 'drafts' }): React.ReactElement {
+/** The sections of the mailings centre: «Создать рассылку», «Черновики» (4b) and «Шаблоны» (4c). */
+export function MailingsTabs({ current }: { current: 'create' | 'drafts' | 'templates' }): React.ReactElement {
     const { l } = useAdminLocale();
     return (
         <Tabs value={current} className="mailing-center__tabs mt-4">
@@ -16,6 +16,9 @@ export function MailingsTabs({ current }: { current: 'create' | 'drafts' }): Rea
                 </TabsTrigger>
                 <TabsTrigger value="drafts" asChild>
                     <LocalizedLink href={`${MAILINGS_PATH}/drafts`}>{l('Черновики', 'Drafts', 'Melnraksti')}</LocalizedLink>
+                </TabsTrigger>
+                <TabsTrigger value="templates" asChild>
+                    <LocalizedLink href={`${MAILINGS_PATH}/templates`}>{l('Шаблоны', 'Templates', 'Veidnes')}</LocalizedLink>
                 </TabsTrigger>
             </TabsList>
         </Tabs>

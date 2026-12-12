@@ -9,14 +9,11 @@ import { useAdminLocale } from '@/lib/use-admin-locale';
 import { SAVED_MAIL_LIMITS } from '@/lib/mailings/saved-mail';
 import { mailErrorMessage } from './editor/mail-editor-model';
 import { MAILINGS_PATH } from './mailing-model';
-import { draftStatusHint, draftStatusLabel, sendingLooksStale } from './draft-model';
+import { copyDraftName, draftStatusHint, draftStatusLabel, sendingLooksStale } from './draft-model';
+import { SaveAsTemplate } from './SaveAsTemplate';
 import type { DraftPersistence } from './useDraftPersistence';
 
-/** «Копия — <name>», within the name limit. */
-export function copyDraftName(name: string, l: (ru: string, en: string, lv: string) => string): string {
-    const base = name.trim() || l('Без названия', 'Untitled', 'Bez nosaukuma');
-    return `${l('Копия', 'Copy', 'Kopija')} — ${base}`.slice(0, SAVED_MAIL_LIMITS.name);
-}
+export { copyDraftName } from './draft-model';
 
 /** Opens a copy of a draft as a new draft; resolves to the copy's id or an error code. */
 export async function duplicateDraft(id: string, name: string): Promise<{ id: string } | { error: string }> {
@@ -98,6 +95,7 @@ export function DraftStatusBar({ draft, idPrefix }: { draft: DraftPersistence; i
                     ) : null}
                     <Button asChild size="sm" variant="outline"><LocalizedLink href={MAILINGS_PATH}>{l('Новая рассылка', 'New mailing', 'Jauna izsūtne')}</LocalizedLink></Button>
                     <Button asChild size="sm" variant="ghost"><LocalizedLink href={`${MAILINGS_PATH}/drafts`}>{l('К черновикам', 'To drafts', 'Uz melnrakstiem')}</LocalizedLink></Button>
+                    <SaveAsTemplate draft={draft} />
                 </div>
                 {copyError && <p role="alert" className="text-xs text-destructive">{copyError}</p>}
             </div>
@@ -120,6 +118,7 @@ export function DraftStatusBar({ draft, idPrefix }: { draft: DraftPersistence; i
                 {state.id && (
                     <Button asChild size="sm" variant="ghost"><LocalizedLink href={MAILINGS_PATH}>{l('Новая рассылка', 'New mailing', 'Jauna izsūtne')}</LocalizedLink></Button>
                 )}
+                {state.phase !== 'empty' && <SaveAsTemplate draft={draft} />}
             </div>
             {state.phase === 'error' && state.error && (
                 <p role="alert" className="text-xs text-destructive">

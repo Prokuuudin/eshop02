@@ -335,6 +335,8 @@ const ruCommon: Record<string, string> = {
   'breadcrumb.customers': 'Клиенты',
   'breadcrumb.segments': 'Сегменты',
   'breadcrumb.drafts': 'Черновики',
+  'breadcrumb.mailTemplates': 'Шаблоны рассылок',
+  'breadcrumb.mailTemplate': 'Шаблон',
   'breadcrumb.history': 'История',
   'breadcrumb.system': 'Система',
   'breadcrumb.logs': 'Логи',

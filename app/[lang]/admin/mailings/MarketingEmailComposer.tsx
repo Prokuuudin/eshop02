@@ -43,9 +43,11 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
         if (choice === 'accounts') return l('Клиенты с аккаунтом: email и/или личный кабинет', 'Clients with an account: email and/or the personal account', 'Klienti ar kontu: e-pasts un/vai personīgais konts');
         return l('Сегмент клиентов', 'Customer segment', 'Klientu segments');
     };
-    const summaryLabel = s.audience === 'manual'
-        ? l('Выбранные вручную получатели', 'Recipients picked by hand', 'Manuāli izvēlētie saņēmēji')
-        : s.audience === 'segment' ? `${l('Сегмент', 'Segment', 'Segments')} «${segmentLabel(s.segment)}»` : audienceLabel(s.audience);
+    const summaryLabel = s.audience === null
+        ? l('получатели не выбраны', 'no recipients chosen', 'saņēmēji nav izvēlēti')
+        : s.audience === 'manual'
+          ? l('Выбранные вручную получатели', 'Recipients picked by hand', 'Manuāli izvēlētie saņēmēji')
+          : s.audience === 'segment' ? `${l('Сегмент', 'Segment', 'Segments')} «${segmentLabel(s.segment)}»` : audienceLabel(s.audience);
     const choiceHint = (choice: MarketingAudienceChoice): string => {
         if (choice === 'accounts') return l('— выбор клиентов, вложения, карточка в кабинете', '— pick clients, attachments, an account card', '— klientu izvēle, pielikumi, konta kartīte');
         if (choice === 'manual') {
@@ -68,7 +70,16 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
 
             <fieldset className="mailing-marketing__audience space-y-2">
                 <legend className="mb-1 text-sm font-medium">{l('Получатели', 'Recipients', 'Saņēmēji')}</legend>
-                <RadioGroup value={s.audience} disabled={locked} onValueChange={(v) => s.setAudience(v as MarketingAudienceChoice)} className="grid gap-2">
+                {s.audience === null && (
+                    <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+                        {l(
+                            'Выберите получателей. В копии рассылки и в рассылке из шаблона получатели не переносятся — их нужно выбрать заново.',
+                            'Choose the recipients. A copy of a mailing and a mailing from a template carry no recipients — choose them again.',
+                            'Izvēlieties saņēmējus. Izsūtnes kopijā un izsūtnē no veidnes saņēmēji netiek pārnesti — tie jāizvēlas no jauna.'
+                        )}
+                    </p>
+                )}
+                <RadioGroup value={s.audience ?? ''} disabled={locked} onValueChange={(v) => s.setAudience(v as MarketingAudienceChoice)} className="grid gap-2">
                     {audiences.map((choice) => (
                         <label key={choice} htmlFor={`mailing-audience-${choice}`} className="flex cursor-pointer items-start gap-2 text-sm">
                             <RadioGroupItem id={`mailing-audience-${choice}`} value={choice} className="mt-0.5" />
@@ -163,7 +174,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
                     )} />
                     <AccountRecipientPicker state={a} filters={PROMO_FILTERS} idPrefix="mailing-marketing" disabled={locked} />
                 </section>
-            ) : (
+            ) : s.audience === null ? null : (
                 <p className="text-xs text-muted-foreground">
                     {l('Получатели:', 'Recipients:', 'Saņēmēji:')} <strong className="text-foreground">{s.countReady ? s.recipientCount : '…'}</strong>
                     {` · ${summaryLabel} · `}{l('канал: email, одно письмо на адрес', 'channel: email, one letter per address', 'kanāls: e-pasts, viena vēstule katrai adresei')}

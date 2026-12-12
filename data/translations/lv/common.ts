@@ -232,6 +232,8 @@ const lvCommon: Record<string, string> = {
   'breadcrumb.customers': 'Klienti',
   'breadcrumb.segments': 'Segmenti',
   'breadcrumb.drafts': 'Melnraksti',
+  'breadcrumb.mailTemplates': 'Izsūtņu veidnes',
+  'breadcrumb.mailTemplate': 'Veidne',
   'breadcrumb.history': 'Vēsture',
   'breadcrumb.system': 'Sistēma',
   'breadcrumb.logs': 'Žurnāli',

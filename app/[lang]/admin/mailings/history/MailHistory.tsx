@@ -43,9 +43,9 @@ function label(status: string, l: Translate): string {
         case 'interrupted': return l('Прервано', 'Interrupted', 'Pārtraukts');
         case 'recorded': return l('Записано в старом аудите', 'Recorded in old audit', 'Reģistrēts vecajā auditā');
         case 'unknown': return l('Нет подтверждения', 'Unconfirmed', 'Nav apstiprinājuma');
-        case 'smtp_accepted': return l('Принято SMTP', 'Accepted by SMTP', 'SMTP pieņēma');
-        case 'smtp_unknown': return l('Исход SMTP неизвестен', 'SMTP outcome unknown', 'SMTP iznākums nezināms');
-        case 'app_created': return l('Создано в кабинете', 'Created in account', 'Izveidots kontā');
+        case 'smtp_accepted': return l('Принято почтовой службой', 'Accepted by the mail service', 'Pieņēma pasta pakalpojums');
+        case 'smtp_unknown': return l('Исход отправки письма неизвестен', 'Email outcome unknown', 'Vēstules iznākums nav zināms');
+        case 'app_created': return l('Размещено в личном кабинете', 'Posted to the customer account', 'Ievietots klienta kontā');
         case 'failed_confirmed': return l('Подтверждённая ошибка', 'Confirmed failure', 'Apstiprināta kļūda');
         case 'not_started': return l('Не начиналось', 'Not started', 'Nav sākts');
         case 'send_not_started': return l('Отправка не начиналась', 'Sending did not start', 'Sūtīšana netika sākta');
@@ -82,7 +82,7 @@ const LEGACY_LABELS: Record<string, [string, string, string]> = {
 
 function errorText(code: string, l: Translate): string {
     switch (code) {
-        case 'mail_send_execution_lock_held': return l('Исполнитель ещё удерживает блокировку: отправка может продолжаться.', 'An executor still holds the lock: the send may still be running.', 'Izpildītājs joprojām tur bloķējumu: sūtīšana var turpināties.');
+        case 'mail_send_execution_lock_held': return l('Отправка может продолжаться. Проверьте её статус позже.', 'Sending may still be in progress. Check the status again later.', 'Sūtīšana vēl var turpināties. Pārbaudiet statusu vēlāk.');
         case 'mail_send_already_finished': return l('Отправка уже завершена или сверена.', 'The send has already finished or been reconciled.', 'Sūtīšana jau pabeigta vai saskaņota.');
         case 'mail_send_scope_changed': return l('Объём изменился. Проверьте его заново.', 'The scope changed. Preview it again.', 'Apjoms mainījās. Pārbaudiet to vēlreiz.');
         case 'mail_send_retention_active': return l('Срок хранения детализации (180 дней) ещё не истёк.', 'The 180-day detail retention has not expired yet.', '180 dienu detalizācijas glabāšanas termiņš vēl nav beidzies.');
@@ -306,7 +306,7 @@ export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft }: {
                         <Button size="sm" variant="outline" onClick={() => open(null)}>{l('Закрыть', 'Close', 'Aizvērt')}</Button>
                     </div>
                     <p>{detail.execution === 'active' ? l('Выполняется', 'Executing', 'Notiek izpilde')
-                        : detail.execution === 'unconfirmed' ? l('Связь с исполнителем не подтверждена', 'Executor connection unconfirmed', 'Savienojums ar izpildītāju nav apstiprināts')
+                        : detail.execution === 'unconfirmed' ? l('Завершение отправки не подтверждено', 'Sending has not been confirmed complete', 'Sūtīšanas pabeigšana nav apstiprināta')
                             : label(detail.status, l)}</p>
                     {detail.totals && 'planned' in detail.totals && Array.isArray(detail.totals.planned) && (
                         <ul>{detail.totals.planned.map(row => {
@@ -324,6 +324,11 @@ export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft }: {
                     <ul>{totals.map(group => <li key={`${group.channel}-${group.status}-${group.reason}`}>
                         {channelName(group.channel, l)} · {label(group.status, l)}: {group.count}{group.reason ? ` (${reasonLabel(group.reason, l)})` : ''}
                     </li>)}</ul>
+                    {totals.some(group => group.status === 'smtp_accepted') && <p className="text-sm text-muted-foreground">{l(
+                        'Почтовая служба приняла письма. Получение и прочтение не подтверждены.',
+                        'The mail service accepted the emails. Receipt and reading are unconfirmed.',
+                        'Pasta pakalpojums pieņēma vēstules. Saņemšana un izlasīšana nav apstiprināta.',
+                    )}</p>}
                     {detail.snapshot?.content?.document?.preheader && <p>{detail.snapshot.content.document.preheader}</p>}
                     {detail.snapshot?.preview?.html && (
                         <div className="space-y-2">
@@ -363,14 +368,14 @@ export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft }: {
                     <div className="flex flex-wrap gap-2">
                         <Button size="sm" disabled={busy} onClick={async () => {
                             const result = await mutate(`${API}/${encodeURIComponent(detail.id)}/draft`, {});
-                            if (result?.id) router.push(`/${language}/admin/mailings?draft=${encodeURIComponent(result.id)}`);
+                            if (result?.id) router.push(`/${language}/admin/mailings?draft=${encodeURIComponent(result.id)}&copied=1`);
                         }}>{l('Создать черновик', 'Create a draft', 'Izveidot melnrakstu')}</Button>
                         {detail.status === 'running' && <ConfirmActionDialog
                             title={l('Сверить прерванную отправку?', 'Reconcile the interrupted send?', 'Saskaņot pārtraukto sūtīšanu?')}
                             description={l(
-                                'Сначала убедитесь по журналам, что прежний процесс остановлен. Повторной отправки не будет: начатые письма без итога станут «Исход SMTP неизвестен», не начатые — «Не начиналось».',
-                                'First make sure from the logs that the previous process has stopped. Nothing is sent again: started letters without a result become «SMTP outcome unknown», the rest «Not started».',
-                                'Vispirms pārliecinieties žurnālos, ka iepriekšējais process ir apturēts. Nekas netiks sūtīts atkārtoti: sāktās vēstules bez iznākuma kļūs «SMTP iznākums nezināms», pārējās — «Nav sākts».')}
+                                'Сверяйте результат только после того, как ответственный администратор подтвердит остановку отправки. Сверка уточняет статусы. Письма, которые могли уйти, получат отметку «Исход отправки письма неизвестен».',
+                                'Reconcile only after the administrator responsible for mailings confirms that sending has stopped. Reconciliation updates statuses. Emails that may have gone out will be marked «Email outcome unknown».',
+                                'Saskaņojiet rezultātu tikai pēc tam, kad atbildīgais administrators apstiprina, ka sūtīšana ir apstājusies. Saskaņošana precizē statusus. Vēstules, kuras varēja tikt nosūtītas, atzīmēs kā «Vēstules iznākums nav zināms».')}
                             confirmLabel={l('Сверить', 'Reconcile', 'Saskaņot')} cancelLabel={l('Отмена', 'Cancel', 'Atcelt')}
                             onConfirm={() => void mutate(`${API}/${encodeURIComponent(detail.id)}/reconcile`, {}).then(result => { if (result) setVersion(v => v + 1); })}
                             trigger={<Button variant="outline" disabled={busy || detail.execution === 'active'}>{l('Сверить исполнение', 'Reconcile execution', 'Saskaņot izpildi')}</Button>} />}

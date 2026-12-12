@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useCampaignKey } from './campaign-key';
+import { needsHistoryCheck } from './send-feedback-model';
 import {
     BROADCAST_MAX_RECIPIENTS,
     type BroadcastRecipientList, type BroadcastResult, type MarketingAudienceSummaryData,
@@ -106,10 +107,11 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
     // The picked addresses are left out: after a refused send the list is read again and drops
     // addresses no longer eligible, which must not hide the reason the send was refused.
     const inputKey = `${draft.key}|${audience}|${segment}`;
-    const shownError = sendError?.key === inputKey ? sendError.hint : null;
+    const checkHistory = needsHistoryCheck(sendError?.hint.error);
+    const shownError = sendError && (checkHistory || sendError.key === inputKey) ? sendError.hint : null;
 
     const sendBroadcast = async () => {
-        if (sendingRef.current) return;
+        if (sendingRef.current || checkHistory) return;
         if (audienceHint) {
             setSendError({ hint: audienceHint, key: inputKey });
             return;
@@ -122,16 +124,18 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
         setSending(true);
         setResult(null);
         setSendError(null);
+        let requested = false;
         try {
             // The form is saved first and the route sends that saved revision of the draft.
             const ref = await saved.send.prepare();
             if (!ref.ok) {
-                setSendError({ hint: ref.hint, key: inputKey });
+                setSendError({ hint: needsHistoryCheck(ref.hint.error) ? { error: 'draft_not_saved' } : ref.hint, key: inputKey });
                 return;
             }
             const body = JSON.stringify({ draftId: ref.draftId, draftRevision: ref.draftRevision });
             let res: Response;
             try {
+                requested = true;
                 res = await fetch('/api/admin/broadcast', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': campaignKey(body) },
@@ -143,7 +147,7 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
             }
             const data = await res.json().catch(() => ({})) as Record<string, unknown>;
             await saved.send.settle({ status: res.status, data });
-            if (!res.ok) {
+            if (!res.ok || data.ok !== true) {
                 setSendError({ key: inputKey, hint: {
                     error: typeof data.error === 'string' ? data.error : 'server_error',
                     path: typeof data.path === 'string' ? data.path : undefined,
@@ -155,7 +159,7 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
             setResult(data as unknown as BroadcastResult);
             draft.markSent();
         } catch {
-            setSendError({ key: inputKey, hint: { error: 'network' } });
+            setSendError({ key: inputKey, hint: { error: requested ? 'network' : 'draft_not_saved' } });
         } finally {
             sendingRef.current = false;
             setSending(false);
@@ -163,17 +167,18 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
         }
     };
 
-    const broadcastCanSend = audience !== null && !sending && !draft.validation && countReady && recipientCount > 0 && recipientCount <= BROADCAST_MAX_RECIPIENTS;
+    const broadcastCanSend = audience !== null && !sending && !checkHistory && !draft.validation && countReady && recipientCount > 0 && recipientCount <= BROADCAST_MAX_RECIPIENTS;
     const busy = viaAccounts ? account.sending : sending;
+    const blockedError = checkHistory ? shownError : needsHistoryCheck(account.sendError?.error) ? account.sendError : null;
 
     return {
         draft, account, viaAccounts,
         audience, setAudience, segment, setSegment, summary,
         manualList, manualError, manualSelected, toggleManual, selectAllManual, clearManual,
         recipientCount, countReady, result, busy,
-        sendError: viaAccounts ? account.sendError : shownError,
+        sendError: blockedError ?? (viaAccounts ? account.sendError : shownError),
         validation: viaAccounts ? account.validation : audienceHint ?? draft.validation,
-        canSend: viaAccounts ? account.canSend : broadcastCanSend,
+        canSend: !blockedError && (viaAccounts ? account.canSend : broadcastCanSend),
         send: viaAccounts ? account.send : sendBroadcast,
         // The letter, the card or the attachments are unsent.
         dirty: draft.dirty || (viaAccounts && account.dirty),

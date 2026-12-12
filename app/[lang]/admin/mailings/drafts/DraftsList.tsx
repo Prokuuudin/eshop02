@@ -96,7 +96,7 @@ export default function DraftsList(): React.ReactElement {
         const result = await duplicateDraft(draft.id, copyDraftName(draft.name, l));
         setBusyId(null);
         if ('error' in result) { failure(result.error); return; }
-        router.push(localizePath(`${MAILINGS_PATH}?draft=${encodeURIComponent(result.id)}`, resolveLanguage(language)));
+        router.push(localizePath(`${MAILINGS_PATH}?draft=${encodeURIComponent(result.id)}&copied=1`, resolveLanguage(language)));
     };
 
     const isDraft = (d: DraftListItem) => d.status === 'draft';
@@ -130,7 +130,7 @@ export default function DraftsList(): React.ReactElement {
             <p className="text-xs text-muted-foreground">
                 {filter === 'drafts'
                     ? l('Незавершённые рассылки сохраняются автоматически. Откройте черновик, чтобы продолжить работу и отправить его.', 'Unfinished mailings are saved automatically. Open a draft to continue and send it.', 'Nepabeigtas izsūtnes tiek saglabātas automātiski. Atveriet melnrakstu, lai turpinātu darbu un to nosūtītu.')
-                    : l('Отправленные, отправляемые и рассылки с неполным или неизвестным результатом. Их можно открыть для просмотра, скопировать или удалить; отправить повторно — только копию.', 'Sent mailings, those being sent and those with a partial or unknown result. They can be viewed, copied or deleted; only a copy can be sent again.', 'Nosūtītās, sūtāmās un izsūtnes ar daļēju vai nezināmu rezultātu. Tās var apskatīt, kopēt vai dzēst; atkārtoti nosūtīt var tikai kopiju.')}
+                    : l('Здесь показано состояние ваших рассылок. При частичном или неизвестном результате сначала проверьте историю.', 'See the status of your mailings here. For a partial or unknown outcome, check history first.', 'Šeit redzams izsūtņu statuss. Ja rezultāts ir daļējs vai nezināms, vispirms pārbaudiet vēsturi.')}
             </p>
 
             {message && (

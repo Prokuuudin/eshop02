@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCampaignKey } from './campaign-key';
+import { needsHistoryCheck } from './send-feedback-model';
 import { reportAdminError } from '@/lib/admin-ui-errors';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import {
@@ -220,26 +221,28 @@ function useAccountSendState({ type, draft, initialFilter, active, initial, draf
     const createsCard = channelCreatesCard(channel);
     const validation = validateAccountSend({ channel, subject: draft.subject, doc: draft.docForSend, card, attachments, recipients: selectedIds.size });
     const nothingDelivered = currentPreview !== null && currentPreview.app === 0 && currentPreview.email === 0;
-    const canSend = !sending && !uploading && !validation && currentPreview !== null && !nothingDelivered && currentPreview.unsubscribeAvailable;
+    const checkHistory = needsHistoryCheck(sendError?.hint.error);
+    const canSend = !sending && !checkHistory && !uploading && !validation && currentPreview !== null && !nothingDelivered && currentPreview.unsubscribeAvailable;
 
     // Unsent account content: the card and attachments (the letter is the draft's own).
     const key = useMemo(() => JSON.stringify([card, attachments.map((a) => a.path)]), [card, attachments]);
     const dirty = (cardHasContent(card) || attachments.length > 0) && key !== sentKey;
     const inputKey = `${draft.key}|${key}|${channel}|${[...selectedIds].sort().join(',')}`;
-    const shownError = sendError?.key === inputKey ? sendError.hint : null;
+    const shownError = sendError && (checkHistory || sendError.key === inputKey) ? sendError.hint : null;
 
     const send = async () => {
-        if (sendingRef.current) return;
+        if (sendingRef.current || checkHistory) return;
         if (validation) { setSendError({ hint: validation, key: inputKey }); return; }
         sendingRef.current = true;
         setSending(true);
         setResult(null);
         setSendError(null);
+        let requested = false;
         try {
             // With a draft, the form is saved first and the route sends that saved revision.
             const ref = draftSend ? await draftSend.prepare() : null;
             if (ref && !ref.ok) {
-                setSendError({ key: inputKey, hint: ref.hint });
+                setSendError({ key: inputKey, hint: needsHistoryCheck(ref.hint.error) ? { error: 'draft_not_saved' } : ref.hint });
                 return;
             }
             const body = JSON.stringify(ref ? { draftId: ref.draftId, draftRevision: ref.draftRevision } : accountSendBody({
@@ -247,6 +250,7 @@ function useAccountSendState({ type, draft, initialFilter, active, initial, draf
             }));
             let res: Response;
             try {
+                requested = true;
                 res = await fetch('/api/admin/notifications/send', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': campaignKey(body) },
@@ -258,7 +262,7 @@ function useAccountSendState({ type, draft, initialFilter, active, initial, draf
             }
             const data = await res.json().catch(() => ({})) as Record<string, unknown>;
             if (draftSend) await draftSend.settle({ status: res.status, data });
-            if (!res.ok) {
+            if (!res.ok || data.ok !== true) {
                 setSendError({ key: inputKey, hint: {
                     error: typeof data.error === 'string' ? data.error : 'server_error',
                     path: typeof data.path === 'string' ? data.path : undefined,
@@ -271,7 +275,7 @@ function useAccountSendState({ type, draft, initialFilter, active, initial, draf
             setSentKey(key);
             if (sendsEmail) draft.markSent();
         } catch {
-            setSendError({ key: inputKey, hint: { error: 'network' } });
+            setSendError({ key: inputKey, hint: { error: requested ? 'network' : 'draft_not_saved' } });
         } finally {
             sendingRef.current = false;
             setSending(false);

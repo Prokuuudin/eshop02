@@ -11,6 +11,8 @@ import { SERVICE_FILTERS, SERVICE_TYPES, type ServiceFilter, type ServiceNotific
 import { MailContentFields } from './editor/MailContentFields';
 import { useMailDraft } from './editor/useMailDraft';
 import { errorBlockIndex, mailErrorMessage } from './editor/mail-editor-model';
+import { SendErrorNotice } from './SendFeedback';
+import { needsHistoryCheck } from './send-feedback-model';
 import { useAccountSend } from './useAccountSend';
 import { useDraftPersistence, useLateBridge } from './useDraftPersistence';
 import { serviceDraftContent, type DraftSeed, type OpenedDraft } from './draft-model';
@@ -126,7 +128,7 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
             </label>
 
             <div className="flex flex-wrap items-center gap-3">
-                <ConfirmActionDialog
+                {!needsHistoryCheck(s.sendError?.error) && <ConfirmActionDialog
                     title={l('Подтвердите отправку', 'Confirm sending', 'Apstipriniet nosūtīšanu')}
                     description={l(
                         `Служебное уведомление «${typeLabel(type)}», каналы: ${channelLabel(s.channel, l)}. Писем ${letters}, карточек в кабинете ${s.preview?.app ?? 0}${s.attachments.length ? `, вложений ${s.attachments.length}` : ''}. Это действие нельзя отменить.`,
@@ -143,15 +145,11 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
                                 : l(`Отправить: писем ${letters}, в кабинет ${s.preview?.app ?? 0}`, `Send: ${letters} letters, ${s.preview?.app ?? 0} cards`, `Nosūtīt: ${letters} vēstules, ${s.preview?.app ?? 0} kartītes`)}
                         </Button>
                     }
-                />
+                />}
                 {!s.sendError && hint && <span className="text-xs text-muted-foreground">{mailErrorMessage(hint, l)}</span>}
             </div>
 
-            {s.sendError && (
-                <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-                    {mailErrorMessage(s.sendError, l)}
-                </div>
-            )}
+            {s.sendError && <SendErrorNotice error={s.sendError} />}
             <AccountSendResultView state={s} />
         </div>
     );

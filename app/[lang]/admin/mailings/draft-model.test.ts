@@ -4,7 +4,7 @@ import { emptyMailDocument } from './editor/mail-editor-model';
 import { emptyAccountCard } from './account-send-model';
 import { parseMailingStart } from './mailing-model';
 import {
-    copyDraftName, draftKey, draftMeaningful, draftStatusHint, draftStatusLabel, marketingDraftContent, sendingLooksStale,
+    copyAudienceHint, copyDraftName, draftKey, draftMeaningful, draftStatusHint, draftStatusLabel, marketingDraftContent, sendingLooksStale,
     serviceDraftContent, startFromDraft, type OpenedDraft,
 } from './draft-model';
 
@@ -86,6 +86,11 @@ describe('sendingLooksStale', () => {
 });
 
 describe('copyDraftName', () => {
+    it('says whether the copy has an audience and what to do next', () => {
+        const l = (ru: string) => ru;
+        expect(copyAudienceHint(true, l)).toMatch(/перенесена.*проверьте/u);
+        expect(copyAudienceHint(false, l)).toMatch(/нет получателей.*Выберите/u);
+    });
     it('prefixes «Копия» and keeps the name limit', () => {
         const l = (ru: string) => ru;
         expect(copyDraftName(' Promo ', l)).toBe('Копия — Promo');

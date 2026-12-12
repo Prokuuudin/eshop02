@@ -59,7 +59,7 @@ export default async function MailingsPage({
   const preset = opened ?? seed
   return (
     <MailingCenter key={opened?.id ?? randomUUID()} canMarketingEmail={caps.canMarketingEmail} canNotify={caps.canNotify}
-      start={preset ? startFromDraft(start, preset) : start} opened={opened} seed={seed}
+      start={preset ? startFromDraft(start, preset) : start} opened={opened} seed={seed} copied={one(query.copied) === '1'}
       draftMissing={!!draftParam && !opened} templateMissing={!!templateParam && !seed} />
   )
 }

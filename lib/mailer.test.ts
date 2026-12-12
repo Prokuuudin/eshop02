@@ -6,7 +6,7 @@ vi.mock('@/lib/observability', () => ({ logOperationalEvent: vi.fn() }))
 
 import nodemailer from 'nodemailer'
 import { logOperationalEvent } from '@/lib/observability'
-import { sendEmail } from './mailer'
+import { sendCampaignEmailOnce, sendEmail } from './mailer'
 
 describe('mailer degradation', () => {
   beforeEach(() => {
@@ -63,5 +63,21 @@ describe('mailer degradation', () => {
       event: 'smtp_send_failed', level: 'error', alert: true, responseCode: 550, errorType: 'Error',
     }))
     expect(JSON.stringify(vi.mocked(logOperationalEvent).mock.calls)).not.toContain('mailbox rejected')
+  })
+
+  it('records acceptance only with a positive SMTP reply for a single recipient', async () => {
+    sendMail.mockResolvedValue({ accepted: ['buyer@example.test'], rejected: [], response: '250 Queued' })
+    await expect(sendCampaignEmailOnce('buyer@example.test', 'Subject', '<p>Body</p>')).resolves.toBe('smtp_accepted')
+    expect(sendMail).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [{ responseCode: 451, command: 'DATA' }, 'failed_confirmed'],
+    [{ code: 'ETIMEDOUT', command: 'DATA' }, 'smtp_unknown'],
+    [{ responseCode: 451 }, 'smtp_unknown'],
+  ])('does not retry a campaign submission after a transport error', async (error, result) => {
+    sendMail.mockRejectedValue(error)
+    await expect(sendCampaignEmailOnce('buyer@example.test', 'Subject', '<p>Body</p>')).resolves.toBe(result)
+    expect(sendMail).toHaveBeenCalledTimes(1)
   })
 })

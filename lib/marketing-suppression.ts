@@ -1,7 +1,7 @@
 import 'server-only'
 import { Prisma } from '@/generated/prisma/client'
 import { prisma, type ExtendedTransactionClient } from '@/lib/prisma'
-import { sendEmail } from '@/lib/mailer'
+import { sendEmail, sendCampaignEmailOnce, type SendEmailOptions, type CampaignEmailResult } from '@/lib/mailer'
 import { logOperationalEvent } from '@/lib/observability'
 import { isInvitationSuppressed } from '@/lib/invitation-suppression'
 
@@ -229,13 +229,10 @@ export async function hasMarketingConsent(
  * the consent) right before SMTP, not only when the batch was planned. A failed lookup
  * throws, so the email is not sent (fail-closed).
  */
-export async function sendMarketingEmail(
+export async function marketingEmailExclusion(
   to: string,
-  subject: string,
-  html: string,
   meta: { category: MarketingCategory; userId?: string; consent?: MarketingConsentRequirement },
-  options?: Parameters<typeof sendEmail>[3],
-): Promise<'sent' | 'suppressed' | 'invitation_suppressed' | 'no_consent'> {
+): Promise<'suppressed' | 'invitation_suppressed' | 'no_consent' | null> {
   // One recipient per marketing email: a list would slip extra addresses past the check.
   if (!to || /[,;]/u.test(to)) throw new Error('marketing_email_single_recipient_required')
   if (await isMarketingSuppressed(to)) {
@@ -250,6 +247,35 @@ export async function sendMarketingEmail(
     logOperationalEvent({ event: 'invitation_email_suppressed', level: 'info', category: meta.category, userId: meta.userId })
     return 'invitation_suppressed'
   }
+  return null
+}
+
+export async function sendMarketingEmail(
+  to: string,
+  subject: string,
+  html: string,
+  meta: Parameters<typeof marketingEmailExclusion>[1],
+  options?: Parameters<typeof sendEmail>[3],
+): Promise<'sent' | 'suppressed' | 'invitation_suppressed' | 'no_consent'> {
+  const exclusion = await marketingEmailExclusion(to, meta)
+  if (exclusion) return exclusion
   await sendEmail(to, subject, html, options)
   return 'sent'
+}
+
+export type CampaignSubmission = CampaignEmailResult | 'suppressed' | 'invitation_suppressed' | 'no_consent'
+
+/** Manual campaigns use the same last-minute suppression gate and one transport submission. */
+export async function sendMarketingCampaignOnce(
+  to: string,
+  subject: string,
+  html: string,
+  meta: Parameters<typeof marketingEmailExclusion>[1],
+  options: SendEmailOptions,
+  checkOwnership?: () => Promise<void>,
+): Promise<CampaignSubmission> {
+  const exclusion = await marketingEmailExclusion(to, meta).catch(() => 'not_started' as const)
+  if (exclusion) return exclusion
+  await checkOwnership?.()
+  return sendCampaignEmailOnce(to, subject, html, options)
 }

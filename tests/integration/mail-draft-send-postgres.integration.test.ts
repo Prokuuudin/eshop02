@@ -20,7 +20,7 @@ const { sendEmailMock, auth } = vi.hoisted(() => ({
   sendEmailMock: vi.fn(),
   auth: { user: null as Record<string, unknown> | null },
 }))
-vi.mock('@/lib/mailer', async (importOriginal) => ({ ...await importOriginal<typeof import('@/lib/mailer')>(), sendEmail: sendEmailMock }))
+vi.mock('@/lib/mailer', async (importOriginal) => ({ ...await importOriginal<typeof import('@/lib/mailer')>(), sendCampaignEmailOnce: sendEmailMock }))
 vi.mock('@/lib/server-auth', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/server-auth')>(),
   requireAdmin: vi.fn(async () => auth.user),
@@ -60,9 +60,9 @@ suite('sending a mail draft on isolated PostgreSQL', () => {
     if (!result.ok) throw new Error(`create failed: ${result.error}`)
     return result.value
   }
-  const post = (route: 'accounts' | 'broadcast', body: Record<string, unknown>) => {
+  const post = (route: 'accounts' | 'broadcast', body: Record<string, unknown>, key = randomUUID()) => {
     const url = route === 'accounts' ? 'http://localhost/api/admin/notifications/send' : 'http://localhost/api/admin/broadcast'
-    const request = new NextRequest(url, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })
+    const request = new NextRequest(url, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', 'idempotency-key': key } })
     return (route === 'accounts' ? notificationsRoute : broadcastRoute).POST(request)
   }
   const row = (id: string) => prisma.mailDraft.findUniqueOrThrow({ where: { id } })
@@ -88,10 +88,14 @@ suite('sending a mail draft on isolated PostgreSQL', () => {
   beforeEach(() => {
     auth.user = admin
     sendEmailMock.mockReset()
-    sendEmailMock.mockResolvedValue(undefined)
+    sendEmailMock.mockResolvedValue('smtp_accepted')
   })
 
   afterEach(async () => {
+    await prisma.mailDeliveryAttempt.deleteMany({ where: { delivery: { send: { actorId: adminId } } } })
+    await prisma.mailDelivery.deleteMany({ where: { send: { actorId: adminId } } })
+    await prisma.mailSendAsset.deleteMany({ where: { send: { actorId: adminId } } })
+    await prisma.mailSend.deleteMany({ where: { actorId: adminId } })
     await prisma.mailDraft.deleteMany({ where: { createdById: adminId } })
     await prisma.userNotification.deleteMany({ where: { userId: { in: clients } } })
     await prisma.mediaAsset.deleteMany({ where: { name: { in: assets } } })
@@ -116,10 +120,13 @@ suite('sending a mail draft on isolated PostgreSQL', () => {
     const stored = await row(id)
     expect(stored).toMatchObject({ status: 'sent', revision: 3 })
     expect(stored.sentAt).toBeInstanceOf(Date)
-    expect(stored.sendResult).toMatchObject({ delivered: 4, failed: 0, interrupted: false, route: 'accounts' })
-    const audit = await prisma.auditLog.findMany({ where: { entityType: 'mail_draft', entityId: id }, orderBy: { sequence: 'asc' } })
-    expect(audit.map((entry) => entry.action)).toEqual(['mail_draft.created', 'mail_draft.send_started', 'mail_draft.send_finished'])
-    expect(JSON.stringify(audit.map((entry) => entry.after))).not.toContain('@example.test')
+    const send = await prisma.mailSend.findUniqueOrThrow({ where: { id: body.sendId }, include: { deliveries: { include: { attempts: true } } } })
+    expect(send).toMatchObject({ status: 'finished', draftId: id, draftRevision: revision })
+    expect(send.deliveries.map(item => item.status).sort()).toEqual(['app_created', 'app_created', 'smtp_accepted', 'smtp_accepted'])
+    expect(send.deliveries.every(item => item.attempts.length === 1)).toBe(true)
+    const audit = await prisma.auditLog.findMany({ where: { entityType: 'mail_send', entityId: send.id }, orderBy: { sequence: 'asc' } })
+    expect(audit.map(entry => entry.action)).toEqual(['mail_send.started', 'mail_send.finished'])
+    expect(JSON.stringify(audit.map(entry => entry.after))).not.toContain('@example.test')
   })
 
   it('sends only what the draft holds, never fields of the request', async () => {
@@ -132,12 +139,12 @@ suite('sending a mail draft on isolated PostgreSQL', () => {
     expect(await cards()).toBe(0)
   })
 
-  it('an SMTP error on one of two letters makes the send partial (Д3)', async () => {
-    sendEmailMock.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('smtp timeout'))
+  it('a confirmed SMTP refusal on one of two letters makes the send partial', async () => {
+    sendEmailMock.mockResolvedValueOnce('smtp_accepted').mockResolvedValueOnce('failed_confirmed')
     const { id, revision } = await createDraft('notification', accountsContent({ channel: 'email' }))
     const body = await (await post('accounts', { draftId: id, draftRevision: revision })).json()
     expect(body).toMatchObject({ emailsSent: 1, emailsFailed: 1, draft: { status: 'partial' } })
-    expect(await row(id)).toMatchObject({ status: 'partial', sendResult: expect.objectContaining({ delivered: 1, failed: 1 }) })
+    expect(await row(id)).toMatchObject({ status: 'partial', sendResult: { groups: expect.arrayContaining([expect.objectContaining({ status: 'failed_confirmed', count: 1 })]) } })
   })
 
   it('SMTP errors on every letter leave the result unknown, never a draft again (Д3)', async () => {
@@ -214,7 +221,7 @@ suite('sending a mail draft on isolated PostgreSQL', () => {
     const gate = new Promise<void>((resolve) => { release = resolve })
     let entered!: () => void
     const sending = new Promise<void>((resolve) => { entered = resolve })
-    sendEmailMock.mockImplementation(async () => { entered(); await gate })
+    sendEmailMock.mockImplementation(async () => { entered(); await gate; return 'smtp_accepted' })
     const { id, revision } = await createDraft('notification', accountsContent({ channel: 'email', attachments: [attachment(name)] }))
     const send = post('accounts', { draftId: id, draftRevision: revision })
     await sending
@@ -267,7 +274,7 @@ suite('sending a mail draft on isolated PostgreSQL', () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ ok: true, sent: 2, failed: 0, draft: { id, status: 'sent', revision: 3 } })
     expect(sendEmailMock.mock.calls.map((call) => call[0]).sort()).toEqual(clients.map(email).sort())
-    expect(await row(id)).toMatchObject({ status: 'sent', sendResult: expect.objectContaining({ route: 'broadcast', delivered: 2 }) })
+    expect(await row(id)).toMatchObject({ status: 'sent', sendResult: { groups: [expect.objectContaining({ status: 'smtp_accepted', count: 2 })] } })
   })
 
   it('broadcast: every letter failing leaves the result unknown', async () => {
@@ -298,5 +305,116 @@ suite('sending a mail draft on isolated PostgreSQL', () => {
     const broadcastBody = await broadcast.json()
     expect(broadcastBody).toMatchObject({ ok: true, sent: 1 })
     expect(broadcastBody).not.toHaveProperty('draft')
+  })
+
+  it('replays an ambiguous SMTP result before checking the changed draft, and refuses a different request under the key', async () => {
+    sendEmailMock.mockResolvedValue('smtp_unknown')
+    const { id, revision } = await createDraft('notification', accountsContent({ channel: 'email' }))
+    const payload = { draftId: id, draftRevision: revision }
+    const key = randomUUID()
+    const first = await (await post('accounts', payload, key)).json()
+    expect(first).toMatchObject({ emailsUnknown: 2, draft: { status: 'unknown' } })
+    const retry = await (await post('accounts', payload, key)).json()
+    expect(retry).toMatchObject({ sendId: first.sendId, emailsUnknown: 2, replayed: true })
+    const conflict = await post('accounts', { ...payload, draftRevision: revision + 1 }, key)
+    expect(conflict.status).toBe(409)
+    expect(await conflict.json()).toEqual({ error: 'idempotency_conflict' })
+    expect(sendEmailMock).toHaveBeenCalledTimes(2)
+    expect(await prisma.mailDeliveryAttempt.count({ where: { delivery: { sendId: first.sendId } } })).toBe(2)
+  })
+
+  it('won’t reconcile an owned job, then reconciles abandoned slots without retrying SMTP', async () => {
+    const { reconcileHistory } = await import('@/lib/mailings/history-actions')
+    const { withMailSendLock } = await import('@/lib/mailings/send-lock')
+    const { mailHistoryDetail } = await import('@/lib/mailings/history')
+    const { id: draftId, revision } = await createDraft('notification', accountsContent({ channel: 'email' }))
+    await prisma.mailDraft.update({ where: { id: draftId }, data: { status: 'sending', revision: revision + 1 } })
+    const id = randomUUID()
+    await prisma.mailSend.create({
+      data: {
+        id, kind: 'campaign', actorId: adminId, actorName: admin.name, name: 'Interrupted test', subject: 'Test',
+        scenario: 'notification', access: 'notify', channels: ['email'], snapshotVersion: 1, snapshot: {},
+        draftId, draftRevision: revision, idempotencyKey: randomUUID(), requestHash: 'a'.repeat(64), ownerToken: randomUUID(), heartbeatAt: new Date(),
+        deliveries: { create: [
+          { channel: 'email', targetKey: randomUUID(), status: 'started', startedAt: new Date(),
+            attempts: { create: { number: 1, correlationId: randomUUID() } } },
+          { channel: 'email', targetKey: randomUUID() },
+        ] },
+      },
+    })
+    await withMailSendLock(id, async () => {
+      expect(await mailHistoryDetail(id, ['notify'])).toMatchObject({ execution: 'active' })
+      expect(await reconcileHistory(id, actor())).toMatchObject({ status: 409, body: { error: 'mail_send_execution_lock_held' } })
+    })
+    expect(await mailHistoryDetail(id, ['notify'])).toMatchObject({ execution: 'unconfirmed' })
+    expect(await reconcileHistory(id, actor())).toMatchObject({ status: 200, body: { status: 'interrupted' } })
+    expect((await prisma.mailDelivery.findMany({ where: { sendId: id }, select: { status: true } })).map(row => row.status).sort())
+      .toEqual(['not_started', 'smtp_unknown'])
+    expect(await row(draftId)).toMatchObject({ status: 'unknown' })
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('makes an independent draft from history and removes expired identifiers without losing the claim', async () => {
+    const { anonymizeHistory, makeDraftFromHistory } = await import('@/lib/mailings/history-actions')
+    const { id, revision } = await createDraft('notification', accountsContent({ channel: 'email' }))
+    const key = randomUUID()
+    const payload = { draftId: id, draftRevision: revision }
+    const { sendId } = await (await post('accounts', payload, key)).json()
+    const before = await prisma.mailSend.findUniqueOrThrow({ where: { id: sendId } })
+    await prisma.mailDraft.delete({ where: { id } })
+    const copy = await makeDraftFromHistory(sendId, actor())
+    expect(copy.status).toBe(200)
+    expect((await row(String(copy.body.id))).content).toMatchObject({ audience: null, attachments: [], subject: 'Synthetic subject' })
+    const request = { mode: 'retention', ticket: 'SYNTHETIC-180' }
+    expect(await anonymizeHistory(sendId, request, actor())).toMatchObject({ status: 409 })
+    await prisma.mailSend.update({ where: { id: sendId }, data: { finishedAt: new Date('2025-01-01') } })
+    const preview = await anonymizeHistory(sendId, request, actor())
+    expect(preview).toMatchObject({ status: 200, body: { count: 4, dryRun: true, scope: expect.stringMatching(/^[a-f0-9]{64}$/u) } })
+    expect(await anonymizeHistory(sendId, { ...request, expectedCount: 1, expectedScope: preview.body.scope }, actor())).toMatchObject({ status: 409 })
+    expect(await anonymizeHistory(sendId, { ...request, expectedCount: 4, expectedScope: preview.body.scope }, actor())).toMatchObject({ status: 200, body: { count: 4 } })
+    const rows = await prisma.mailDelivery.findMany({ where: { sendId }, select: { accountId: true, emailMask: true, anonymizedAt: true } })
+    expect(rows).toEqual(Array.from({ length: 4 }, () => ({ accountId: null, emailMask: null, anonymizedAt: expect.any(Date) })))
+    expect(await prisma.mailSend.findUniqueOrThrow({ where: { id: sendId } })).toMatchObject({ totals: before.totals, snapshot: before.snapshot, idempotencyKey: before.idempotencyKey })
+    expect(await (await post('accounts', payload, key)).json()).toMatchObject({ sendId, replayed: true })
+    expect(sendEmailMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('requires explicit proof for an old sending draft and records unknown', async () => {
+    const { reconcileLegacyDraft } = await import('@/lib/mailings/history-actions')
+    const { id } = await createDraft('notification', accountsContent())
+    await prisma.mailDraft.update({ where: { id }, data: { status: 'sending', revision: 2 } })
+    expect(await reconcileLegacyDraft(id, { ticket: 'SYNTHETIC-STOP' }, actor())).toMatchObject({ status: 400 })
+    expect(await reconcileLegacyDraft(id, { ticket: 'SYNTHETIC-STOP', verifiedStopped: true }, actor()))
+      .toMatchObject({ status: 200, body: { status: 'unknown' } })
+    expect(await row(id)).toMatchObject({ status: 'unknown', revision: 3 })
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('projects only reliable archive data and filters the history before pagination', async () => {
+    const { appendServerAudit } = await import('@/lib/server-audit')
+    const { listLegacyMailHistory, listMailHistory, mailHistoryDetail } = await import('@/lib/mailings/history')
+    const { user, request } = actor()
+    const batch = randomUUID()
+    await prisma.$transaction(async tx => {
+      await appendServerAudit(tx, request, user, {
+        action: 'broadcast.prepared', entityType: 'broadcast', entityId: batch, requestId: batch, after: { recipients: 2 },
+      })
+      await appendServerAudit(tx, request, user, {
+        action: 'broadcast.delivery_recorded', entityType: 'broadcast', entityId: batch, requestId: batch, after: { sent: 1, failed: 1 },
+      })
+      await appendServerAudit(tx, request, user, {
+        action: 'notification.delivery_completed', entityType: 'notification_batch', entityId: randomUUID(),
+        after: { title: 'Archived account card', channel: 'app', selected: 3, appDelivered: 2 },
+      })
+    })
+    const archive = await listLegacyMailHistory(new URLSearchParams({ author: admin.name }), ['marketing_email'])
+    expect(archive.rows).toEqual([expect.objectContaining({ name: null, channel: null, status: 'recorded', totals: { sent: 1, failed: 1 } })])
+    const onlyAccounts = await listLegacyMailHistory(new URLSearchParams({ q: 'Archived account card' }), ['notify'])
+    expect(onlyAccounts.rows).toEqual([expect.objectContaining({ name: 'Archived account card', totals: { selected: 3, appDelivered: 2 } })])
+    const { sendId } = await (await post('accounts', { userIds: [clients[0]], type: 'info', channel: 'app', title: 'New history snapshot', message: 'Synthetic' })).json()
+    expect((await listMailHistory(new URLSearchParams({ q: 'New history' }), ['notify'])).rows).toEqual([expect.objectContaining({ id: sendId })])
+    expect((await listMailHistory(new URLSearchParams({ q: 'New history' }), ['marketing_email'])).rows).toEqual([])
+    expect(await mailHistoryDetail(sendId, ['marketing_email'])).toBeNull()
+    expect(await mailHistoryDetail(sendId, ['notify'])).toMatchObject({ snapshot: { content: { card: { title: 'New history snapshot' } } } })
   })
 })

@@ -95,6 +95,11 @@ export function DraftStatusBar({ draft, idPrefix }: { draft: DraftPersistence; i
                     ) : null}
                     <Button asChild size="sm" variant="outline"><LocalizedLink href={MAILINGS_PATH}>{l('Новая рассылка', 'New mailing', 'Jauna izsūtne')}</LocalizedLink></Button>
                     <Button asChild size="sm" variant="ghost"><LocalizedLink href={`${MAILINGS_PATH}/drafts`}>{l('К черновикам', 'To drafts', 'Uz melnrakstiem')}</LocalizedLink></Button>
+                    {state.status === 'sending' && state.id && (
+                        <Button asChild size="sm" variant="ghost"><LocalizedLink href={`${MAILINGS_PATH}/history?legacyDraft=${encodeURIComponent(state.id)}`}>
+                            {l('К сверке', 'Open reconciliation', 'Atvērt saskaņošanu')}
+                        </LocalizedLink></Button>
+                    )}
                     <SaveAsTemplate draft={draft} />
                 </div>
                 {copyError && <p role="alert" className="text-xs text-destructive">{copyError}</p>}

@@ -44,9 +44,16 @@ function filesUnder(dir: string): string[] {
 describe('marketing email goes through the suppression check', () => {
   it.each(MARKETING_SENDERS)('%s uses sendMarketingEmail and never the raw sendEmail', (file) => {
     const source = read(file)
-    expect(source).toMatch(/sendMarketingEmail\(/u)
+    expect(source).toMatch(/(?:sendMarketingEmail|sendMarketingCampaignOnce)\(/u)
     expect(source).not.toMatch(/from '@\/lib\/mailer'/u)
     expect(source).not.toMatch(/\bsendEmail\(/u)
+  })
+
+  it('only the suppression gate can make a single manual campaign submission', () => {
+    const callers = [...filesUnder('app'), ...filesUnder('lib')]
+      .filter(file => /\bsendCampaignEmailOnce\(/u.test(read(file)))
+      .map(file => file.split(path.sep).join('/')).sort()
+    expect(callers).toEqual(['lib/mailer.ts', 'lib/marketing-suppression.ts'])
   })
 
   it('every sendEmail call site in app/ and lib/ is either the guard itself or a known service sender', () => {

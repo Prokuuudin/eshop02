@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCampaignKey } from './campaign-key';
 import { reportAdminError } from '@/lib/admin-ui-errors';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import {
@@ -45,6 +46,7 @@ export type AccountSendResult = {
     selected?: number;
     ineligibleSkipped?: number;
     appDelivered?: number;
+    emailsUnknown?: number;
     emailsPlanned?: number;
     emailsSent?: number;
     emailsFailed?: number;
@@ -91,8 +93,8 @@ function useAccountSendState({ type, draft, initialFilter, active, initial, draf
     // Refreshed after a send: consents and opt-outs may have changed meanwhile.
     const [version, setVersion] = useState(0);
     const [sending, setSending] = useState(false);
-    // This API has no idempotency key: a ref stops a second click that lands before the re-render.
     const sendingRef = useRef(false);
+    const campaignKey = useCampaignKey();
     const [result, setResult] = useState<AccountSendResult | null>(null);
     // A refusal is shown while the content it was about is unchanged.
     const [sendError, setSendError] = useState<{ hint: MailHint; key: string } | null>(null);
@@ -240,14 +242,15 @@ function useAccountSendState({ type, draft, initialFilter, active, initial, draf
                 setSendError({ key: inputKey, hint: ref.hint });
                 return;
             }
+            const body = JSON.stringify(ref ? { draftId: ref.draftId, draftRevision: ref.draftRevision } : accountSendBody({
+                userIds: [...selectedIds].sort(), type, channel, subject: draft.subject, doc: draft.docForSend, card, attachments,
+            }));
             let res: Response;
             try {
                 res = await fetch('/api/admin/notifications/send', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(ref ? { draftId: ref.draftId, draftRevision: ref.draftRevision } : accountSendBody({
-                        userIds: [...selectedIds], type, channel, subject: draft.subject, doc: draft.docForSend, card, attachments,
-                    })),
+                    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': campaignKey(body) },
+                    body,
                 });
             } catch (error) {
                 if (draftSend) await draftSend.settle('network');

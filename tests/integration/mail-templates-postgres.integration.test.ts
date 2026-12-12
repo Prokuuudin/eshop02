@@ -21,7 +21,7 @@ const { sendEmailMock, auth } = vi.hoisted(() => ({
   sendEmailMock: vi.fn(),
   auth: { user: null as Record<string, unknown> | null },
 }))
-vi.mock('@/lib/mailer', async (importOriginal) => ({ ...await importOriginal<typeof import('@/lib/mailer')>(), sendEmail: sendEmailMock }))
+vi.mock('@/lib/mailer', async (importOriginal) => ({ ...await importOriginal<typeof import('@/lib/mailer')>(), sendCampaignEmailOnce: sendEmailMock }))
 vi.mock('@/lib/server-auth', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/server-auth')>(),
   requireAdmin: vi.fn(async () => auth.user ?? NextResponse.json({ error: 'unauthorized' }, { status: 401 })),
@@ -53,7 +53,7 @@ suite('mail templates on isolated PostgreSQL', () => {
   const assets: string[] = []
 
   const req = (url: string, method: string, body?: unknown) =>
-    new NextRequest(`http://localhost${url}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }) })
+    new NextRequest(`http://localhost${url}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { 'content-type': 'application/json', 'idempotency-key': randomUUID() } }) })
   const ctx = (id: string) => ({ params: Promise.resolve({ id }) })
   const json = async (response: Response) => ({ status: response.status, body: await response.json() as Record<string, unknown> })
   const marketingTemplate = (patch: Record<string, unknown> = {}) => ({
@@ -96,7 +96,7 @@ suite('mail templates on isolated PostgreSQL', () => {
   beforeEach(() => {
     auth.user = admin
     sendEmailMock.mockReset()
-    sendEmailMock.mockResolvedValue(undefined)
+    sendEmailMock.mockResolvedValue('smtp_accepted')
   })
 
   afterEach(async () => {

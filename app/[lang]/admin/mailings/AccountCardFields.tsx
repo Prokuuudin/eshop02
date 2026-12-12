@@ -187,17 +187,19 @@ export function AccountSendResultView({ state }: { state: AccountSendState }): R
     const r = state.result;
     if (!r) return null;
     const stopped = (r.emailsStoppedAtSend?.opted_out ?? 0) + (r.emailsStoppedAtSend?.no_consent ?? 0);
+    const notAccepted = (r.emailsFailed ?? 0) - (r.emailsUnknown ?? 0);
     const excluded = state.sendsEmail ? reasonsText(r.emailExcluded, (reason) => emailReasonText(reason, l)) : '';
     return (
         <div role="status" className={`space-y-1 rounded-lg border px-4 py-3 ${(r.emailsFailed ?? 0) === 0 ? 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-900/20' : 'border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-900/20'}`}>
             <p className="text-sm font-medium">
                 {l(
-                    `Готово: писем отправлено ${r.emailsSent ?? 0}, карточек в кабинете ${r.appDelivered ?? 0} (выбрано ${r.selected ?? 0}).`,
-                    `Done: ${r.emailsSent ?? 0} letters sent, ${r.appDelivered ?? 0} account cards (${r.selected ?? 0} selected).`,
-                    `Gatavs: nosūtītas ${r.emailsSent ?? 0} vēstules, ${r.appDelivered ?? 0} konta kartītes (atlasīti ${r.selected ?? 0}).`
+                    `Принято SMTP: ${r.emailsSent ?? 0}. Создано карточек: ${r.appDelivered ?? 0} (выбрано ${r.selected ?? 0}).`,
+                    `Accepted by SMTP: ${r.emailsSent ?? 0}. Account cards created: ${r.appDelivered ?? 0} (${r.selected ?? 0} selected).`,
+                    `SMTP pieņēma: ${r.emailsSent ?? 0}. Izveidotas konta kartītes: ${r.appDelivered ?? 0} (atlasīti ${r.selected ?? 0}).`
                 )}
             </p>
-            {(r.emailsFailed ?? 0) > 0 && <p className="text-xs text-red-700 dark:text-red-300">{l(`Не доставлено писем: ${r.emailsFailed}`, `Letters not delivered: ${r.emailsFailed}`, `Nepiegādātas vēstules: ${r.emailsFailed}`)}</p>}
+            {!!r.emailsUnknown && <p>{l('Неизвестный исход SMTP', 'Unknown SMTP outcome', 'Nezināms SMTP iznākums')}: {r.emailsUnknown}</p>}
+            {notAccepted > 0 && <p className="text-xs text-red-700 dark:text-red-300">{l(`Не принято SMTP: ${notAccepted}`, `Not accepted by SMTP: ${notAccepted}`, `SMTP nepieņēma: ${notAccepted}`)}</p>}
             {(r.emailsSharedAddress ?? 0) > 0 && <p className="text-xs text-muted-foreground">{l(`Общий адрес у нескольких аккаунтов — одно письмо: ${r.emailsSharedAddress}`, `Accounts sharing an address — one letter: ${r.emailsSharedAddress}`, `Konti ar kopīgu adresi — viena vēstule: ${r.emailsSharedAddress}`)}</p>}
             {excluded && <p className="text-xs text-muted-foreground">{l('Без письма', 'No letter', 'Bez vēstules')}: {excluded}</p>}
             {stopped > 0 && (

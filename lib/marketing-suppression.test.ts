@@ -9,12 +9,13 @@ const h = vi.hoisted(() => ({
   users: new Map<string, TestUser>(),
   failReads: false,
   sendEmail: vi.fn(),
+  sendCampaignEmailOnce: vi.fn(),
   audit: vi.fn(),
 }))
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/observability', () => ({ logOperationalEvent: vi.fn(), logApiError: vi.fn() }))
-vi.mock('@/lib/mailer', () => ({ sendEmail: h.sendEmail }))
+vi.mock('@/lib/mailer', () => ({ sendEmail: h.sendEmail, sendCampaignEmailOnce: h.sendCampaignEmailOnce }))
 vi.mock('@/lib/server-audit', () => ({ appendServerAudit: h.audit }))
 vi.mock('@/lib/prisma', () => {
   type Where = { key: string | { in: string[] } }
@@ -72,6 +73,7 @@ import {
   isMarketingSuppressed,
   marketingSuppressionKey,
   removeMarketingSuppression,
+  sendMarketingCampaignOnce,
   sendMarketingEmail,
   suppressedUserIds,
   newsletterSubscriberUserIds,
@@ -95,6 +97,8 @@ beforeEach(() => {
   h.failReads = false
   h.sendEmail.mockReset()
   h.sendEmail.mockResolvedValue(undefined)
+  h.sendCampaignEmailOnce.mockReset()
+  h.sendCampaignEmailOnce.mockResolvedValue('smtp_accepted')
 })
 
 describe('suppression list keyed by normalized email', () => {
@@ -188,6 +192,31 @@ describe('sendMarketingEmail — the check runs right before SMTP', () => {
   it('passes options (List-Unsubscribe, attachments) through unchanged', async () => {
     await sendMarketingEmail('c@x.lv', 'S', 'H', { category: 'broadcast' }, { listUnsubscribeUrl: 'https://shop.test/u' })
     expect(h.sendEmail).toHaveBeenCalledWith('c@x.lv', 'S', 'H', { listUnsubscribeUrl: 'https://shop.test/u' })
+  })
+})
+
+describe('sendMarketingCampaignOnce — ownership is confirmed right before the one SMTP call', () => {
+  it('checks ownership after the suppression gate and before the transport', async () => {
+    const order: string[] = []
+    h.sendCampaignEmailOnce.mockImplementationOnce(async () => { order.push('smtp'); return 'smtp_accepted' })
+    const outcome = await sendMarketingCampaignOnce('c@x.lv', 'S', 'H', { category: 'broadcast' }, { correlationId: 'c1' },
+      async () => { order.push('check') })
+    expect(outcome).toBe('smtp_accepted')
+    expect(order).toEqual(['check', 'smtp'])
+  })
+
+  it('does not call the transport when ownership is lost', async () => {
+    await expect(sendMarketingCampaignOnce('c@x.lv', 'S', 'H', { category: 'broadcast' }, { correlationId: 'c2' },
+      async () => { throw new Error('mail_send_ownership_lost') })).rejects.toThrow('mail_send_ownership_lost')
+    expect(h.sendCampaignEmailOnce).not.toHaveBeenCalled()
+  })
+
+  it('an excluded recipient needs no ownership check and gets no SMTP call', async () => {
+    await addMarketingSuppression(db, { email: 'gone@x.lv', source: 'admin' })
+    const check = vi.fn(async () => undefined)
+    expect(await sendMarketingCampaignOnce('gone@x.lv', 'S', 'H', { category: 'broadcast' }, { correlationId: 'c3' }, check)).toBe('suppressed')
+    expect(check).not.toHaveBeenCalled()
+    expect(h.sendCampaignEmailOnce).not.toHaveBeenCalled()
   })
 })
 

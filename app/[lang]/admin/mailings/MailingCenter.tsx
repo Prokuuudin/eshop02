@@ -10,7 +10,7 @@ import { ServiceNotificationComposer } from './ServiceNotificationComposer';
 import { MailingsTabs } from './MailingsTabs';
 import { DraftStatusBar, copyDraftName } from './DraftStatusBar';
 import { useDraftPersistence, useLateBridge } from './useDraftPersistence';
-import { marketingDraftContent, type DraftSeed, type OpenedDraft } from './draft-model';
+import { copyAudienceHint, marketingDraftContent, type DraftSeed, type OpenedDraft } from './draft-model';
 import { MailingsHelp } from './MailingsHelp';
 
 function MarketingScenario({ start, canMarketingEmail, canNotify, opened, seed, active, onDraft }: {
@@ -63,12 +63,13 @@ function MarketingScenario({ start, canMarketingEmail, canNotify, opened, seed, 
  * Offers only the scenarios and audiences the server allowed (page.tsx); the APIs behind them keep
  * their own permission checks, and the audience decides which one is called.
  */
-export default function MailingCenter({ canMarketingEmail, canNotify, start, opened, seed, draftMissing, templateMissing }: {
+export default function MailingCenter({ canMarketingEmail, canNotify, start, opened, seed, copied, draftMissing, templateMissing }: {
     canMarketingEmail: boolean
     canNotify: boolean
     start: MailingStart
     /** The draft named by `?draft=<id>`, if the caller may hold it (stage 4b). */
     opened: OpenedDraft | null
+    copied: boolean
     /** `?draft=<id>` named a draft that does not exist or is not the caller's. */
     draftMissing: boolean
     /** `?template=<id>` (stage 4c): the template's content as a new mailing. */
@@ -120,6 +121,11 @@ export default function MailingCenter({ canMarketingEmail, canNotify, start, ope
                 </p>
             </div>
 
+            {copied && opened && (
+                <p role="status" className="rounded-md border border-border bg-muted/40 p-3 text-sm">
+                    {copyAudienceHint(!!opened.content.audience, l)}
+                </p>
+            )}
             {draftMissing && (
                 <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
                     {l('Черновик не найден: он удалён или у вас нет к нему доступа. Открыта новая рассылка.', 'The draft was not found: it was deleted or you have no access to it. A new mailing is open.', 'Melnraksts nav atrasts: tas ir dzēsts vai jums nav piekļuves. Atvērta jauna izsūtne.')}

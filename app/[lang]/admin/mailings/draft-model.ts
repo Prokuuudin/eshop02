@@ -156,24 +156,36 @@ export function draftStatusHint(status: string, l: Translate, stale = false): st
     switch (status) {
         case 'sending': return stale
             ? l(
-                'Отправка началась давно и до сих пор не подтвердила завершение: она может ещё идти, а может быть прервана. Часть сообщений могла уйти. Этот черновик повторно не отправляется и автоматического повтора нет. Прежде чем отправлять копию (получатели в ней не сохраняются), убедитесь, что клиенты не получили сообщение.',
-                'The send started long ago and has not confirmed that it finished: it may still be running or may have been interrupted. Some messages may have gone out. This draft is not sent again and there is no automatic retry. Before sending a copy (it keeps no recipients), make sure the clients did not get the message.',
-                'Sūtīšana sākās sen un joprojām nav apstiprinājusi pabeigšanu: tā var vēl notikt vai būt pārtraukta. Daļa ziņu varēja tikt nosūtīta. Šis melnraksts atkārtoti netiek sūtīts, un automātiskas atkārtošanas nav. Pirms sūtāt kopiju (tajā saņēmēji netiek saglabāti), pārliecinieties, ka klienti ziņu nav saņēmuši.'
+                'Отправка может ещё идти. Часть сообщений могла уйти. Проверьте историю. Если по ней непонятно, завершилась ли отправка, обратитесь к ответственному администратору.',
+                'Sending may still be in progress. Some messages may have gone out. Check history. If you cannot tell whether it finished, ask the administrator responsible for mailings.',
+                'Sūtīšana vēl var turpināties. Daļa ziņu varēja tikt nosūtīta. Pārbaudiet vēsturi. Ja nav skaidrs, vai sūtīšana pabeigta, sazinieties ar atbildīgo administratoru.'
             )
             : l('Рассылка отправляется. Изменить её нельзя.', 'The mailing is being sent. It cannot be changed.', 'Izsūtne tiek sūtīta. To nevar mainīt.');
-        case 'sent': return l('Рассылка отправлена. Её можно только посмотреть, скопировать или удалить.', 'The mailing has been sent. It can only be viewed, copied or deleted.', 'Izsūtne ir nosūtīta. To var tikai apskatīt, kopēt vai dzēst.');
+        case 'sent': return l('Отправка завершена. Итог по письмам и личному кабинету доступен в истории.', 'Sending is complete. See email and customer account results in history.', 'Sūtīšana pabeigta. Vēstuļu un klientu kontu rezultātus skatiet vēsturē.');
         case 'partial': return l(
-            'Часть получателей не получила сообщение (или результат по ним неизвестен). Автоматического повтора нет. Для повтора создайте копию и выберите получателей заново.',
-            'Some recipients did not get the message (or their result is unknown). There is no automatic retry. To retry, make a copy and choose the recipients again.',
-            'Daļa saņēmēju ziņu nesaņēma (vai rezultāts nav zināms). Automātiskas atkārtošanas nav. Lai atkārtotu, izveidojiet kopiju un izvēlieties saņēmējus no jauna.'
+            'Отправлена только часть сообщений. Проверьте в истории, какие сообщения точно не ушли.',
+            'Only some messages went out. Check history for messages that definitely were not sent.',
+            'Nosūtīta tikai daļa ziņu. Pārbaudiet vēsturē, kuras ziņas noteikti netika nosūtītas.'
         );
         case 'unknown': return l(
-            'Почтовый сервер не подтвердил доставку: сообщения могли уйти, а могли и нет. Автоматического повтора нет. Для повтора создайте копию и выберите получателей заново.',
-            'The mail server did not confirm delivery: the messages may or may not have gone out. There is no automatic retry. To retry, make a copy and choose the recipients again.',
-            'Pasta serveris neapstiprināja piegādi: ziņas varēja tikt vai netikt nosūtītas. Automātiskas atkārtošanas nav. Lai atkārtotu, izveidojiet kopiju un izvēlieties saņēmējus no jauna.'
+            'Часть писем могла уйти. Найдите рассылку в истории и проверьте результаты перед любым повтором.',
+            'Some emails may have gone out. Find this mailing in history and check the results before sending anything again.',
+            'Daļa vēstuļu varēja tikt nosūtīta. Atrodiet izsūtni vēsturē un pārbaudiet rezultātus pirms atkārtotas sūtīšanas.'
         );
         default: return '';
     }
+}
+
+export function copyAudienceHint(hasAudience: boolean, l: Translate): string {
+    return hasAudience ? l(
+        'Аудитория перенесена в копию. Перед отправкой проверьте получателей и каналы.',
+        'The audience was copied. Review the recipients and channels before sending.',
+        'Auditorija ir pārnesta uz kopiju. Pirms sūtīšanas pārbaudiet saņēmējus un kanālus.',
+    ) : l(
+        'В копии нет получателей. Выберите аудиторию и проверьте каналы перед отправкой.',
+        'This copy has no recipients. Choose an audience and review the channels before sending.',
+        'Kopijā nav saņēmēju. Pirms sūtīšanas izvēlieties auditoriju un pārbaudiet kanālus.',
+    );
 }
 
 /**

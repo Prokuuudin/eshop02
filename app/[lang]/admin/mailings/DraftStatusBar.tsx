@@ -9,9 +9,10 @@ import { useAdminLocale } from '@/lib/use-admin-locale';
 import { SAVED_MAIL_LIMITS } from '@/lib/mailings/saved-mail';
 import { mailErrorMessage } from './editor/mail-editor-model';
 import { MAILINGS_PATH } from './mailing-model';
-import { copyDraftName, draftStatusHint, draftStatusLabel, sendingLooksStale } from './draft-model';
+import { copyAudienceHint, copyDraftName, draftStatusHint, draftStatusLabel, sendingLooksStale } from './draft-model';
 import { SaveAsTemplate } from './SaveAsTemplate';
 import { SendTestEmail } from './SendTestEmail';
+import { MailingHistoryLink } from './SendFeedback';
 import type { DraftPersistence } from './useDraftPersistence';
 
 export { copyDraftName } from './draft-model';
@@ -46,6 +47,7 @@ export function DraftStatusBar({ draft, idPrefix, canTest = false }: {
     const { l, locale } = useAdminLocale();
     const { state } = draft;
     const [copyError, setCopyError] = useState<string | null>(null);
+    const [copyNotice, setCopyNotice] = useState<boolean | null>(null);
     const [copying, setCopying] = useState(false);
     const time = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) : '');
     const dateTime = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' }) : '');
@@ -67,8 +69,10 @@ export function DraftStatusBar({ draft, idPrefix, canTest = false }: {
     const copy = async () => {
         setCopying(true);
         setCopyError(null);
+        setCopyNotice(null);
         const result = await draft.saveAsCopy();
         if (!result.ok) setCopyError(mailErrorMessage(result.hint, l));
+        else setCopyNotice(!!draft.content.audience);
         setCopying(false);
     };
     const duplicateAndOpen = async () => {
@@ -77,7 +81,7 @@ export function DraftStatusBar({ draft, idPrefix, canTest = false }: {
         setCopyError(null);
         const result = await duplicateDraft(state.id, copyDraftName(draft.name, l));
         if ('id' in result) {
-            window.location.assign(new URL(window.location.href).origin + window.location.pathname + `?draft=${encodeURIComponent(result.id)}`);
+            window.location.assign(new URL(window.location.href).origin + window.location.pathname + `?draft=${encodeURIComponent(result.id)}&copied=1`);
             return;
         }
         setCopyError(mailErrorMessage({ error: result.error === 'attachment_not_found' ? 'asset_not_found' : result.error }, l));
@@ -94,6 +98,7 @@ export function DraftStatusBar({ draft, idPrefix, canTest = false }: {
                 </p>
                 <p className="text-xs">{draftStatusHint(state.status ?? 'sending', l, stale)}</p>
                 <div className="flex flex-wrap gap-2">
+                    <MailingHistoryLink check={state.status !== 'sent'} />
                     {state.status !== 'sending' || stale ? (
                         <Button type="button" size="sm" variant="outline" disabled={copying} onClick={() => void duplicateAndOpen()}>
                             {l('Дублировать', 'Duplicate', 'Dublēt')}
@@ -174,6 +179,7 @@ export function DraftStatusBar({ draft, idPrefix, canTest = false }: {
                 </div>
             )}
             {copyError && <p role="alert" className="text-xs text-destructive">{copyError}</p>}
+            {copyNotice !== null && <p role="status" className="text-xs">{copyAudienceHint(copyNotice, l)}</p>}
             {state.id && state.phase !== 'conflict' && state.phase !== 'missing' && (
                 <p className="text-[11px] text-muted-foreground">
                     {l('Продолжить позже можно из вкладки «Черновики» или по адресу этой страницы.', 'Continue later from the «Drafts» tab or by this page’s address.', 'Turpināt vēlāk var no cilnes «Melnraksti» vai ar šīs lapas adresi.')}

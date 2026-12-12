@@ -30,6 +30,7 @@ export function MailContentFields({ draft, idPrefix, disabled, errorBlock, accen
 }): React.ReactElement {
     const { l } = useAdminLocale();
     const sampleVars = useSampleMailVars();
+    const example = l('Здравствуйте, {first_name} {last_name}! Ваш адрес — {email}.', 'Hello, {first_name} {last_name}! Your address is {email}.', 'Sveiki, {first_name} {last_name}! Jūsu adrese ir {email}.');
     const subjectId = `${idPrefix}-subject`;
     const preheaderId = `${idPrefix}-preheader`;
     const titleId = `${idPrefix}-content-title`;
@@ -80,6 +81,12 @@ export function MailContentFields({ draft, idPrefix, disabled, errorBlock, accen
 
             <section aria-label={l('Предпросмотр письма', 'Letter preview', 'Vēstules priekšskatījums')} className="space-y-1">
                 <p className="text-sm font-medium">{l('Предпросмотр письма', 'Letter preview', 'Vēstules priekšskatījums')}</p>
+                <div className="space-y-1 rounded-md border border-border bg-muted/30 p-3 text-xs">
+                    <p className="font-medium">{l('Как заменяются переменные', 'How variables are filled in', 'Kā tiek aizstāti mainīgie')}</p>
+                    <p>{l('В редакторе', 'In the editor', 'Redaktorā')}{' · '}<code className="break-words">{example}</code></p>
+                    <p>{l('В письме (пример)', 'In the email (example)', 'Vēstulē (piemērs)')}{' · '}{renderVars(example, sampleVars)}</p>
+                    <p className="text-muted-foreground">{l('Переменные работают в теме, строке рядом с темой и тексте письма.', 'Variables work in the subject, preview text and body.', 'Mainīgie darbojas tēmā, tekstā blakus tēmai un vēstules tekstā.')}</p>
+                </div>
                 <EmailPreview subject={renderVars(draft.subject, sampleVars)} html={previewHtml} />
             </section>
         </div>

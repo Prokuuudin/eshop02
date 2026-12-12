@@ -15,6 +15,8 @@ import { MailContentFields } from './editor/MailContentFields';
 import { errorBlockIndex, mailErrorMessage } from './editor/mail-editor-model';
 import { AccountChannelField, AccountRecipientPicker } from './AccountRecipientPicker';
 import { AccountCardFields, AccountSendResultView, AttachmentsField } from './AccountCardFields';
+import { SendErrorNotice, SendResultNotice } from './SendFeedback';
+import { needsHistoryCheck } from './send-feedback-model';
 
 const SEGMENT_CHOICES: MarketingSegmentChoice[] = ['all', ...MAILING_SEGMENTS];
 
@@ -193,7 +195,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
             {s.viaAccounts && <AttachmentsField state={a} disabled={locked} />}
 
             <div className="flex flex-wrap items-center gap-3">
-                <ConfirmActionDialog
+                {!needsHistoryCheck(shownError?.error) && <ConfirmActionDialog
                     title={l('Подтвердите рассылку', 'Confirm the mailing', 'Apstipriniet izsūtni')}
                     description={s.viaAccounts ? l(
                         `Рекламная рассылка клиентам с аккаунтом: писем ${letters}, карточек в кабинете ${a.preview?.app ?? 0}${a.attachments.length ? `, вложений ${a.attachments.length}` : ''}. Получат только клиенты с согласием на рекламу и без отписки, не больше одного письма на адрес. Это действие нельзя отменить.`,
@@ -216,7 +218,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
                                   : l(`Отправить: ${s.recipientCount}`, `Send to ${s.recipientCount}`, `Nosūtīt: ${s.recipientCount}`)}
                         </Button>
                     }
-                />
+                />}
                 {!shownError && (s.viaAccounts ? accountHint : s.validation) && (
                     <span className="text-xs text-muted-foreground">{mailErrorMessage((s.viaAccounts ? accountHint : s.validation)!, l)}</span>
                 )}
@@ -229,21 +231,11 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
                 )}
             </div>
 
-            {shownError && (
-                <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-                    {mailErrorMessage(shownError, l)}
-                </div>
-            )}
+            {shownError && <SendErrorNotice error={shownError} />}
 
             {s.viaAccounts && <AccountSendResultView state={a} />}
             {!s.viaAccounts && s.result && (
-                <div role="status" className={`rounded-lg border px-4 py-3 ${s.result.failed === 0 ? 'border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-900/20' : 'border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-900/20'}`}>
-                    <p className="text-sm font-medium">
-                        {l('Рассылка завершена:', 'Broadcast completed:', 'Izsūtne pabeigta:')}{' '}
-                        <span className="text-green-700 dark:text-green-400">{s.result.sent} {l('принято SMTP', 'accepted by SMTP', 'SMTP pieņēma')}</span>
-                        {!!s.result.unknown && <span> · {s.result.unknown} {l('с неизвестным исходом SMTP', 'with unknown SMTP outcome', 'ar nezināmu SMTP iznākumu')}</span>}
-                        {s.result.failed > (s.result.unknown ?? 0) && <span className="text-red-600 dark:text-red-400"> · {s.result.failed - (s.result.unknown ?? 0)} {l('не принято SMTP', 'not accepted by SMTP', 'SMTP nepieņēma')}</span>}
-                    </p>
+                <SendResultNotice accepted={s.result.sent} failed={s.result.failed - (s.result.unknown ?? 0)} unknown={s.result.unknown ?? 0}>
                     {((s.result.noConsent ?? 0) + (s.result.optedOut ?? 0)) > 0 && (
                         <p className="mt-1 text-xs text-muted-foreground">
                             {l(`Пропущено: нет согласия на рекламу — ${s.result.noConsent ?? 0}; отписаны — ${s.result.optedOut ?? 0}`, `Skipped: no marketing consent — ${s.result.noConsent ?? 0}; unsubscribed — ${s.result.optedOut ?? 0}`, `Izlaisti: nav piekrišanas reklāmai — ${s.result.noConsent ?? 0}; atteikušies — ${s.result.optedOut ?? 0}`)}
@@ -254,7 +246,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
                             {l(`Не отправлено выбранным адресам, которые уже недоступны для рассылки: ${s.result.notEligible}`, `Not sent to picked addresses that may no longer receive it: ${s.result.notEligible}`, `Nav nosūtīts atlasītajām adresēm, kuras vairs nav pieejamas izsūtnei: ${s.result.notEligible}`)}
                         </p>
                     )}
-                </div>
+                </SendResultNotice>
             )}
         </div>
     );

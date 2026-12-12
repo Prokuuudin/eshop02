@@ -94,9 +94,9 @@ const SECTIONS: Section[] = [
         title: { ru: 'Что означают статусы отправки', en: 'What the send statuses mean', lv: 'Ko nozīmē sūtīšanas statusi' },
         paragraphs: [
             {
-                ru: '«Черновик» — ещё не отправлялся, можно править. «Отправляется» — отправка идёт, изменить нельзя. «Отправлено» — всё доставлено почтовому серверу и в кабинеты. «Отправлено частично» — часть получателей получила сообщение, часть нет (или по ним результат неизвестен). «Результат неизвестен» — почтовый сервер не подтвердил доставку: сообщения могли уйти, а могли и нет.',
-                en: '«Draft» — not sent yet, can be edited. «Sending» — the send is running, it cannot be changed. «Sent» — everything was handed to the mail server and to the accounts. «Partly sent» — some recipients got the message, some did not (or their result is unknown). «Result unknown» — the mail server did not confirm delivery: the messages may or may not have gone out.',
-                lv: '«Melnraksts» — vēl nav sūtīts, var labot. «Tiek sūtīts» — sūtīšana notiek, mainīt nevar. «Nosūtīts» — viss nodots pasta serverim un kontos. «Nosūtīts daļēji» — daļa saņēmēju ziņu saņēma, daļa ne (vai rezultāts nav zināms). «Rezultāts nav zināms» — pasta serveris neapstiprināja piegādi: ziņas varēja tikt vai netikt nosūtītas.',
+                ru: '«Черновик» можно редактировать. «Отправляется» означает, что рассылка ещё идёт. После завершения история отдельно показывает принятые почтовой службой письма и уведомления, размещённые в личном кабинете. Статус получения и прочтения письма неизвестен. При частичном или неизвестном результате сначала проверьте историю.',
+                en: 'You can edit a draft. «Sending» means the mailing is still in progress. After it finishes, history shows emails accepted by the mail service and notifications posted to customer accounts separately. Receipt and reading are unconfirmed. For a partial or unknown outcome, check history first.',
+                lv: 'Melnrakstu var rediģēt. «Tiek sūtīts» nozīmē, ka sūtīšana turpinās. Pēc pabeigšanas vēsturē atsevišķi redzamas pasta pakalpojuma pieņemtās vēstules un klientu kontos ievietotie paziņojumi. Vēstuļu saņemšana un izlasīšana nav apstiprināta. Ja iznākums ir daļējs vai nezināms, vispirms pārbaudiet vēsturi.',
             },
             {
                 ru: 'Если отправка долго не подтверждает завершение, она показана как «Отправка не подтверждена»: она может ещё идти или быть прервана. Такой черновик повторно не отправляется и сам в черновик не возвращается. Если никому ничего не ушло (например, у всех отозвано согласие), рассылка остаётся черновиком — её можно исправить и отправить.',
@@ -110,9 +110,9 @@ const SECTIONS: Section[] = [
         title: { ru: 'Почему рассылку с неизвестным результатом нельзя повторить автоматически', en: 'Why a mailing with an unknown result is not repeated automatically', lv: 'Kāpēc izsūtni ar nezināmu rezultātu nevar automātiski atkārtot' },
         paragraphs: [
             {
-                ru: 'При неизвестном результате часть клиентов, возможно, уже получила письмо. Автоматический повтор отправил бы им его второй раз — это раздражает клиентов, а для рекламы может нарушить их согласие. Поэтому повтор — только вручную: создайте копию (получатели в ней не сохраняются), убедитесь, кто действительно не получил сообщение, выберите только их и отправьте.',
-                en: 'With an unknown result some clients may already have the letter. An automatic retry would send it to them a second time — it annoys clients and, for advertising, may go against their consent. So a retry is manual only: make a copy (it keeps no recipients), make sure who really did not get the message, choose only them and send.',
-                lv: 'Ja rezultāts nav zināms, daļa klientu, iespējams, vēstuli jau saņēma. Automātiska atkārtošana to nosūtītu otrreiz — tas kaitina klientus, un reklāmai var būt pretrunā ar viņu piekrišanu. Tāpēc atkārtošana ir tikai manuāla: izveidojiet kopiju (tajā saņēmēji netiek saglabāti), pārliecinieties, kas tiešām ziņu nesaņēma, izvēlieties tikai viņus un nosūtiet.',
+                ru: 'Если исход неизвестен, часть писем могла уйти. Нажмите «Проверить в истории» и найдите рассылку. До выяснения результата не отправляйте её снова. Если история не даёт ясного ответа, обратитесь к ответственному администратору.',
+                en: 'If the outcome is unknown, some emails may have gone out. Select «Check in history» and find the mailing. Wait for a clear outcome before sending again. If history does not give a clear answer, ask the administrator responsible for mailings.',
+                lv: 'Ja iznākums nav zināms, daļa vēstuļu varēja tikt nosūtīta. Izvēlieties «Pārbaudīt vēsturē» un atrodiet izsūtni. Pirms atkārtotas sūtīšanas noskaidrojiet iznākumu. Ja vēsturē nav skaidras atbildes, sazinieties ar atbildīgo administratoru.',
             },
         ],
     },

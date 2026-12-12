@@ -19,6 +19,9 @@ import {
 } from '@/lib/mailings/document'
 import { htmlByteLength, renderMailDocument } from '@/lib/mailings/render-document'
 import { mailImageSrc, verifyMailImages } from '@/lib/mailings/document-assets'
+import { beginDraftSend, finishDraftSend, loadDraftForSend, readDraftRef } from '@/lib/mailings/draft-send'
+import { broadcastBodyFromDraft, type DeliveryTally } from '@/lib/mailings/draft-send-model'
+import type { MailDraftContent } from '@/lib/mailings/saved-mail'
 
 export const runtime = 'nodejs'
 
@@ -69,7 +72,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   if (actor instanceof NextResponse) return actor
 
   try {
-    const body = (await request.json()) as {
+    type Body = {
       recipients?: Recipient[]
       audience?: { segment?: CustomerSegment; list?: BroadcastList; emails?: unknown }
       subject?: string
@@ -77,6 +80,20 @@ export async function POST(request: NextRequest): Promise<Response> {
       banner?: unknown
       /** MailDocument v1 (stage 3). Replaces `body` + `banner`, which stay accepted. */
       content?: unknown
+    }
+    const raw = (await request.json()) as Body
+    // Stage 4b: `draftId` + `draftRevision` send the saved draft at that revision; the request is
+    // then built from the draft (never from the form) and runs every check below. Without them the
+    // request is handled as before.
+    const draftRef = readDraftRef(raw)
+    if (draftRef === 'invalid') return NextResponse.json({ error: 'invalid_draft' }, { status: 400 })
+    let body: Body = raw
+    let draftContent: MailDraftContent | null = null
+    if (draftRef) {
+      const loaded = await loadDraftForSend(draftRef, actor, 'broadcast')
+      if (!loaded.ok) return NextResponse.json(loaded.body, { status: loaded.status })
+      draftContent = loaded.content
+      body = broadcastBodyFromDraft(loaded.content) as Body
     }
     const batchId = invitationBatchId(request, actor.id, 'broadcast')
     if (!batchId) return NextResponse.json({ error: 'invalid_idempotency_key' }, { status: 400 })
@@ -197,6 +214,18 @@ export async function POST(request: NextRequest): Promise<Response> {
     // Audit the send before SMTP (counts only — no addresses, subject or body).
     // A technical retry with the same Idempotency-Key replays the recorded
     // outcome; it only sends again when nothing was delivered.
+    // Every check passed: a draft moves to `sending` only now, at the confirmed revision (Д4).
+    let draftSending: number | null = null
+    if (draftRef && draftContent) {
+      const begun = await beginDraftSend(draftRef, draftContent, 'broadcast', { user: actor, request })
+      if (!begun.ok) return NextResponse.json(begun.body, { status: begun.status })
+      draftSending = begun.revision
+    }
+    const tally: DeliveryTally = { delivered: 0, failed: 0, interrupted: false }
+    const finishDraft = async (counters: Record<string, unknown>) => (draftRef && draftSending !== null
+      ? { id: draftRef.id, ...await finishDraftSend(draftRef.id, draftSending, tally, { route: 'broadcast', ...counters }, { user: actor, request }) }
+      : null)
+
     const target = { entityType: 'broadcast', entityId: batchId }
     const claim = await prepareAuditedDelivery({
       request, actor, batchId, actions: BROADCAST_EVENTS, target,
@@ -237,55 +266,75 @@ export async function POST(request: NextRequest): Promise<Response> {
           },
       retryable: (result) => (result as BroadcastResult | null)?.sent === 0,
     })
-    if (claim.kind === 'in_progress') return NextResponse.json({ error: 'in_progress' }, { status: 409 })
+    // This request delivered nothing in both cases: a draft returns to `draft` (Д2).
+    if (claim.kind === 'in_progress') {
+      const draft = await finishDraft({ claim: 'in_progress' })
+      return NextResponse.json({ error: 'in_progress', ...(draft ? { draft } : {}) }, { status: 409 })
+    }
     if (claim.kind === 'replay') {
       const result = claim.result as BroadcastResult
-      return NextResponse.json({ ok: true, sent: result.sent, failed: result.failed, skipped: result.skipped, optedOut: result.optedOut ?? 0, noConsent: result.noConsent ?? 0, failedEmails: [], replayed: true })
+      const draft = await finishDraft({ claim: 'replay' })
+      return NextResponse.json({ ok: true, sent: result.sent, failed: result.failed, skipped: result.skipped, optedOut: result.optedOut ?? 0, noConsent: result.noConsent ?? 0, failedEmails: [], replayed: true, ...(draft ? { draft } : {}) })
     }
 
-    for (const recipient of recipients) {
-      if (optedOut.has(recipient.email.toLowerCase())) {
-        skipped++
-        optedOutSkipped++
-        continue
-      }
-      if (!consented.has(recipient.email.trim().toLowerCase())) {
-        skipped++
-        noConsentSkipped++
-        continue
-      }
-
-      const { unsubUrl, subject: personalSubject, letter } = letterFor(recipient)
-
-      try {
-        // Re-checked right before SMTP: a block set while this broadcast runs still applies.
-        const delivery = await sendMarketingEmail(
-          recipient.email, personalSubject, letter.html, { category: 'broadcast', consent: 'user_or_newsletter' },
-          { listUnsubscribeUrl: unsubUrl, text: letter.text },
-        )
-        if (delivery === 'suppressed') {
+    // Set once SMTP was called for a recipient: an error after that leaves the result uncertain (Д3).
+    let deliveryBegan = false
+    try {
+      for (const recipient of recipients) {
+        if (optedOut.has(recipient.email.toLowerCase())) {
           skipped++
           optedOutSkipped++
           continue
         }
-        if (delivery === 'no_consent') {
+        if (!consented.has(recipient.email.trim().toLowerCase())) {
           skipped++
           noConsentSkipped++
           continue
         }
-        sent++
-      } catch {
-        failed++
-        if (failedEmails.length < 10) failedEmails.push(recipient.email)
+
+        const { unsubUrl, subject: personalSubject, letter } = letterFor(recipient)
+
+        try {
+          deliveryBegan = true
+          // Re-checked right before SMTP: a block set while this broadcast runs still applies.
+          const delivery = await sendMarketingEmail(
+            recipient.email, personalSubject, letter.html, { category: 'broadcast', consent: 'user_or_newsletter' },
+            { listUnsubscribeUrl: unsubUrl, text: letter.text },
+          )
+          if (delivery === 'suppressed') {
+            skipped++
+            optedOutSkipped++
+            continue
+          }
+          if (delivery === 'no_consent') {
+            skipped++
+            noConsentSkipped++
+            continue
+          }
+          sent++
+        } catch {
+          failed++
+          if (failedEmails.length < 10) failedEmails.push(recipient.email)
+        }
       }
+    } catch (error) {
+      if (draftRef && draftSending !== null) {
+        Object.assign(tally, { delivered: sent, failed, interrupted: deliveryBegan })
+        const draft = await finishDraft({ sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped }).catch(() => null)
+        logApiError('[broadcast] draft send interrupted', error)
+        return NextResponse.json({ error: 'internal_error', ...(draft ? { draft } : {}) }, { status: 500 })
+      }
+      throw error
     }
 
+    Object.assign(tally, { delivered: sent, failed })
+    const draft = await finishDraft({ sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped, ...(pickedEmails ? { notEligible } : {}) })
     await recordAuditedDelivery({
       request, actor, batchId, actions: BROADCAST_EVENTS, target,
       result: { channel: 'email', sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped } satisfies BroadcastResult,
     })
 
-    return NextResponse.json({ ok: true, sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped, failedEmails, ...(pickedEmails ? { notEligible } : {}) })
+    return NextResponse.json({ ok: true, sent, failed, skipped, optedOut: optedOutSkipped, noConsent: noConsentSkipped, failedEmails, ...(pickedEmails ? { notEligible } : {}), ...(draft ? { draft } : {}) })
   } catch (err) {
     logApiError("[broadcast]", err)
     return NextResponse.json({ error: 'internal_error' }, { status: 500 })

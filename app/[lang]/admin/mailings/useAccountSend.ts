@@ -9,6 +9,7 @@ import {
 } from '@/lib/notification-eligibility';
 import type { MailHint } from './editor/mail-editor-model';
 import type { MailDraft } from './editor/useMailDraft';
+import type { DraftSendBridge } from './useDraftPersistence';
 import type { NotificationFilter } from './mailing-model';
 import {
     ACCOUNT_MAX_RECIPIENTS, MAX_ATTACHMENTS, accountSendBody, cardFromLetter, cardHasContent, channelCreatesCard,
@@ -65,9 +66,13 @@ type AccountSendOptions = {
     initialFilter: NotificationFilter
     /** Whether this path is in use: nothing is loaded while it is not (e.g. a broadcast audience). */
     active: boolean
+    /** The recipients, channel, card and attachments of an opened saved draft (stage 4b). */
+    initial?: { selectedIds: string[]; channel: NotificationChannelChoice; card: AccountCard; attachments: UploadedAttachment[] }
+    /** Sends the saved draft instead of the form's fields (stage 4b). */
+    draftSend?: DraftSendBridge
 };
 
-function useAccountSendState({ type, draft, initialFilter, active }: AccountSendOptions) {
+function useAccountSendState({ type, draft, initialFilter, active, initial, draftSend }: AccountSendOptions) {
     const { l } = useAdminLocale();
     const [users, setUsers] = useState<AccountUser[]>([]);
     const [usersLoading, setUsersLoading] = useState(true);
@@ -75,10 +80,10 @@ function useAccountSendState({ type, draft, initialFilter, active }: AccountSend
     const [filter, setFilterState] = useState<NotificationFilter>(initialFilter);
     const [page, setPage] = useState(0);
     const [total, setTotal] = useState(0);
-    const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-    const [channel, setChannelState] = useState<NotificationChannelChoice>('both');
-    const [card, setCardState] = useState<AccountCard>(emptyAccountCard);
-    const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
+    const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set(initial?.selectedIds ?? []));
+    const [channel, setChannelState] = useState<NotificationChannelChoice>(initial?.channel ?? 'both');
+    const [card, setCardState] = useState<AccountCard>(() => initial?.card ?? emptyAccountCard());
+    const [attachments, setAttachments] = useState<UploadedAttachment[]>(initial?.attachments ?? []);
     const [uploading, setUploading] = useState(false);
     const [uploadError, setUploadError] = useState('');
     const [preview, setPreview] = useState<AccountPreview | null>(null);
@@ -229,14 +234,27 @@ function useAccountSendState({ type, draft, initialFilter, active }: AccountSend
         setResult(null);
         setSendError(null);
         try {
-            const res = await fetch('/api/admin/notifications/send', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(accountSendBody({
-                    userIds: [...selectedIds], type, channel, subject: draft.subject, doc: draft.docForSend, card, attachments,
-                })),
-            });
+            // With a draft, the form is saved first and the route sends that saved revision.
+            const ref = draftSend ? await draftSend.prepare() : null;
+            if (ref && !ref.ok) {
+                setSendError({ key: inputKey, hint: ref.hint });
+                return;
+            }
+            let res: Response;
+            try {
+                res = await fetch('/api/admin/notifications/send', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(ref ? { draftId: ref.draftId, draftRevision: ref.draftRevision } : accountSendBody({
+                        userIds: [...selectedIds], type, channel, subject: draft.subject, doc: draft.docForSend, card, attachments,
+                    })),
+                });
+            } catch (error) {
+                if (draftSend) await draftSend.settle('network');
+                throw error;
+            }
             const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+            if (draftSend) await draftSend.settle({ status: res.status, data });
             if (!res.ok) {
                 setSendError({ key: inputKey, hint: {
                     error: typeof data.error === 'string' ? data.error : 'server_error',

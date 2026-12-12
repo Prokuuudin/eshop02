@@ -319,6 +319,15 @@ export function mailErrorMessage(error: { error?: string; path?: string; reason?
         case 'forbidden':
         case 'unauthorized': return l('Нет прав на эту отправку.', 'You have no permission for this send.', 'Jums nav tiesību uz šo sūtīšanu.');
         case 'in_progress': return l('Эта рассылка уже выполняется.', 'This mailing is already being sent.', 'Šī izsūtne jau tiek sūtīta.');
+        // Drafts (stage 4b): saving the form and sending the saved draft.
+        case 'draft_conflict': return l('Черновик уже изменён в другой вкладке или другим администратором. Ничего не отправлено: выберите вариант в строке черновика.', 'The draft was already changed in another tab or by another administrator. Nothing was sent: choose an option in the draft line.', 'Melnraksts jau ir mainīts citā cilnē vai cita administratora. Nekas nav nosūtīts: izvēlieties iespēju melnraksta rindā.');
+        case 'draft_not_editable': return l('Эта рассылка уже отправляется или отправлена. Повторно она не отправляется.', 'This mailing is already being sent or was sent. It is not sent again.', 'Šī izsūtne jau tiek sūtīta vai ir nosūtīta. Atkārtoti tā netiek sūtīta.');
+        case 'draft_not_found': return l('Черновик удалён или недоступен. Ничего не отправлено.', 'The draft was deleted or is not available. Nothing was sent.', 'Melnraksts ir dzēsts vai nav pieejams. Nekas nav nosūtīts.');
+        case 'draft_not_saved': return l('Черновик не сохранён, поэтому не отправлен. Сохраните его и повторите.', 'The draft is not saved, so it was not sent. Save it and try again.', 'Melnraksts nav saglabāts, tāpēc nav nosūtīts. Saglabājiet to un mēģiniet vēlreiz.');
+        case 'invalid_draft':
+        case 'draft_route_mismatch': return l('Черновик не подходит для этой отправки. Откройте его заново.', 'The draft does not fit this send. Open it again.', 'Melnraksts neder šai sūtīšanai. Atveriet to vēlreiz.');
+        case 'invalid_content': return l(`Черновик не сохранён: проверьте содержимое${where}.`, `The draft is not saved: check the content${where}.`, `Melnraksts nav saglabāts: pārbaudiet saturu${where}.`);
+        case 'content_too_large': return l('Черновик слишком большой для сохранения. Сократите текст или число получателей.', 'The draft is too large to save. Shorten the text or the recipient list.', 'Melnraksts ir pārāk liels saglabāšanai. Saīsiniet tekstu vai saņēmēju sarakstu.');
         // The request may have been processed: part of the letters may already be sent.
         case 'network':
         case 'internal_error': return l(

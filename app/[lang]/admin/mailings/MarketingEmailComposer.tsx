@@ -13,7 +13,6 @@ import { MAILING_SEGMENTS, PROMO_FILTERS, marketingAudiences, type MarketingAudi
 import type { MarketingEmailComposerState } from './useMarketingEmailComposer';
 import { MailContentFields } from './editor/MailContentFields';
 import { errorBlockIndex, mailErrorMessage } from './editor/mail-editor-model';
-import { useUnsavedChangesWarning } from './editor/useUnsavedChangesWarning';
 import { AccountChannelField, AccountRecipientPicker } from './AccountRecipientPicker';
 import { AccountCardFields, AccountSendResultView, AttachmentsField } from './AccountCardFields';
 
@@ -24,20 +23,17 @@ const SEGMENT_CHOICES: MarketingSegmentChoice[] = ['all', ...MAILING_SEGMENTS];
  * clients with an account (email and/or the account, attachments). The audience decides the
  * mechanism; every recipient needs a marketing basis either way.
  */
-export function MarketingEmailComposer({ state, canMarketingEmail, canNotify }: {
+export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, locked }: {
     state: MarketingEmailComposerState
     canMarketingEmail: boolean
     canNotify: boolean
+    /** Sending, or a draft that is no longer editable (sending, sent…): every field is read-only. */
+    locked: boolean
 }): React.ReactElement {
     const { l } = useAdminLocale();
     const s = state;
     const a = s.account;
     const audiences = marketingAudiences({ canMarketingEmail, canNotify });
-    useUnsavedChangesWarning(s.dirty && !s.busy, l(
-        'Письмо не отправлено. Уйти со страницы и потерять его содержимое?',
-        'The letter has not been sent. Leave the page and lose its content?',
-        'Vēstule nav nosūtīta. Pamest lapu un zaudēt tās saturu?'
-    ));
     const segmentLabel = (segment: MarketingSegmentChoice) =>
         segment === 'all' ? l('Все клиенты', 'All customers', 'Visi klienti') : getSegmentLabel(segment, l);
     const audienceLabel = (choice: MarketingAudienceChoice): string => {
@@ -72,7 +68,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify }: 
 
             <fieldset className="mailing-marketing__audience space-y-2">
                 <legend className="mb-1 text-sm font-medium">{l('Получатели', 'Recipients', 'Saņēmēji')}</legend>
-                <RadioGroup value={s.audience} onValueChange={(v) => s.setAudience(v as MarketingAudienceChoice)} className="grid gap-2">
+                <RadioGroup value={s.audience} disabled={locked} onValueChange={(v) => s.setAudience(v as MarketingAudienceChoice)} className="grid gap-2">
                     {audiences.map((choice) => (
                         <label key={choice} htmlFor={`mailing-audience-${choice}`} className="flex cursor-pointer items-start gap-2 text-sm">
                             <RadioGroupItem id={`mailing-audience-${choice}`} value={choice} className="mt-0.5" />
@@ -85,7 +81,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify }: 
                 </RadioGroup>
                 {s.audience === 'segment' && (
                     <div className="max-w-xs pt-1">
-                        <Select value={s.segment} onValueChange={(v) => s.setSegment(v as MarketingSegmentChoice)}>
+                        <Select value={s.segment} disabled={locked} onValueChange={(v) => s.setSegment(v as MarketingSegmentChoice)}>
                             <SelectTrigger className="w-full" aria-label={l('Сегмент', 'Segment', 'Segments')}><SelectValue /></SelectTrigger>
                             <SelectContent>
                                 {SEGMENT_CHOICES.map((segment) => (
@@ -113,10 +109,10 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify }: 
                     ) : (
                         <>
                             <div className="flex flex-wrap items-center gap-2 text-xs">
-                                <Button type="button" variant="outline" size="sm" disabled={manualListed === 0 || s.manualSelected.size === manualListed} onClick={s.selectAllManual}>
+                                <Button type="button" variant="outline" size="sm" disabled={locked || manualListed === 0 || s.manualSelected.size === manualListed} onClick={s.selectAllManual}>
                                     {l('Выбрать все', 'Select all', 'Atlasīt visus')}
                                 </Button>
-                                <Button type="button" variant="outline" size="sm" disabled={s.manualSelected.size === 0} onClick={s.clearManual}>
+                                <Button type="button" variant="outline" size="sm" disabled={locked || s.manualSelected.size === 0} onClick={s.clearManual}>
                                     {l('Снять все', 'Clear all', 'Noņemt visus')}
                                 </Button>
                                 <span aria-live="polite" className={`rounded-full px-2.5 py-0.5 font-medium ${s.manualSelected.size > BROADCAST_MAX_RECIPIENTS ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200' : 'bg-primary/10 text-primary'}`}>
@@ -140,7 +136,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify }: 
                                         const name = `${recipient.firstName} ${recipient.lastName}`.trim();
                                         return (
                                             <label key={recipient.email} className="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-muted/50">
-                                                <Checkbox checked={s.manualSelected.has(recipient.email)} onCheckedChange={() => s.toggleManual(recipient.email)} />
+                                                <Checkbox checked={s.manualSelected.has(recipient.email)} disabled={locked} onCheckedChange={() => s.toggleManual(recipient.email)} />
                                                 <span className="min-w-0 flex-1">
                                                     <span className="block truncate font-mono text-sm">{recipient.email}</span>
                                                     {name && <span className="block truncate text-xs text-muted-foreground">{name}</span>}
@@ -160,12 +156,12 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify }: 
 
             {s.viaAccounts ? (
                 <section aria-label={l('Клиенты с аккаунтом', 'Clients with an account', 'Klienti ar kontu')} className="mailing-marketing__accounts space-y-4 rounded-md border border-border p-3">
-                    <AccountChannelField state={a} idPrefix="mailing-marketing" disabled={a.sending} hint={l(
+                    <AccountChannelField state={a} idPrefix="mailing-marketing" disabled={locked} hint={l(
                         'Реклама доставляется только по согласию: email — при согласии на рекламу или подтверждённой подписке и без отписки, в кабинете — при согласии в аккаунте. Выбор канала только сужает доставку.',
                         'Promotions are delivered only with consent: email needs marketing consent or a confirmed sign-up and no opt-out, the account needs the account’s own consent. The channel choice only narrows delivery.',
                         'Reklāma tiek piegādāta tikai ar piekrišanu: e-pastam vajadzīga piekrišana reklāmai vai apstiprināts abonements un nav atteikuma, kontam — piekrišana kontā. Kanāla izvēle tikai sašaurina piegādi.'
                     )} />
-                    <AccountRecipientPicker state={a} filters={PROMO_FILTERS} idPrefix="mailing-marketing" disabled={a.sending} />
+                    <AccountRecipientPicker state={a} filters={PROMO_FILTERS} idPrefix="mailing-marketing" disabled={locked} />
                 </section>
             ) : (
                 <p className="text-xs text-muted-foreground">
@@ -175,15 +171,15 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify }: 
             )}
 
             {!s.viaAccounts || a.sendsEmail ? (
-                <MailContentFields draft={s.draft} idPrefix="mailing-marketing" disabled={s.busy} errorBlock={errorBlock}
+                <MailContentFields draft={s.draft} idPrefix="mailing-marketing" disabled={locked} errorBlock={errorBlock}
                     accent={s.viaAccounts ? NOTIFICATION_ACCENT.promo : undefined} unsubscribe />
             ) : (
                 <p className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
                     {l('Выбран канал «Только личный кабинет»: письмо не отправляется.', 'The channel is «Account only»: no letter is sent.', 'Izvēlēts kanāls «Tikai konts»: vēstule netiek sūtīta.')}
                 </p>
             )}
-            {s.viaAccounts && a.createsCard && <AccountCardFields state={a} draft={s.draft} idPrefix="mailing-marketing" disabled={a.sending} />}
-            {s.viaAccounts && <AttachmentsField state={a} disabled={a.sending} />}
+            {s.viaAccounts && a.createsCard && <AccountCardFields state={a} draft={s.draft} idPrefix="mailing-marketing" disabled={locked} />}
+            {s.viaAccounts && <AttachmentsField state={a} disabled={locked} />}
 
             <div className="flex flex-wrap items-center gap-3">
                 <ConfirmActionDialog
@@ -201,7 +197,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify }: 
                     cancelLabel={l('Отмена', 'Cancel', 'Atcelt')}
                     onConfirm={() => void s.send()}
                     trigger={
-                        <Button disabled={!s.canSend}>
+                        <Button disabled={!s.canSend || locked}>
                             {s.busy
                                 ? l('Отправка…', 'Sending…', 'Sūta…')
                                 : s.viaAccounts

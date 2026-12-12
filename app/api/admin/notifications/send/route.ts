@@ -12,6 +12,8 @@ import { MAIL_LIMITS, accountMailVars, applyDocumentVars, documentHasText, docum
 import { htmlByteLength, renderMailDocument } from '@/lib/mailings/render-document'
 import { mailImageSrc, verifyMailImages } from '@/lib/mailings/document-assets'
 import { isBroadcastBannerName } from '@/lib/broadcast-banner'
+import { beginDraftSend, finishDraftSend, loadDraftForSend, readDraftRef } from '@/lib/mailings/draft-send'
+import { accountBodyFromDraft, type DeliveryTally } from '@/lib/mailings/draft-send-model'
 
 export const runtime = 'nodejs'
 const MAX_RECIPIENTS = 500
@@ -34,7 +36,22 @@ export async function POST(req: NextRequest): Promise<Response> {
   try {
     const caller = await requireAdminPermission('marketing.manage')
     if (!caller || caller instanceof NextResponse || caller.platformRole !== 'admin') return caller instanceof NextResponse ? caller : NextResponse.json({ error: 'forbidden' }, { status: 403 })
-    const body = await req.json().catch(() => null) as { userIds?: unknown; title?: unknown; message?: unknown; type?: unknown; link?: unknown; attachments?: unknown; dryRun?: unknown; channel?: unknown; email?: unknown; app?: unknown } | null
+    type Body = { userIds?: unknown; title?: unknown; message?: unknown; type?: unknown; link?: unknown; attachments?: unknown; dryRun?: unknown; channel?: unknown; email?: unknown; app?: unknown } | null
+    const raw = await req.json().catch(() => null) as Body
+    // Stage 4b: `draftId` + `draftRevision` send the saved draft at that revision; the request is
+    // then built from the draft (never from the form) and runs every check below. Without them the
+    // request is handled as before.
+    const draftRef = readDraftRef(raw)
+    if (draftRef === 'invalid') return NextResponse.json({ error: 'invalid_draft' }, { status: 400 })
+    let body: Body = raw
+    let draftContent: Parameters<typeof beginDraftSend>[1] | null = null
+    if (draftRef) {
+      if (raw?.dryRun === true) return NextResponse.json({ error: 'invalid_draft' }, { status: 400 })
+      const loaded = await loadDraftForSend(draftRef, caller, 'accounts')
+      if (!loaded.ok) return NextResponse.json(loaded.body, { status: loaded.status })
+      draftContent = loaded.content
+      body = accountBodyFromDraft(loaded.content) as Body
+    }
     const userIds = [...new Set(Array.isArray(body?.userIds) ? body.userIds.filter((id): id is string => typeof id === 'string' && id.length > 0) : [])]
     const type: AllowedType = NOTIFICATION_TYPES.includes(body?.type as AllowedType) ? body?.type as AllowedType : 'info'
     const dryRun = body?.dryRun === true
@@ -153,28 +170,56 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (emailRecipients.some((u) => htmlByteLength(letterFor(u).letter.html) > MAIL_LIMITS.renderedHtmlBytes)) {
       return NextResponse.json({ error: 'rendered_too_large', max: MAIL_LIMITS.renderedHtmlBytes }, { status: 400 })
     }
+    // Every check passed: a draft moves to `sending` only now, at the confirmed revision (Д4).
+    let draftSending: number | null = null
+    if (draftRef && draftContent) {
+      const begun = await beginDraftSend(draftRef, draftContent, 'accounts', { user: caller, request: req })
+      if (!begun.ok) return NextResponse.json(begun.body, { status: begun.status })
+      draftSending = begun.revision
+    }
     const now = new Date()
     const imageUrl = typeof appImage === 'string' ? `/api/media/${appImage}` : undefined
-    if (appRecipients.length) await prisma.userNotification.createMany({ data: appRecipients.map((u) => ({ userId: u.id, type, title, message, link, ...(imageUrl ? { imageUrl } : {}), attachments, channel: u.notificationChannel, createdAt: now })) })
     let emailsSent = 0; let emailsFailed = 0; let stoppedOptedOut = 0; let stoppedNoConsent = 0
-    if (emailRecipients.length) {
-      const emailAttachments = attachmentAssets.map(({ item, asset }) => ({ filename: item.name, content: Buffer.from(asset.data), contentType: asset.mimeType }))
-      const sendOne = (u: typeof emailRecipients[number]) => {
-        const { unsubUrl, subject, letter } = letterFor(u)
-        if (type !== 'promo') {
-          return sendMarketingEmail(u.email, subject, letter.html, { category: 'admin_notification', userId: u.id }, { attachments: emailAttachments, text: letter.text })
+    // Cards created and letters accepted; an error after delivery began leaves the result uncertain.
+    const tally: DeliveryTally = { delivered: 0, failed: 0, interrupted: false }
+    let cardsCreated = 0
+    // Set once something may have reached a client: the cards are committed, or SMTP was called.
+    let deliveryBegan = false
+    try {
+      if (appRecipients.length) {
+        await prisma.userNotification.createMany({ data: appRecipients.map((u) => ({ userId: u.id, type, title, message, link, ...(imageUrl ? { imageUrl } : {}), attachments, channel: u.notificationChannel, createdAt: now })) })
+        cardsCreated = appRecipients.length
+        deliveryBegan = true
+      }
+      if (emailRecipients.length) {
+        deliveryBegan = true
+        const emailAttachments = attachmentAssets.map(({ item, asset }) => ({ filename: item.name, content: Buffer.from(asset.data), contentType: asset.mimeType }))
+        const sendOne = (u: typeof emailRecipients[number]) => {
+          const { unsubUrl, subject, letter } = letterFor(u)
+          if (type !== 'promo') {
+            return sendMarketingEmail(u.email, subject, letter.html, { category: 'admin_notification', userId: u.id }, { attachments: emailAttachments, text: letter.text })
+          }
+          // Promo is a marketing email: the basis (account consent or a confirmed newsletter
+          // sign-up, as for broadcasts) and the opt-out are re-read right before SMTP.
+          return sendMarketingEmail(u.email, subject, letter.html, { category: 'admin_notification', userId: u.id, consent: 'user_or_newsletter' }, { attachments: emailAttachments, listUnsubscribeUrl: unsubUrl ?? undefined, text: letter.text })
         }
-        // Promo is a marketing email: the basis (account consent or a confirmed newsletter
-        // sign-up, as for broadcasts) and the opt-out are re-read right before SMTP.
-        return sendMarketingEmail(u.email, subject, letter.html, { category: 'admin_notification', userId: u.id, consent: 'user_or_newsletter' }, { attachments: emailAttachments, listUnsubscribeUrl: unsubUrl ?? undefined, text: letter.text })
+        for (let i = 0; i < emailRecipients.length; i += EMAIL_CONCURRENCY) {
+          const results = await Promise.allSettled(emailRecipients.slice(i, i + EMAIL_CONCURRENCY).map(sendOne))
+          emailsSent += results.filter((r) => r.status === 'fulfilled' && r.value === 'sent').length
+          stoppedOptedOut += results.filter((r) => r.status === 'fulfilled' && r.value === 'suppressed').length
+          stoppedNoConsent += results.filter((r) => r.status === 'fulfilled' && r.value === 'no_consent').length
+          emailsFailed += results.filter((r) => r.status === 'rejected').length
+        }
       }
-      for (let i = 0; i < emailRecipients.length; i += EMAIL_CONCURRENCY) {
-        const results = await Promise.allSettled(emailRecipients.slice(i, i + EMAIL_CONCURRENCY).map(sendOne))
-        emailsSent += results.filter((r) => r.status === 'fulfilled' && r.value === 'sent').length
-        stoppedOptedOut += results.filter((r) => r.status === 'fulfilled' && r.value === 'suppressed').length
-        stoppedNoConsent += results.filter((r) => r.status === 'fulfilled' && r.value === 'no_consent').length
-        emailsFailed += results.filter((r) => r.status === 'rejected').length
+    } catch (error) {
+      if (draftRef && draftSending !== null) {
+        // An error after delivery began leaves the result uncertain (Д3); before it, nothing went out (Д2).
+        Object.assign(tally, { delivered: cardsCreated + emailsSent, failed: emailsFailed, interrupted: deliveryBegan })
+        const draft = await finishDraftSend(draftRef.id, draftSending, tally, { route: 'accounts', appDelivered: cardsCreated, emailsSent, emailsFailed }, { user: caller, request: req }).catch(() => null)
+        logApiError('[admin/notifications/send] draft send interrupted', error)
+        return NextResponse.json({ error: 'server_error', ...(draft ? { draft: { id: draftRef.id, ...draft } } : {}) }, { status: 500 })
       }
+      throw error
     }
     const result = {
       selected: userIds.length, ineligibleSkipped, channel, channelNotChosen, appDelivered: appRecipients.length,
@@ -185,8 +230,15 @@ export async function POST(req: NextRequest): Promise<Response> {
       // Changed between planning and SMTP (a block or a withdrawal during the send).
       emailsStoppedAtSend: { opted_out: stoppedOptedOut, no_consent: stoppedNoConsent },
     }
-    await prisma.$transaction(async (tx) => appendServerAudit(tx, req, caller, { action: 'notification.delivery_completed', entityType: 'notification_batch', entityId: `batch:${now.toISOString()}`, after: { ...result, title, type, link, delivery: type === 'promo' ? 'marketing_consent' : 'customer_preferences' } }))
-    return NextResponse.json({ ok: true, ...result })
+    Object.assign(tally, { delivered: cardsCreated + emailsSent, failed: emailsFailed })
+    const draft = draftRef && draftSending !== null
+      ? { id: draftRef.id, ...await finishDraftSend(draftRef.id, draftSending, tally, {
+          route: 'accounts', selected: result.selected, appDelivered: result.appDelivered, emailsPlanned: result.emailsPlanned,
+          emailsSent, emailsFailed, emailsStoppedAtSend: result.emailsStoppedAtSend,
+        }, { user: caller, request: req }) }
+      : null
+    await prisma.$transaction(async (tx) => appendServerAudit(tx, req, caller, { action: 'notification.delivery_completed', entityType: 'notification_batch', entityId: `batch:${now.toISOString()}`, after: { ...result, title, type, link, delivery: type === 'promo' ? 'marketing_consent' : 'customer_preferences', ...(draft ? { draftId: draft.id } : {}) } }))
+    return NextResponse.json({ ok: true, ...result, ...(draft ? { draft } : {}) })
   } catch (error) {
     logApiError('[admin/notifications/send]', error)
     return NextResponse.json({ error: 'server_error' }, { status: 500 })

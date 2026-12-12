@@ -33,7 +33,7 @@ function fingerprint(name: string, mimeType: string, size: number, sha256: strin
  * returns their metadata. The hash is computed by PostgreSQL so the bytes are
  * never loaded into the application just to be audited.
  */
-async function lockAssets(tx: ExtendedTransactionClient, names: string[]): Promise<LockedAsset[]> {
+export async function lockMediaAssets(tx: ExtendedTransactionClient, names: string[]): Promise<LockedAsset[]> {
   if (names.length === 0) return []
   const rows = await tx.$queryRaw<LockedAsset[]>`
     SELECT name, "mimeType", size, encode(sha256(data), 'hex') AS sha256
@@ -48,8 +48,8 @@ async function lockAssets(tx: ExtendedTransactionClient, names: string[]): Promi
  * Names among `names` that a mailing still uses (stage 4, owner decision Ч2): an attachment of a
  * saved draft (`MailDraft.attachmentNames`) or of a card already delivered to client accounts
  * (`UserNotification.attachments`, whose `path` is `/api/media/<name>`, percent-encoded by the
- * upload route). Such files are never deleted or replaced: either would change or break what was
- * prepared or sent. Called after `lockAssets`, so a draft saved at the same moment (it share-locks
+ * upload route), or an asset linked to a send snapshot. Such files cannot be deleted or replaced:
+ * either would change or break what was prepared or sent. Called after `lockMediaAssets`, so a draft saved at the same moment (it share-locks
  * the same rows, lib/mailings/draft-store.ts) is either seen here or fails to find the file.
  */
 async function assetsInUse(tx: ExtendedTransactionClient, names: string[]): Promise<string[]> {
@@ -59,6 +59,7 @@ async function assetsInUse(tx: ExtendedTransactionClient, names: string[]): Prom
     SELECT n.name
     FROM unnest(${names}::text[], ${encoded}::text[]) AS n(name, encoded)
     WHERE EXISTS (SELECT 1 FROM "MailDraft" d WHERE d."attachmentNames" @> ARRAY[n.name])
+       OR EXISTS (SELECT 1 FROM "MailSendAsset" s WHERE s."assetName" = n.name)
        OR EXISTS (
          SELECT 1 FROM "UserNotification" u
          WHERE u.attachments IS NOT NULL
@@ -94,7 +95,7 @@ export async function replaceMediaAsset(
 ): Promise<ReplaceMediaResult> {
   if (isBroadcastBannerName(name)) return 'protected'
   return prisma.$transaction(async (tx) => {
-    const [current] = await lockAssets(tx, [name])
+    const [current] = await lockMediaAssets(tx, [name])
     if (!current) return 'not_found'
     if ((await assetsInUse(tx, [name])).length > 0) return 'in_use'
     const sha256 = digest(input.bytes)
@@ -120,7 +121,7 @@ export async function replaceMediaAsset(
  */
 export async function deleteMediaAssets(names: string[], audit: MediaAuditContext): Promise<{ deleted: string[]; inUse: string[] }> {
   return prisma.$transaction(async (tx) => {
-    const locked = await lockAssets(tx, [...new Set(names)].filter((name) => !isBroadcastBannerName(name)))
+    const locked = await lockMediaAssets(tx, [...new Set(names)].filter((name) => !isBroadcastBannerName(name)))
     const inUse = await assetsInUse(tx, locked.map((row) => row.name))
     const rows = locked.filter((row) => !inUse.includes(row.name))
     if (rows.length === 0) return { deleted: [], inUse }

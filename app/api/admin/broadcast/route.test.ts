@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   appendServerAudit: vi.fn(),
   findAsset: vi.fn(),
   findAssets: vi.fn(),
+  findMailSend: vi.fn(),
 }))
 
 vi.mock('@/lib/marketing-suppression', async () => (await import('@/tests/helpers/marketing-suppression-mock')).marketingSuppressionPassthrough())
@@ -40,6 +41,7 @@ vi.mock('@/lib/admin/broadcast-audience', () => ({
 }))
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    mailSend: { findFirst: h.findMailSend },
     mediaAsset: { findUnique: h.findAsset, findMany: h.findAssets },
     $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
       const previous = h.queue
@@ -99,6 +101,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   h.audits = []
   h.queue = Promise.resolve()
+  h.findMailSend.mockResolvedValue(null)
   h.appendServerAudit.mockImplementation(writeAudit)
   h.findAsset.mockResolvedValue({ size: 128, mimeType: 'image/png' })
   h.findAssets.mockImplementation(async ({ where }: { where: { name: { in: string[] } } }) =>
@@ -114,6 +117,15 @@ beforeEach(() => {
 })
 
 describe('POST /api/admin/broadcast email lifecycle', () => {
+  it('refuses legacy delivery after a campaign was journaled', async () => {
+    h.findMailSend.mockResolvedValueOnce({ id: 'existing-send' })
+    const res = await request(THREE)
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({ error: 'mail_send_requires_reconciliation' })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(h.audits).toHaveLength(0)
+  })
+
   it('requires admin authorization before delivery', async () => {
     vi.mocked(requireAdmin).mockResolvedValue(NextResponse.json({ error: 'forbidden' }, { status: 403 }))
     const res = await request([{ email: 'a@test.com', firstName: 'A', lastName: 'One' }])

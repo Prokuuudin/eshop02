@@ -22,6 +22,7 @@ import { mailImageSrc, verifyMailImages } from '@/lib/mailings/document-assets'
 import { beginDraftSend, finishDraftSend, loadDraftForSend, readDraftRef } from '@/lib/mailings/draft-send'
 import { broadcastBodyFromDraft, type DeliveryTally } from '@/lib/mailings/draft-send-model'
 import type { MailDraftContent } from '@/lib/mailings/saved-mail'
+import { legacyCampaignSendingBlocked } from '@/lib/mailings/send-store'
 
 export const runtime = 'nodejs'
 
@@ -72,6 +73,9 @@ export async function POST(request: NextRequest): Promise<Response> {
   if (actor instanceof NextResponse) return actor
 
   try {
+    if (await legacyCampaignSendingBlocked()) {
+      return NextResponse.json({ error: 'mail_send_requires_reconciliation' }, { status: 503 })
+    }
     type Body = {
       recipients?: Recipient[]
       audience?: { segment?: CustomerSegment; list?: BroadcastList; emails?: unknown }

@@ -92,6 +92,7 @@ const segmentLabelKeys: Record<string, string> = {
     'contact-messages': 'breadcrumb.contactMessages',
     invitations: 'breadcrumb.invitations',
     segments: 'breadcrumb.segments',
+    drafts: 'breadcrumb.drafts',
     history: 'breadcrumb.history',
     notifications: 'breadcrumb.notifications',
     mailings: 'breadcrumb.mailings',

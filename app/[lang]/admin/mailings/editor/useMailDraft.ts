@@ -9,9 +9,9 @@ import { useMailImages } from './useMailImages';
  * The letter being written in the shared editor (subject + MailDocument), used by both scenarios.
  * `key` identifies the content: a send error is shown while the key it was about is current.
  */
-function useMailDraftState() {
-    const [subject, setSubjectState] = useState('');
-    const [doc, setDocState] = useState<MailDocument>(emptyMailDocument);
+function useMailDraftState(initial?: { subject: string; doc: MailDocument }) {
+    const [subject, setSubjectState] = useState(initial?.subject ?? '');
+    const [doc, setDocState] = useState<MailDocument>(() => initial?.doc ?? emptyMailDocument());
     // The draft last sent successfully, so leaving after a send does not ask.
     const [sentKey, setSentKey] = useState<string | null>(null);
     const images = useMailImages();
@@ -34,6 +34,7 @@ function useMailDraftState() {
 
 export type MailDraft = ReturnType<typeof useMailDraftState>;
 
-export function useMailDraft(): MailDraft {
-    return useMailDraftState();
+/** `initial`: the letter of an opened saved draft (stage 4b). */
+export function useMailDraft(initial?: { subject: string; doc: MailDocument }): MailDraft {
+    return useMailDraftState(initial);
 }

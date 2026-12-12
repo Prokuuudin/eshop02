@@ -230,6 +230,7 @@ const enCommon: Record<string, string> = {
   'breadcrumb.discounts': 'Promo codes',
   'breadcrumb.customers': 'Customers',
   'breadcrumb.segments': 'Segments',
+  'breadcrumb.drafts': 'Drafts',
   'breadcrumb.history': 'History',
   'breadcrumb.system': 'System',
   'breadcrumb.logs': 'Logs',

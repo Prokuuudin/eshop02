@@ -9,8 +9,13 @@ import type { MarketingAudienceChoice, MarketingSegmentChoice, PromoFilter } fro
 import type { MailHint } from './editor/mail-editor-model';
 import { useMailDraft } from './editor/useMailDraft';
 import { useAccountSend } from './useAccountSend';
+import type { DraftSendBridge } from './useDraftPersistence';
+import type { MailDocument } from '@/lib/mailings/document';
+import type { MailDraftContent } from '@/lib/mailings/saved-mail';
 
 type ComposerStart = { audience: MarketingAudienceChoice; segment: MarketingSegmentChoice; promoFilter: PromoFilter };
+/** The saved content of an opened draft (stage 4b) and the send through it. */
+type ComposerDraft = { content: MailDraftContent | null; send: DraftSendBridge };
 /** A refusal of the send (server response or a check before it), shown as a message. */
 export type MailSendError = MailHint;
 
@@ -21,11 +26,15 @@ export type MailSendError = MailHint;
  * from /api/admin/broadcast/recipients), «клиенты с аккаунтом» to /api/admin/notifications/send
  * with type promo (email and/or the account, attachments). One send uses one mechanism.
  */
-function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail: boolean) {
-    const draft = useMailDraft();
+function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail: boolean, saved: ComposerDraft) {
+    const opened = saved.content;
+    const draft = useMailDraft(opened ? { subject: opened.subject, doc: opened.document as MailDocument } : undefined);
     const [audience, setAudience] = useState<MarketingAudienceChoice>(start.audience);
     const viaAccounts = audience === 'accounts';
-    const account = useAccountSend({ type: 'promo', draft, initialFilter: start.promoFilter, active: viaAccounts });
+    const account = useAccountSend({
+        type: 'promo', draft, initialFilter: start.promoFilter, active: viaAccounts, draftSend: saved.send,
+        initial: opened ? { selectedIds: opened.audience?.userIds ?? [], channel: opened.channel, card: opened.card, attachments: opened.attachments } : undefined,
+    });
 
     // A refusal is shown while the content it was about is unchanged.
     const [sendError, setSendError] = useState<{ hint: MailSendError; key: string } | null>(null);
@@ -38,7 +47,7 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
     const [version, setVersion] = useState(0);
     const [manualList, setManualList] = useState<BroadcastRecipientList | null>(null);
     const [manualError, setManualError] = useState(false);
-    const [manualSelected, setManualSelected] = useState<Set<string>>(new Set());
+    const [manualSelected, setManualSelected] = useState<Set<string>>(() => new Set(opened?.audience?.emails ?? []));
 
     // Counted on the server by the rules the send uses; read on open and after each send.
     useEffect(() => {
@@ -85,7 +94,9 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
     const audienceCount = summary?.audiences[audienceKey] ?? null;
     const recipientCount = audience === 'manual' ? manualSelected.size : (audienceCount?.eligible ?? 0);
     const countReady = audience === 'manual' ? manualList !== null : audienceCount !== null;
-    const inputKey = `${draft.key}|${audience}|${segment}|${[...manualSelected].sort().join(',')}`;
+    // The picked addresses are left out: after a refused send the list is read again and drops
+    // addresses no longer eligible, which must not hide the reason the send was refused.
+    const inputKey = `${draft.key}|${audience}|${segment}`;
     const shownError = sendError?.key === inputKey ? sendError.hint : null;
 
     const sendBroadcast = async () => {
@@ -99,21 +110,26 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
         setResult(null);
         setSendError(null);
         try {
-            const res = await fetch('/api/admin/broadcast', {
-                method: 'POST',
-                // A key per click: a technical retry is replayed, not sent twice.
-                headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
-                body: JSON.stringify({
-                    audience: audience === 'segment'
-                        ? { segment: segment === 'all' ? undefined : segment }
-                        : audience === 'manual'
-                          ? { list: 'marketing_all', emails: [...manualSelected] }
-                          : { list: audience },
-                    subject: draft.subject.trim(),
-                    content: draft.docForSend,
-                }),
-            });
+            // The form is saved first and the route sends that saved revision of the draft.
+            const ref = await saved.send.prepare();
+            if (!ref.ok) {
+                setSendError({ hint: ref.hint, key: inputKey });
+                return;
+            }
+            let res: Response;
+            try {
+                res = await fetch('/api/admin/broadcast', {
+                    method: 'POST',
+                    // A key per click: a technical retry is replayed, not sent twice.
+                    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+                    body: JSON.stringify({ draftId: ref.draftId, draftRevision: ref.draftRevision }),
+                });
+            } catch (error) {
+                await saved.send.settle('network');
+                throw error;
+            }
             const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+            await saved.send.settle({ status: res.status, data });
             if (!res.ok) {
                 setSendError({ key: inputKey, hint: {
                     error: typeof data.error === 'string' ? data.error : 'server_error',
@@ -153,6 +169,6 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
 
 export type MarketingEmailComposerState = ReturnType<typeof useMarketingEmailComposerState>;
 
-export function useMarketingEmailComposer(start: ComposerStart, canMarketingEmail: boolean): MarketingEmailComposerState {
-    return useMarketingEmailComposerState(start, canMarketingEmail);
+export function useMarketingEmailComposer(start: ComposerStart, canMarketingEmail: boolean, saved: ComposerDraft): MarketingEmailComposerState {
+    return useMarketingEmailComposerState(start, canMarketingEmail, saved);
 }

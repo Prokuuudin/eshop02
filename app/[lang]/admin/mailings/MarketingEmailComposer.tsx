@@ -39,7 +39,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
     const segmentLabel = (segment: MarketingSegmentChoice) =>
         segment === 'all' ? l('Все клиенты', 'All customers', 'Visi klienti') : getSegmentLabel(segment, l);
     const audienceLabel = (choice: MarketingAudienceChoice): string => {
-        if (choice === 'marketing_all') return l('Все доступные подписчики рекламных писем', 'All available promotional email subscribers', 'Visi pieejamie reklāmas e-pastu abonenti');
+        if (choice === 'marketing_all') return l('Все адреса для рекламных писем', 'All eligible marketing email addresses', 'Visas reklāmas e-pastiem piemērotās adreses');
         if (choice === 'manual') return l('Выбрать вручную', 'Pick recipients by hand', 'Izvēlēties manuāli');
         if (choice === 'subscribers_no_account') return l('Подписчики без аккаунта', 'Subscribers without an account', 'Abonenti bez konta');
         if (choice === 'accounts') return l('Клиенты с аккаунтом: email и/или личный кабинет', 'Clients with an account: email and/or the personal account', 'Klienti ar kontu: e-pasts un/vai personīgais konts');
@@ -57,7 +57,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
             return available === undefined ? '…' : l(`— выбрано ${s.manualSelected.size} из ${available}`, `— ${s.manualSelected.size} of ${available} picked`, `— izvēlēti ${s.manualSelected.size} no ${available}`);
         }
         const count = s.summary?.audiences[choice === 'segment' ? s.segment : choice];
-        return count ? l(`— получат ${count.eligible} из ${count.candidates}`, `— ${count.eligible} of ${count.candidates} will get it`, `— saņems ${count.eligible} no ${count.candidates}`) : '…';
+        return count ? l(`— для писем подходят ${count.eligible} из ${count.candidates}`, `— ${count.eligible} of ${count.candidates} eligible for email`, `— e-pastam piemērotas ${count.eligible} no ${count.candidates}`) : '…';
     };
     const manualListed = s.manualList?.recipients.length ?? 0;
 
@@ -75,9 +75,9 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
                 {s.audience === null && (
                     <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
                         {l(
-                            'Выберите получателей. В копии рассылки и в рассылке из шаблона получатели не переносятся — их нужно выбрать заново.',
-                            'Choose the recipients. A copy of a mailing and a mailing from a template carry no recipients — choose them again.',
-                            'Izvēlieties saņēmējus. Izsūtnes kopijā un izsūtnē no veidnes saņēmēji netiek pārnesti — tie jāizvēlas no jauna.'
+                            'Выберите получателей рассылки.',
+                            'Choose the mailing recipients.',
+                            'Izvēlieties izsūtnes saņēmējus.'
                         )}
                     </p>
                 )}
@@ -110,9 +110,9 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
                 <div className="mailing-marketing__manual space-y-2 rounded-md border border-border p-3">
                     <p className="text-[11px] text-muted-foreground">
                         {l(
-                            'Список — все адреса, которым разрешена рекламная рассылка: клиенты с согласием и подписчики newsletter, в том числе без аккаунта. Перед отправкой сервер ещё раз проверит каждый адрес.',
-                            'The list holds every address that may receive marketing email: clients with consent and newsletter subscribers, including those without an account. The server checks every address again before sending.',
-                            'Sarakstā ir visas adreses, kurām atļauts sūtīt reklāmas e-pastus: klienti ar piekrišanu un jaunumu abonenti, arī bez konta. Pirms nosūtīšanas serveris vēlreiz pārbauda katru adresi.'
+                            'В списке клиенты с согласием и подтверждённые подписчики, в том числе без аккаунта. Адреса с отказом исключены. Перед отправкой список проверяется ещё раз.',
+                            'The list includes consenting customers and confirmed subscribers, including those without an account. It excludes opted-out addresses and is checked again before sending.',
+                            'Sarakstā ir klienti ar piekrišanu un apstiprināti abonenti, arī bez konta. Adreses ar atteikumu ir izslēgtas. Pirms sūtīšanas sarakstu pārbauda vēlreiz.'
                         )}
                     </p>
                     {s.manualError ? (
@@ -170,9 +170,9 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
             {s.viaAccounts ? (
                 <section aria-label={l('Клиенты с аккаунтом', 'Clients with an account', 'Klienti ar kontu')} className="mailing-marketing__accounts space-y-4 rounded-md border border-border p-3">
                     <AccountChannelField state={a} idPrefix="mailing-marketing" disabled={locked} hint={l(
-                        'Реклама доставляется только по согласию: email — при согласии на рекламу или подтверждённой подписке и без отписки, в кабинете — при согласии в аккаунте. Выбор канала только сужает доставку.',
-                        'Promotions are delivered only with consent: email needs marketing consent or a confirmed sign-up and no opt-out, the account needs the account’s own consent. The channel choice only narrows delivery.',
-                        'Reklāma tiek piegādāta tikai ar piekrišanu: e-pastam vajadzīga piekrišana reklāmai vai apstiprināts abonements un nav atteikuma, kontam — piekrišana kontā. Kanāla izvēle tikai sašaurina piegādi.'
+                        'Для email нужно согласие или подтверждённая подписка без отписки. Для личного кабинета — согласие в аккаунте. Выбор канала не меняет эти правила.',
+                        'Email requires consent or a confirmed subscription, and no opt-out. Account notifications require consent in the account. Choosing a channel keeps these rules in place.',
+                        'E-pastam vajadzīga piekrišana vai apstiprināts abonements, kā arī nedrīkst būt atteikuma. Paziņojumiem kontā vajadzīga piekrišana kontā. Kanāla izvēle šos noteikumus nemaina.'
                     )} />
                     <AccountRecipientPicker state={a} filters={PROMO_FILTERS} idPrefix="mailing-marketing" disabled={locked} />
                 </section>

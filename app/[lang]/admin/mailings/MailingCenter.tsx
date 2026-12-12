@@ -147,7 +147,9 @@ export default function MailingCenter({ canMarketingEmail, canNotify, start, ope
             )}
             {scenarios.length === 0 ? (
                 <p role="alert" className="rounded-md border border-border bg-muted/40 p-4 text-sm">
-                    {l('Нет прав на отправку рассылок.', 'You have no permission to send mailings.', 'Jums nav tiesību sūtīt izsūtnes.')}
+                    {l('Отправка рассылок для вашей учётной записи недоступна. Если вам нужно отправлять письма или уведомления, обратитесь к ответственному администратору.',
+                        'Sending is unavailable for your account. Ask the administrator responsible for mailings if you need to send emails or notifications.',
+                        'Jūsu kontā sūtīšana nav pieejama. Ja jums jāsūta vēstules vai paziņojumi, sazinieties ar par izsūtnēm atbildīgo administratoru.')}
                 </p>
             ) : (
                 <>

@@ -7,6 +7,7 @@
 import { isMailLink, type MailDocument, type MailInline } from '@/lib/mailings/document';
 import { isBroadcastBannerName } from '@/lib/broadcast-banner';
 import type { NotificationChannelChoice, NotificationType } from '@/lib/notification-eligibility';
+import { channelCreatesCard, channelSendsEmail } from '@/lib/mailings/draft-send-model';
 import { validateForSend, type MailHint } from './editor/mail-editor-model';
 
 export const ACCOUNT_MAX_RECIPIENTS = 500;
@@ -19,9 +20,7 @@ export type AccountCard = { title: string; message: string; link: string; image:
 export const emptyAccountCard = (): AccountCard => ({ title: '', message: '', link: '', image: '' });
 export type UploadedAttachment = { path: string; name: string; size: number; mimeType: string };
 
-/** The channel choice only narrows each client's own settings; these say what the form must hold. */
-export const channelSendsEmail = (channel: NotificationChannelChoice): boolean => channel !== 'app';
-export const channelCreatesCard = (channel: NotificationChannelChoice): boolean => channel !== 'email';
+export { accountSendBody, channelCreatesCard, channelSendsEmail } from '@/lib/mailings/draft-send-model';
 
 /** Same rule as the route: a path inside the shop, not `//host`, no control characters. */
 export const isInternalPath = (value: string): boolean => /^\/(?!\/)/u.test(value) && !/[\u0000-\u001f\u007f]/u.test(value);
@@ -37,6 +36,9 @@ export function stripMailVariables(text: string): string {
         .replace(/[ \t]{2,}/gu, ' ')
         .replace(/[ \t]+([,.!?;:])/gu, '$1')
         .replace(/,([!?.])/gu, '$1')
+        // Commas left by a removed variable: doubled, or at the end of a line («…3c, {first_name}» → «…3c»).
+        .replace(/,(?:[ \t]*,)+/gu, ',')
+        .replace(/[ \t]*,[ \t]*$/gmu, '')
         .replace(/^[ \t,]+/gmu, '')
         .replace(/[ \t]+$/gmu, '')
         .trim();
@@ -135,30 +137,4 @@ export function validateAccountSend(input: Omit<AccountSendInput, 'userIds' | 't
     }
     if (input.attachments.length > MAX_ATTACHMENTS) return { error: 'invalid_attachments', max: MAX_ATTACHMENTS };
     return null;
-}
-
-/**
- * The request body (fields added in stage 3, the old ones still accepted by the route): `email`
- * only when the channel sends email, `app` only when it creates a card. `title` is required by the
- * route (audit and the default subject): the card title, or the subject for email only.
- */
-export function accountSendBody(input: AccountSendInput): Record<string, unknown> {
-    const sendsEmail = channelSendsEmail(input.channel);
-    const createsCard = channelCreatesCard(input.channel);
-    const link = input.card.link.trim();
-    const app = createsCard ? {
-        title: input.card.title.trim(),
-        message: input.card.message.trim(),
-        ...(link ? { link } : {}),
-        ...(input.card.image ? { image: input.card.image } : {}),
-    } : null;
-    return {
-        userIds: input.userIds,
-        type: input.type,
-        channel: input.channel,
-        title: app ? app.title : input.subject.trim(),
-        ...(sendsEmail ? { email: { subject: input.subject.trim(), content: input.doc } } : {}),
-        ...(app ? { app } : {}),
-        attachments: input.attachments.map(({ path, name }) => ({ path, name })),
-    };
 }

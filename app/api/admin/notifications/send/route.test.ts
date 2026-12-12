@@ -16,6 +16,7 @@ const {
   notificationCreateManyMock: vi.fn(),
 }))
 
+vi.mock('server-only', () => ({}))
 vi.mock('@/lib/marketing-suppression', async () => (await import('@/tests/helpers/marketing-suppression-mock')).marketingSuppressionPassthrough())
 vi.mock('@/lib/server-auth', () => ({ requireAdminPermission: getServerUserMock }))
 vi.mock('@/lib/server-audit', () => ({ appendServerAudit: vi.fn() }))

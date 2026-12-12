@@ -33,6 +33,13 @@ describe('stripMailVariables / hasMailVariables', () => {
     expect(stripMailVariables('Plain {unknown} text')).toBe('Plain {unknown} text')
   })
 
+  it('drops a comma the removed variable leaves at the end of a line (defect after 3c)', () => {
+    expect(stripMailVariables('Jaunumi 3c, {first_name}')).toBe('Jaunumi 3c')
+    expect(stripMailVariables('Sveiki, {first_name},\nakcija')).toBe('Sveiki\nakcija')
+    expect(stripMailVariables('Sveiki, {first_name}, akcija')).toBe('Sveiki, akcija')
+    expect(stripMailVariables('1, 2, 3')).toBe('1, 2, 3')
+  })
+
   it('detects only the personalisation variables', () => {
     expect(hasMailVariables('Hi {first_name}')).toBe(true)
     expect(hasMailVariables('Hi {last_name}')).toBe(true)

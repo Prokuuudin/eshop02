@@ -15,7 +15,8 @@
 
 | Объект | Значение |
 |---|---|
-| Ветка | `feat/2026-12-12-mailings-5c` от `e7f181c4`, код — `6feec16a` |
+| Ветка | `feat/2026-12-12-mailings-5c` от `e7f181c4`, код — `6feec16a` + `3304c36b` (маршрут страницы в реестре breadcrumbs) |
+| CI | 10/10 на `3304c36b` (static-and-unit, node24-runtime, account-merge-postgres с новым набором, email-delivery-mailpit, браузерные smoke, encoding, GitGuardian) |
 | Миграция | `20261212210000_mail_test_addresses`: аддитивная таблица `MailTestAddress`, unique `(operatorId, normalizedAddress)`, индекс `(operatorId, disabledAt)`, без FK и изменений данных |
 | Релиз (после разрешения) | Резервная ветка Neon на 7 дней → `npm run db:migrate:deploy` → `prisma generate` → read-only `build:plesk` → restart. `npm ci`, env, SMTP, cron не меняются |
 | Откат | Приложение на 5b `3255df9f`; таблица и записи `MailSend(kind=test)` остаются, 5b их не показывает |

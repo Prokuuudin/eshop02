@@ -44,6 +44,30 @@ async function lockAssets(tx: ExtendedTransactionClient, names: string[]): Promi
   return rows.map((row) => ({ ...row, size: Number(row.size) }))
 }
 
+/**
+ * Names among `names` that a mailing still uses (stage 4, owner decision Ч2): an attachment of a
+ * saved draft (`MailDraft.attachmentNames`) or of a card already delivered to client accounts
+ * (`UserNotification.attachments`, whose `path` is `/api/media/<name>`, percent-encoded by the
+ * upload route). Such files are never deleted or replaced: either would change or break what was
+ * prepared or sent. Called after `lockAssets`, so a draft saved at the same moment (it share-locks
+ * the same rows, lib/mailings/draft-store.ts) is either seen here or fails to find the file.
+ */
+async function assetsInUse(tx: ExtendedTransactionClient, names: string[]): Promise<string[]> {
+  if (names.length === 0) return []
+  const encoded = names.map((name) => encodeURIComponent(name))
+  const rows = await tx.$queryRaw<{ name: string }[]>`
+    SELECT n.name
+    FROM unnest(${names}::text[], ${encoded}::text[]) AS n(name, encoded)
+    WHERE EXISTS (SELECT 1 FROM "MailDraft" d WHERE d."attachmentNames" @> ARRAY[n.name])
+       OR EXISTS (
+         SELECT 1 FROM "UserNotification" u
+         WHERE u.attachments IS NOT NULL
+           AND (u.attachments @> jsonb_build_array(jsonb_build_object('path', '/api/media/' || n.name))
+             OR u.attachments @> jsonb_build_array(jsonb_build_object('path', '/api/media/' || n.encoded))))
+    ORDER BY n.name`
+  return rows.map((row) => row.name)
+}
+
 export async function createMediaAsset(
   input: { name: string; mimeType: string; size: number; bytes: Uint8Array<ArrayBuffer> },
   audit: MediaAuditContext,
@@ -60,7 +84,7 @@ export async function createMediaAsset(
   }, TRANSACTION_OPTIONS)
 }
 
-export type ReplaceMediaResult = 'replaced' | 'unchanged' | 'not_found' | 'protected'
+export type ReplaceMediaResult = 'replaced' | 'unchanged' | 'not_found' | 'protected' | 'in_use'
 
 /** Replaces bytes in place under the same name, so every existing link keeps working. */
 export async function replaceMediaAsset(
@@ -72,6 +96,7 @@ export async function replaceMediaAsset(
   return prisma.$transaction(async (tx) => {
     const [current] = await lockAssets(tx, [name])
     if (!current) return 'not_found'
+    if ((await assetsInUse(tx, [name])).length > 0) return 'in_use'
     const sha256 = digest(input.bytes)
     if (current.sha256 === sha256 && current.mimeType === input.mimeType && current.size === input.size) {
       return 'unchanged'
@@ -89,11 +114,16 @@ export async function replaceMediaAsset(
   }, TRANSACTION_OPTIONS)
 }
 
-/** Deletes the existing assets among `names`; resolves to the names actually deleted. */
-export async function deleteMediaAssets(names: string[], audit: MediaAuditContext): Promise<string[]> {
+/**
+ * Deletes the existing assets among `names` that no mailing uses; resolves to the names actually
+ * deleted and the existing ones kept because a mailing uses them.
+ */
+export async function deleteMediaAssets(names: string[], audit: MediaAuditContext): Promise<{ deleted: string[]; inUse: string[] }> {
   return prisma.$transaction(async (tx) => {
-    const rows = await lockAssets(tx, [...new Set(names)].filter((name) => !isBroadcastBannerName(name)))
-    if (rows.length === 0) return []
+    const locked = await lockAssets(tx, [...new Set(names)].filter((name) => !isBroadcastBannerName(name)))
+    const inUse = await assetsInUse(tx, locked.map((row) => row.name))
+    const rows = locked.filter((row) => !inUse.includes(row.name))
+    if (rows.length === 0) return { deleted: [], inUse }
     const deleted = rows.map((row) => row.name)
     await tx.mediaAsset.deleteMany({ where: { name: { in: deleted } } })
     // One request id groups the per-file rows of a bulk delete.
@@ -106,6 +136,6 @@ export async function deleteMediaAssets(names: string[], audit: MediaAuditContex
         after: null,
       })
     }
-    return deleted
+    return { deleted, inUse }
   }, TRANSACTION_OPTIONS)
 }

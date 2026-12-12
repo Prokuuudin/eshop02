@@ -116,7 +116,7 @@ describe('DELETE /api/admin/media', () => {
   })
 
   it('deletes existing names, reports invalid and missing ones as errors', async () => {
-    deleteMediaAssetsMock.mockResolvedValue(['a.png'])
+    deleteMediaAssetsMock.mockResolvedValue({ deleted: ['a.png'], inUse: [] })
 
     const res = await DELETE(
       makeDeleteRequest({ names: ['a.png', '../evil.png', 'missing.png'] })
@@ -134,14 +134,20 @@ describe('DELETE /api/admin/media', () => {
   })
 
   it('reports an already deleted file as an error with deleted: 0', async () => {
-    deleteMediaAssetsMock.mockResolvedValue([])
+    deleteMediaAssetsMock.mockResolvedValue({ deleted: [], inUse: [] })
     const body = await (await DELETE(makeDeleteRequest({ name: 'a.png' }))).json()
-    expect(body).toEqual({ ok: true, deleted: 0, errors: ['a.png'] })
+    expect(body).toEqual({ ok: true, deleted: 0, errors: ['a.png'], inUse: [] })
+  })
+
+  it('reports files a mailing uses as kept, not as errors', async () => {
+    deleteMediaAssetsMock.mockResolvedValue({ deleted: ['a.png'], inUse: ['1-x-offer.pdf'] })
+    const body = await (await DELETE(makeDeleteRequest({ names: ['a.png', '1-x-offer.pdf'] }))).json()
+    expect(body).toEqual({ ok: true, deleted: 1, errors: [], inUse: ['1-x-offer.pdf'] })
   })
 
   it('does not call the store when every name is invalid', async () => {
     const body = await (await DELETE(makeDeleteRequest({ names: ['../x.png'] }))).json()
-    expect(body).toEqual({ ok: true, deleted: 0, errors: ['../x.png'] })
+    expect(body).toEqual({ ok: true, deleted: 0, errors: ['../x.png'], inUse: [] })
     expect(deleteMediaAssetsMock).not.toHaveBeenCalled()
   })
 
@@ -153,7 +159,7 @@ describe('DELETE /api/admin/media', () => {
   })
 
   it('supports single-name form', async () => {
-    deleteMediaAssetsMock.mockResolvedValue(['a.png'])
+    deleteMediaAssetsMock.mockResolvedValue({ deleted: ['a.png'], inUse: [] })
 
     const res = await DELETE(makeDeleteRequest({ name: 'a.png' }))
     const body = await res.json()

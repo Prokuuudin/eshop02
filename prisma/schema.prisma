@@ -1017,6 +1017,55 @@ model MediaAsset {
   updatedAt DateTime @updatedAt
 }
 
+/// A mailing being prepared in the admin centre «Рассылки» (stage 4, docs/tasks/email-marketing.md).
+/// `content` is the form snapshot validated by lib/mailings/saved-mail.ts; `access` is derived from it
+/// by the server and decides who may see the draft. `revision` changes on every write: a write names
+/// the revision it was based on and is refused atomically when another write came first.
+model MailDraft {
+  id              String    @id @default(cuid())
+  name            String
+  /// marketing | notification
+  scenario        String
+  /// marketing_email | notify | marketing
+  access          String
+  /// draft | sending | sent | partial | unknown
+  status          String    @default("draft")
+  revision        Int       @default(1)
+  content         Json
+  /// MediaAsset names of the attachments, so the media library refuses to delete or replace them.
+  attachmentNames String[]  @default([])
+  createdById     String?
+  createdByName   String
+  updatedById     String?
+  updatedByName   String
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  sentAt          DateTime?
+  /// Counters of the send response only, never addresses.
+  sendResult      Json?
+
+  @@index([status, updatedAt])
+}
+
+/// Reusable mailing content (subject, document, account card). Never recipients or attachments.
+/// Separate from the system email templates (lib/email-templates-server-store.ts).
+model MailTemplate {
+  id            String   @id @default(cuid())
+  name          String
+  /// marketing | service
+  kind          String
+  content       Json
+  revision      Int      @default(1)
+  createdById   String?
+  createdByName String
+  updatedById   String?
+  updatedByName String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([kind, updatedAt])
+}
+
 model CompanyApiKey {
   id         String    @id
   companyId  String    @unique

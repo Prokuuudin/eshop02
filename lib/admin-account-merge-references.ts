@@ -106,6 +106,10 @@ export const USER_REFERENCES: readonly UserReference[] = [
   actor('BrandLineReviewItem', 'resolvedBy', false),
   actor('AdminRoleChangeRequest', 'requestedByUserId', false),
   actor('AdminRoleChangeRequest', 'approvedByUserId', false),
+  actor('MailDraft', 'createdById', false),
+  actor('MailDraft', 'updatedById', false),
+  actor('MailTemplate', 'createdById', false),
+  actor('MailTemplate', 'updatedById', false),
   // Audit rows about the account (entityType 'user'): the hash chain must stay intact.
   { table: 'AuditLog', column: 'entityId', role: 'subject', policy: 'keep', match: 'auditSubject', fk: false },
 ]

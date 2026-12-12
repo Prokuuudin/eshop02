@@ -80,7 +80,7 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
 
     return (
         <div className="mailing-service space-y-5">
-            <DraftStatusBar draft={persistence} idPrefix={ID} />
+            <DraftStatusBar draft={persistence} idPrefix={ID} canTest />
             <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
                 {l(
                     'Только служебные сообщения: о заказах, аккаунте, работе магазина. Рекламу, акции и скидки отправляйте через «Рекламную рассылку» — она учитывает согласия на рекламу и отписки.',

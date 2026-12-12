@@ -1188,6 +1188,21 @@ model MailSendAsset {
   @@index([assetName])
 }
 
+/// Stage 5c: an exact address a platform admin approved for one operator's test letters.
+model MailTestAddress {
+  id                String    @id @default(cuid())
+  operatorId        String
+  normalizedAddress String
+  label             String
+  createdAt         DateTime  @default(now())
+  createdById       String
+  disabledAt        DateTime?
+  disabledById      String?
+
+  @@unique([operatorId, normalizedAddress])
+  @@index([operatorId, disabledAt])
+}
+
 model CompanyApiKey {
   id         String    @id
   companyId  String    @unique

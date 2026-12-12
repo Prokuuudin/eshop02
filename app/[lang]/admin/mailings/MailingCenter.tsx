@@ -52,7 +52,7 @@ function MarketingScenario({ start, canMarketingEmail, canNotify, opened, seed, 
     useEffect(() => { if (draftId) onDraft(draftId); }, [draftId, onDraft]);
     return (
         <div className="space-y-5">
-            <DraftStatusBar draft={persistence} idPrefix="mailing-marketing" />
+            <DraftStatusBar draft={persistence} idPrefix="mailing-marketing" canTest={canMarketingEmail} />
             <MarketingEmailComposer state={state} canMarketingEmail={canMarketingEmail} canNotify={canNotify} locked={state.busy || persistence.readonly} />
         </div>
     );

@@ -111,6 +111,9 @@ export const USER_REFERENCES: readonly UserReference[] = [
   actor('MailTemplate', 'createdById', false),
   actor('MailTemplate', 'updatedById', false),
   actor('MailSend', 'actorId', false),
+  actor('MailTestAddress', 'operatorId', false),
+  actor('MailTestAddress', 'createdById', false),
+  actor('MailTestAddress', 'disabledById', false),
   // The slot records the original recipient; the merge recovery record keeps the old id.
   { table: 'MailDelivery', column: 'accountId', role: 'subject', policy: 'keep', match: 'id', fk: false },
   // Audit rows about the account (entityType 'user'): the hash chain must stay intact.

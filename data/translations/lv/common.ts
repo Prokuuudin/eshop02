@@ -260,6 +260,7 @@ const lvCommon: Record<string, string> = {
   'breadcrumb.breakdown': 'Produkti un kategorijas',
   'breadcrumb.notifications': 'Paziņojumi',
   'breadcrumb.mailings': 'Izsūtnes',
+  'breadcrumb.testAddresses': 'Testa adreses',
   'breadcrumb.send': 'Izsūtīšana',
   'breadcrumb.adminLog': 'Administratoru žurnāls',
   'breadcrumb.designSystem': 'Dizaina sistēma',

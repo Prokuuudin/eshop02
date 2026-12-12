@@ -116,6 +116,27 @@ const SECTIONS: Section[] = [
             },
         ],
     },
+    {
+        id: 'test-letter',
+        title: { ru: 'Тестовое письмо', en: 'Test letter', lv: 'Testa vēstule' },
+        paragraphs: [
+            {
+                ru: 'Кнопка «Отправить тестовое письмо» в строке черновика отправляет письмо из формы в текущем виде на один адрес из вашего списка тестовых адресов. Список ведёт администратор: адрес закрепляется за конкретным сотрудником, его подтверждает владелец магазина. Ввести другой адрес при отправке нельзя.',
+                en: 'The «Send a test letter» button in the draft line sends the letter of the form as it is now to one address from your list of test addresses. An administrator keeps the list: an address is assigned to one staff member and confirmed by the shop owner. Another address cannot be typed in when sending.',
+                lv: 'Poga «Nosūtīt testa vēstuli» melnraksta rindā nosūta formas vēstuli pašreizējā veidā uz vienu adresi no jūsu testa adrešu saraksta. Sarakstu uztur administrators: adrese tiek piesaistīta konkrētam darbiniekam, to apstiprina veikala īpašnieks. Citu adresi sūtīšanas brīdī ievadīt nevar.',
+            },
+            {
+                ru: 'В теме тестового письма — «[Тест]», вместо данных клиента подставлен пример (Anna Test). Ссылка отписки в подвале ведёт на информационную страницу и никого не отписывает. Карточка кабинета и вложения не отправляются. Тест не меняет черновик, согласия клиентов и не попадает в «Историю» рассылок и её счётчики.',
+                en: 'The subject of a test letter starts with «[Тест]», a sample (Anna Test) replaces the client data. The unsubscribe link in the footer opens an information page and unsubscribes nobody. The account card and attachments are not sent. A test does not change the draft or client consents and is not part of the mailing «History» or its counts.',
+                lv: 'Testa vēstules tēmā — «[Тест]», klienta datu vietā — paraugs (Anna Test). Atrakstīšanās saite kājenē atver informatīvu lapu un nevienu neatraksta. Konta kartīte un pielikumi netiek sūtīti. Tests nemaina melnrakstu, klientu piekrišanas un neparādās izsūtņu «Vēsturē» un tās skaitītājos.',
+            },
+            {
+                ru: 'Тестов не больше 5 за 15 минут на сотрудника и 3 на один адрес. Если результат предыдущего теста неизвестен, письмо могло уйти: сначала проверьте ящик (и папку «Спам»), затем подтвердите повторную отправку. Повтор после обрыва связи тем же запросом второго письма не отправляет.',
+                en: 'At most 5 tests per 15 minutes per staff member and 3 per address. If the previous test result is unknown, the letter may have left: check the mailbox (and the spam folder) first, then confirm sending again. A retry of the same request after a lost connection does not send a second letter.',
+                lv: 'Ne vairāk kā 5 testi 15 minūtēs vienam darbiniekam un 3 vienai adresei. Ja iepriekšējā testa rezultāts nav zināms, vēstule varēja aiziet: vispirms pārbaudiet pastkastīti (arī mapi «Mēstules»), tad apstipriniet atkārtotu sūtīšanu. Tā paša pieprasījuma atkārtošana pēc savienojuma pārtraukuma otru vēstuli nesūta.',
+            },
+        ],
+    },
 ];
 
 export function mailingsHelp(language: HelpLanguage): HelpSection[] {

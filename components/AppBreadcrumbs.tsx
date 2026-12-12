@@ -96,6 +96,7 @@ const segmentLabelKeys: Record<string, string> = {
     history: 'breadcrumb.history',
     notifications: 'breadcrumb.notifications',
     mailings: 'breadcrumb.mailings',
+    'test-addresses': 'breadcrumb.testAddresses',
     send: 'breadcrumb.send',
     // Admin — marketing
     marketing: 'breadcrumb.marketing',

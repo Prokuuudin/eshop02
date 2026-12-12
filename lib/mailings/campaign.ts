@@ -2,7 +2,7 @@ import 'server-only'
 
 import { createHash, randomUUID } from 'node:crypto'
 import type { NextRequest } from 'next/server'
-import type { MailDeliveryChannel, MailDeliveryStatus, Prisma } from '@/generated/prisma/client'
+import type { MailDeliveryChannel, MailDeliveryStatus, MailSendKind, Prisma } from '@/generated/prisma/client'
 import { prisma, type ExtendedTransactionClient } from '@/lib/prisma'
 import { appendServerAudit } from '@/lib/server-audit'
 import type { ServerUser } from '@/lib/server-auth'
@@ -26,13 +26,15 @@ type AppJob = PlannedDelivery & {
 }
 export type CampaignJob = EmailJob | AppJob
 type Actor = { request: NextRequest; user: ServerUser }
-type CampaignRequest = Actor & { key: string; hash: string }
+type CampaignRequest = Actor & { key: string; hash: string; kind: MailSendKind }
 type Result = { status: number; body: Record<string, unknown> }
 type ClaimPlan = Pick<MailSendPlan, 'scenario' | 'access' | 'channels' | 'audience' | 'content' | 'preview' | 'attachments'> & {
   draft?: DraftSendRef | null
   jobs: CampaignJob[]
   concurrency?: number
   response: (groups: CampaignGroup[]) => Prisma.InputJsonObject
+  /** Refusal checked inside the claim transaction, after the replay lookup (stage 5c test limits). */
+  guard?: (tx: ExtendedTransactionClient) => Promise<Result | null>
 }
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -46,14 +48,14 @@ function canonical(value: unknown): string {
   return JSON.stringify(value) ?? 'null'
 }
 
-export function readCampaignRequest(actor: Actor, route: 'broadcast' | 'accounts', body: unknown): CampaignRequest | null {
+export function readCampaignRequest(actor: Actor, route: 'broadcast' | 'accounts' | 'test', body: unknown): CampaignRequest | null {
   const key = actor.request.headers.get('idempotency-key')
   if (!key || !/^[A-Za-z0-9._:-]{8,128}$/u.test(key)) return null
-  return { ...actor, key: hash(key), hash: hash(canonical([route, body])) }
+  return { ...actor, key: hash(key), hash: hash(canonical([route, body])), kind: route === 'test' ? 'test' : 'campaign' }
 }
 
 export async function replayCampaign(attempt: CampaignRequest, legacyBroadcast = false): Promise<Result | null> {
-  const existing = await findMailSendByKey(prisma, attempt.user.id, 'campaign', attempt.key)
+  const existing = await findMailSendByKey(prisma, attempt.user.id, attempt.kind, attempt.key)
   if (existing) {
     if (existing.requestHash !== attempt.hash) return { status: 409, body: { error: 'idempotency_conflict' } }
     if (existing.status === 'running') return { status: 409, body: { error: 'in_progress', sendId: existing.id } }
@@ -61,7 +63,7 @@ export async function replayCampaign(attempt: CampaignRequest, legacyBroadcast =
     if (existing.status === 'interrupted') return { status: 409, body: { error: 'mail_send_interrupted', sendId: existing.id } }
     return { status: 200, body: { ...totals.response, ok: true, replayed: true, sendId: existing.id } }
   }
-  if (!legacyBroadcast) return null
+  if (!legacyBroadcast || attempt.kind !== 'campaign') return null
   const old = await prisma.auditLog.findFirst({
     where: {
       actorUserId: attempt.user.id,
@@ -174,6 +176,8 @@ async function runJob(
 export async function executeCampaign(attempt: CampaignRequest, plan: ClaimPlan): Promise<Result> {
   const id = randomUUID()
   const ownerToken = randomUUID()
+  // A test letter (stage 5c) has its own audit actions, apart from campaigns.
+  const journal = attempt.kind === 'test' ? 'mail_test' : 'mail_send'
   const jobs = plan.jobs.map(job => ({ ...job, targetKey: randomUUID() }))
   const planned = (['app', 'email'] as const).map(channel => {
     const units = jobs.filter(job => job.channel === channel)
@@ -184,7 +188,9 @@ export async function executeCampaign(attempt: CampaignRequest, plan: ClaimPlan)
     const claim = await prisma.$transaction(async tx => {
       // Serializes idempotency lookup and claim, including a request whose draft changed meanwhile.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(602520, hashtext(${attempt.user.id + ':' + attempt.key}))`
-      if (await findMailSendByKey(tx, attempt.user.id, 'campaign', attempt.key)) return 'replay'
+      if (await findMailSendByKey(tx, attempt.user.id, attempt.kind, attempt.key)) return 'replay'
+      const refused = await plan.guard?.(tx)
+      if (refused) return refused
       let name = plan.content.subject
       if (plan.draft) {
         const draft = await tx.mailDraft.updateMany({
@@ -195,16 +201,17 @@ export async function executeCampaign(attempt: CampaignRequest, plan: ClaimPlan)
         name = (await tx.mailDraft.findUniqueOrThrow({ where: { id: plan.draft.id }, select: { name: true } })).name.trim() || name
       }
       await createMailSend(tx, {
-        ...plan, id, kind: 'campaign', actorId: attempt.user.id, actorName: attempt.user.name?.trim() || '—',
+        ...plan, id, kind: attempt.kind, actorId: attempt.user.id, actorName: attempt.user.name?.trim() || '—',
         name, idempotencyKey: attempt.key, requestHash: attempt.hash, ownerToken, draft: plan.draft ?? undefined, deliveries: jobs,
         totals: { planned },
       })
       await appendServerAudit(tx, attempt.request, attempt.user, {
-        action: 'mail_send.started', entityType: 'mail_send', entityId: id,
+        action: `${journal}.started`, entityType: 'mail_send', entityId: id,
         after: { ...(plan.draft ? { draftId: plan.draft.id } : {}), count: jobs.length },
       })
       return 'created'
     }, SAVED_MAIL_TRANSACTION)
+    if (typeof claim === 'object') return claim
     if (claim === 'replay') return await replayCampaign(attempt) ?? { status: 409, body: { error: 'in_progress' } }
     if (claim === 'draft_conflict') return { status: 409, body: { error: 'draft_conflict' } }
     const persisted = await prisma.mailDelivery.findMany({ where: { sendId: id }, select: { id: true, targetKey: true } })
@@ -230,7 +237,7 @@ export async function executeCampaign(attempt: CampaignRequest, plan: ClaimPlan)
       const response = { ...plan.response(groups), ...(draft ? { draft } : {}) }
       await tx.mailSend.update({ where: { id }, data: { status: 'finished', ownerToken: null, finishedAt: new Date(), totals: { planned, groups, response } } })
       await appendServerAudit(tx, attempt.request, attempt.user, {
-        action: 'mail_send.finished', entityType: 'mail_send', entityId: id, after: { groups },
+        action: `${journal}.finished`, entityType: 'mail_send', entityId: id, after: { groups },
       })
       return { status: 200, body: { ...response, ok: true, sendId: id } }
     }, SAVED_MAIL_TRANSACTION)

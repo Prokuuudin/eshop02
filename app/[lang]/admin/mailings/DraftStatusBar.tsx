@@ -11,6 +11,7 @@ import { mailErrorMessage } from './editor/mail-editor-model';
 import { MAILINGS_PATH } from './mailing-model';
 import { copyDraftName, draftStatusHint, draftStatusLabel, sendingLooksStale } from './draft-model';
 import { SaveAsTemplate } from './SaveAsTemplate';
+import { SendTestEmail } from './SendTestEmail';
 import type { DraftPersistence } from './useDraftPersistence';
 
 export { copyDraftName } from './draft-model';
@@ -36,7 +37,12 @@ export async function duplicateDraft(id: string, name: string): Promise<{ id: st
  * в 12:03», «Ошибка сохранения — Повторить»), «Сохранить черновик», and the choices after a
  * conflict, a deleted draft or a send.
  */
-export function DraftStatusBar({ draft, idPrefix }: { draft: DraftPersistence; idPrefix: string }): React.ReactElement {
+export function DraftStatusBar({ draft, idPrefix, canTest = false }: {
+    draft: DraftPersistence
+    idPrefix: string
+    /** The caller may send a test letter of this scenario (stage 5c); the test route checks again. */
+    canTest?: boolean
+}): React.ReactElement {
     const { l, locale } = useAdminLocale();
     const { state } = draft;
     const [copyError, setCopyError] = useState<string | null>(null);
@@ -101,6 +107,7 @@ export function DraftStatusBar({ draft, idPrefix }: { draft: DraftPersistence; i
                         </LocalizedLink></Button>
                     )}
                     <SaveAsTemplate draft={draft} />
+                    {canTest && <SendTestEmail draft={draft} />}
                 </div>
                 {copyError && <p role="alert" className="text-xs text-destructive">{copyError}</p>}
             </div>
@@ -124,6 +131,7 @@ export function DraftStatusBar({ draft, idPrefix }: { draft: DraftPersistence; i
                     <Button asChild size="sm" variant="ghost"><LocalizedLink href={MAILINGS_PATH}>{l('Новая рассылка', 'New mailing', 'Jauna izsūtne')}</LocalizedLink></Button>
                 )}
                 {state.phase !== 'empty' && <SaveAsTemplate draft={draft} />}
+                {canTest && state.phase !== 'empty' && <SendTestEmail draft={draft} />}
             </div>
             {state.phase === 'error' && state.error && (
                 <p role="alert" className="text-xs text-destructive">

@@ -75,6 +75,7 @@ test.describe('scheduled mailing admin', () => {
     expect(privateImage.headers()['cache-control']).toContain('no-store')
     expect((await page.request.get('/api/media/' + imagePath.split('/').pop())).status()).toBe(404)
     await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
     await expect(page.getByText('Edited synthetic subject', { exact: true })).toBeVisible()
     const task = new URL(page.url()).searchParams.get('task')
     expect(task).toBeTruthy()
@@ -83,7 +84,7 @@ test.describe('scheduled mailing admin', () => {
     const moved = await page.request.patch(scheduled + '/' + task, { headers: origin, data: {
       action: 'reschedule', expectedRevision: mailing.revision, time: { localTime: '2099-01-15T12:00' },
     } })
-    expect(moved.ok()).toBeTruthy()
+    expect(moved.ok(), await moved.text()).toBeTruthy()
     await page.getByRole('button', { name: 'Cancel', exact: true }).click()
     await page.getByRole('button', { name: 'Cancel mailing', exact: true }).click()
     await expect(page.getByRole('alert').filter({ hasText: 'This record changed' })).toBeVisible()

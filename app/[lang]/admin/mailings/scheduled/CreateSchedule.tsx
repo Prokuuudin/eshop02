@@ -38,7 +38,9 @@ export function EstimateSummary({ estimate }: { estimate: Estimate }): React.Rea
   </div>
 }
 
-export function useScheduleEstimate(scenario: MailScenario, content: MailDraftContent, audience: ScheduledAudience) {
+export function useScheduleEstimate(scenario: MailScenario, content: MailDraftContent, audience: ScheduledAudience): {
+  current?: Estimate; valid: boolean; estimate: () => Promise<void>; estimating: boolean; estimateError: string
+} {
   const body = { scenario, content: scheduledSnapshot(content, audience), audience }
   const key = JSON.stringify(body)
   const [stored, setStored] = useState<{ key: string; estimate: Estimate }>()
@@ -62,7 +64,7 @@ export function CreateSchedule({ draft, disabled, setBusy }: {
   draft: DraftPersistence; disabled: boolean; setBusy: (busy: boolean) => void
 }): React.ReactElement {
   const { l } = useAdminLocale()
-  const [audience, setAudience] = useState(() => defaultAudience(draft.content))
+  const [audience, setAudience] = useState(() => defaultAudience(draft.content, draft.scenario))
   const [result, setResult] = useState<Schedule>()
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)

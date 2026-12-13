@@ -55,7 +55,7 @@ function ContentPreview({ item }: { item: ScheduleDetail }): React.ReactElement 
       accent: NOTIFICATION_ACCENT[content.type], unsubscribe: content.type === 'promo', assetSrc: imageSrc,
     })
   return <details className="space-y-3 rounded-md border p-3">
-    <summary className="cursor-pointer text-sm font-medium">{l('???????????? ???????????', 'Content preview', 'Satura priek?skat?jums')}</summary>
+    <summary className="cursor-pointer text-sm font-medium">{l('Предпросмотр содержимого', 'Content preview', 'Satura priekšskatījums')}</summary>
     {content.channel !== 'app' && <EmailPreview subject={content.subject} html={html} />}
     {content.channel !== 'email' && <AccountCardPreview card={content.card} type={content.type} attachments={content.attachments} imageSrc={imageSrc} />}
   </details>
@@ -126,7 +126,7 @@ function Details({ item, onChanged, reload, error, setError }: {
       <h2 id="scheduled-detail" className="break-words text-xl font-semibold">{item.name || l('Без названия', 'Untitled', 'Bez nosaukuma')}</h2>
       <p className="text-sm">{scheduleStatus(item.task.status, l)} · {channelLabel(channels(item), l)}</p>
       <p className="text-sm text-muted-foreground">{item.localTime.replace('T', ' ')} · Europe/Riga (UTC{offsetLabel(item.utcOffsetMinutes)})</p>
-      <p className="text-xs text-muted-foreground">{l('????????', 'Updated', 'Atjaunin?ts')} {new Date(item.updatedAt).toLocaleString(locale, { timeZone: 'Europe/Riga', dateStyle: 'medium', timeStyle: 'short' })}</p>
+      <p className="text-xs text-muted-foreground">{l('Обновлено', 'Updated', 'Atjaunināts')} {new Date(item.updatedAt).toLocaleString(locale, { timeZone: 'Europe/Riga', dateStyle: 'medium', timeStyle: 'short' })}</p>
       {!!item.content?.subject && <p className="break-words text-sm">{item.content.subject}</p>}
       {item.task.resultCode && !['completed', 'cancelled'].includes(item.task.resultCode) && (
         <p className="mt-2 text-sm">{scheduleErrorText(item.task.resultCode, l)}</p>
@@ -216,7 +216,7 @@ export function ScheduledMailings({ initialTask }: { initialTask: string | null 
     <div><h1 className="text-3xl font-bold">{l('Запланированные рассылки', 'Scheduled mailings', 'Ieplānotās izsūtnes')}</h1><MailingsTabs current="scheduled" /></div>
     <Button type="button" variant="outline" onClick={() => { setError(''); reload() }}>{l('Обновить', 'Refresh', 'Atjaunināt')}</Button>
     {listError && <p role="alert" className="text-destructive">{scheduleErrorText(listError, l)}</p>}
-    {!loaded && !listError && <p role="status">{l('?????????', 'Loading?', 'Iel?d??')}</p>}
+    {!loaded && !listError && <p role="status">{l('Загрузка…', 'Loading…', 'Ielādē…')}</p>}
     {loaded && !rows.length && !listError && <p className="text-muted-foreground">{l('Запланированных рассылок нет.', 'No scheduled mailings.', 'Nav ieplānotu izsūtņu.')}</p>}
     <div className="grid gap-4 lg:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)]">
       <div className="space-y-2">
@@ -233,7 +233,7 @@ export function ScheduledMailings({ initialTask }: { initialTask: string | null 
       {detail?.taskId === selected ? <Details key={detail.taskId + ':' + detail.revision + ':' + detail.task.status} item={detail}
         onChanged={item => { setError(''); setDetail(item); reload() }} reload={reload} error={error} setError={setError} />
         : error ? <p role="alert" className="text-destructive">{scheduleErrorText(error, l)}</p>
-          : selected && <p role="status">{l('???????? ?????????', 'Loading mailing?', 'Iel?d? izs?tni?')}</p>}
+          : selected && <p role="status">{l('Загрузка рассылки…', 'Loading mailing…', 'Ielādē izsūtni…')}</p>}
     </div>
   </main>
 }

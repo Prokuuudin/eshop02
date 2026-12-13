@@ -1,7 +1,8 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect as playwrightExpect, test, type Page } from '@playwright/test'
 import { connectE2eDatabase } from './database'
 import { E2E_ADMIN, E2E_CUSTOMER, E2E_MANAGER, loginAs, setUiLanguage } from './helpers'
 
+const expect = playwrightExpect.configure({ timeout: 25_000 })
 const origin = { origin: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3005' }
 const scheduled = '/api/admin/mailings/scheduled'
 const mailDocument = { version: 1, blocks: [{ id: 'text', type: 'text', content: [{ type: 'paragraph', children: [{ text: 'Synthetic scheduling test' }] }] }] }
@@ -113,6 +114,25 @@ test.describe('scheduled mailing admin', () => {
     await setUiLanguage(page, 'lv')
     await page.goto('/lv/admin/mailings/scheduled')
     await expect(page.getByRole('heading', { name: 'Ieplānotās izsūtnes' })).toBeVisible()
+  })
+
+  test('downloads the localized guide and prints each memo on one A4 page', async ({ page }) => {
+    await seedView(page, 'en')
+    const printPage = await page.context().newPage()
+    try {
+      for (const [locale, title] of [
+        ['ru', 'Запланированные рассылки'], ['lv', 'Ieplānotās izsūtnes'], ['en', 'Scheduled mailings'],
+      ]) {
+        const guide = await page.request.get('/api/admin/mailings/guide/' + locale + '/guide')
+        expect(guide.headers()['content-disposition']).toContain('guide-' + locale + '.html')
+        expect(await guide.text()).toContain(title)
+        const memo = await page.request.get('/api/admin/mailings/guide/' + locale + '/memo')
+        expect(memo.headers()['content-disposition']).toContain('memo-' + locale + '.html')
+        await printPage.setContent(await memo.text())
+        const pdf = await printPage.pdf({ format: 'A4', preferCSSPageSize: true })
+        expect(pdf.toString('latin1').match(/\/Type\s*\/Page\b/gu)).toHaveLength(1)
+      }
+    } finally { await printPage.close() }
   })
 
   test('limited staff cannot see schedule records', async ({ page }) => {

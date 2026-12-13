@@ -28,13 +28,14 @@ export async function scheduleRequest<T>(path = '', options?: RequestInit): Prom
 export function jsonBody(method: 'POST' | 'PATCH', body: object): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
 }
-export function defaultAudience(content: MailDraftContent): ScheduledAudience {
+export function defaultAudience(content: MailDraftContent, scenario: MailScenario): ScheduledAudience {
   switch (content.audience?.kind) {
     case 'accounts': return { kind: 'accounts_manual', ids: content.audience.userIds ?? [] }
     case 'manual': return { kind: 'subscribers_manual', ids: [] }
     case 'segment': return { kind: 'broadcast_segment', segment: content.audience.segment ?? 'all' }
     case 'subscribers_no_account': return { kind: 'broadcast_list', list: 'subscribers_no_account' }
-    default: return { kind: 'broadcast_list', list: 'marketing_all' }
+    case 'marketing_all': return { kind: 'broadcast_list', list: 'marketing_all' }
+    default: return scenario === 'marketing' ? { kind: 'subscribers_manual', ids: [] } : { kind: 'accounts_manual', ids: [] }
   }
 }
 export function scheduleErrorText(code: string, l: Translate): string {

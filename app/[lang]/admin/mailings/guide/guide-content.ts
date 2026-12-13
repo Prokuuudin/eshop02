@@ -218,7 +218,7 @@ export const guideSections = [
                 "Ja iznākums nav zināms vai pārtrūka savienojums, nospiediet «Pārbaudīt vēsturē». Sagaidiet skaidru iznākumu. Ja nav saprotams, vai sūtīšana turpinās, vērsieties pie atbildīgā administratora. Līdz tam tai pašai auditorijai vēlreiz nesūtiet."
             ]
         ]
-    ]
+    ],
     [
         "scheduled",
         ["Запланированные рассылки", "Scheduled mailings", "Ieplānotās izsūtnes"],

@@ -7,7 +7,10 @@ import { resolveScheduleTime } from '@/lib/mailings/scheduled-time'
 import type { ScheduleTime } from '@/lib/mailings/scheduled-input'
 import { scheduleErrorText } from './model'
 
-export function useScheduleTime(initial = '') {
+export function useScheduleTime(initial = ''): {
+  time: ScheduleTime; resolved: ReturnType<typeof resolveScheduleTime> | null
+  setLocalTime: (value: string) => void; setOffset: (offset: number) => void
+} {
   const [localTime, setLocalTime] = useState(initial)
   // After rescheduling, require a fresh selection if the local hour repeats.
   const [offset, setOffset] = useState<number>()

@@ -3,8 +3,8 @@ const path = require('path');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-    ...(process.env.NEXT_DEPLOYMENT_ID && {
-        generateBuildId: async () => process.env.NEXT_DEPLOYMENT_ID,
+    ...(process.env.HAIRSHOP_RELEASE_BUILD_ID && {
+        generateBuildId: async () => process.env.HAIRSHOP_RELEASE_BUILD_ID,
     }),
     reactStrictMode: true,
     // ws нельзя бандлить: webpack ломает его optional-нативы (bufferutil) → TypeError bufferUtil.mask

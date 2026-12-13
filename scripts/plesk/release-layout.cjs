@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Shared with the CommonJS Passenger startup file. */
 const fs = require('node:fs')
 const path = require('node:path')
 

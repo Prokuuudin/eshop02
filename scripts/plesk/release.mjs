@@ -83,6 +83,7 @@ function build(paths, source, sha, buildFile) {
     LANG: process.env.LANG ?? 'C.UTF-8',
     NEXT_TELEMETRY_DISABLED: '1',
     NEXT_DEPLOYMENT_ID: id,
+    HAIRSHOP_RELEASE_BUILD_ID: id,
     DATABASE_URL: supplied.DATABASE_URL,
   }
   for (const [key, value] of Object.entries(supplied)) {
@@ -102,8 +103,8 @@ function build(paths, source, sha, buildFile) {
   const options = { cwd: dir, env }
   run('nice', ['-n', '10', 'npm', 'ci', '--include=dev'], options)
   run('nice', ['-n', '10', 'npx', '--no-install', 'prisma', 'generate'], options)
-  const preflight = path.join(dir, 'scripts', 'plesk', 'check-build-db.cjs')
-  run(process.execPath, [preflight], options)
+  const preflight = path.join(dir, 'scripts', 'plesk', 'check-build-db.ts')
+  run(process.execPath, ['--conditions=react-server', '--import', 'tsx', preflight], options)
   run('nice', ['-n', '10', 'npm', 'run', 'build:plesk'], options)
 
   const output = path.join(dir, '.next')
@@ -135,7 +136,9 @@ async function restart(paths) {
 function assetSamples(manifest, other) {
   return ['.js', '.css'].map(ext => {
     const files = Object.keys(manifest.inventory).filter(name => name.endsWith(ext))
-    const file = files.find(name => !other.inventory[name]) ?? files[0]
+    const chunks = files.filter(name => name.startsWith('chunks/'))
+    const candidates = chunks.length ? chunks : files
+    const file = candidates.find(name => !other.inventory[name]) ?? candidates[0]
     if (!file) throw new Error(`Release has no ${ext} health sample`)
     return [file, manifest.inventory[file], ext]
   })

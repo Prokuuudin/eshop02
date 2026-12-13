@@ -51,6 +51,7 @@ describe('mailings navigation (stage 2b)', () => {
 
   it('the menu item follows the centre permission: admin yes, manager no', () => {
     expect(permissionForAdminPath('/admin/mailings')).toBe('marketing.manage')
+    expect(permissionForAdminPath('/admin/mailings/guide')).toBe('marketing.manage')
     expect(permissionForAdminPath('/admin/notifications/send')).toBe('marketing.manage')
     expect(hasAdminPermission({ platformRole: 'admin' }, permissionForAdminPath('/admin/mailings'))).toBe(true)
     expect(hasAdminPermission({ platformRole: 'customer', teamRole: 'manager' }, permissionForAdminPath('/admin/mailings'))).toBe(false)
@@ -61,10 +62,10 @@ describe('mailings navigation (stage 2b)', () => {
     const cards = getAdminDashboardCards({ t: (key) => key, l, tl: (_key, ru) => ru })
     expect(cards.filter((card) => card.href === '/admin/mailings')).toHaveLength(1)
     for (const language of ['ru', 'en', 'lv'] as const) {
-      expect(getKnowledgeArticles(language).some((article) => article.href === '/admin/mailings')).toBe(true)
-      expect(getOnboardingSteps(language).some((step) => step.href === '/admin/mailings?scenario=notification')).toBe(true)
+      expect(getKnowledgeArticles(language).some((article) => article.href === '/admin/mailings/guide')).toBe(true)
+      expect(getOnboardingSteps(language).some((step) => step.href === '/admin/mailings/guide#marketing')).toBe(true)
     }
-    expect(getKnowledgeArticles('lv').find((article) => article.href === '/admin/mailings')?.title).toBe('Izsūtnes')
-    expect(getKnowledgeArticles('en').find((article) => article.href === '/admin/mailings')?.title).toBe('Mailings')
+    expect(getKnowledgeArticles('lv').find((article) => article.href === '/admin/mailings/guide')?.title).toBe('Izsūtnes')
+    expect(getKnowledgeArticles('en').find((article) => article.href === '/admin/mailings/guide')?.title).toBe('Mailings')
   })
 })

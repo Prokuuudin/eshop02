@@ -260,6 +260,7 @@ const enCommon: Record<string, string> = {
   'breadcrumb.notifications': 'Notifications',
   'breadcrumb.mailings': 'Mailings',
   'breadcrumb.testAddresses': 'Test addresses',
+  'breadcrumb.mailingsGuide': 'Guide',
   'breadcrumb.send': 'Broadcast',
   'breadcrumb.adminLog': 'Admin log',
   'breadcrumb.designSystem': 'Design system',

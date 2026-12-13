@@ -251,7 +251,7 @@ export function previewMailHtml(
     siteUrl: string,
     // As the send renders it: the type colour of a notification, and the unsubscribe footer of a
     // marketing letter (a service notification has none). Default: a broadcast.
-    options: { accent?: string; unsubscribe?: boolean } = {},
+    options: { accent?: string; unsubscribe?: boolean; assetSrc?: (name: string) => string } = {},
 ): string | null {
     const safeInlines = (list: MailInline[]): MailInline[] => list.map(({ link, ...rest }) => (link && isMailLink(link) ? { ...rest, link } : rest));
     const blocks = doc.blocks.flatMap((b): MailBlock[] => {
@@ -272,7 +272,7 @@ export function previewMailHtml(
     if (!documentHasText(shown) && !blocks.some((b) => b.type === 'image')) return null;
     return renderMailDocument(applyDocumentVars(shown, vars), {
         siteUrl,
-        assetSrc: (asset) => `/api/media/${asset}`,
+        assetSrc: options.assetSrc ?? ((asset) => `/api/media/${asset}`),
         unsubUrl: options.unsubscribe === false ? null : '#',
         accent: options.accent,
     }).html;

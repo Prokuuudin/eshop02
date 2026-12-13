@@ -49,6 +49,17 @@ describe('navigation to test addresses', () => {
         expect(html.match(/<a\b[^>]*aria-current="page"[^>]*>/u)?.[0]).toContain('/admin/mailings/history');
     });
 
+    it('shows the scheduled tab only when scheduling is enabled', () => {
+        for (const canSchedule of [false, true]) {
+            const html = renderToStaticMarkup(MailingsNavigationAccess({
+                canManageAddresses: false, canSchedule,
+                children: createElement(MailingsTabs, { current: 'scheduled' }),
+            }));
+            expect(html.includes('/admin/mailings/scheduled')).toBe(canSchedule);
+            expect(html.includes('aria-current="page"')).toBe(canSchedule);
+        }
+    });
+
     it('preserves the server gate for the mailings centre', async () => {
         for (const user of [null, { platformRole: 'customer', teamRole: 'manager' }]) {
             session.user = user;

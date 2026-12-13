@@ -219,6 +219,33 @@ export const guideSections = [
             ]
         ]
     ]
+    [
+        "scheduled",
+        ["Запланированные рассылки", "Scheduled mailings", "Ieplānotās izsūtnes"],
+        null,
+        [
+            [
+                "Если расписание доступно, выберите «Запланировать» в редакторе рекламы или служебного уведомления. Проверьте аудиторию и каналы, задайте дату и время по Риге и подтвердите. Если осенью время встречается дважды, выберите первое или второе с указанным смещением UTC. Весной выберите время вне пропущенного часа.",
+                "When scheduling is available, choose Schedule in the marketing or service editor. Check the audience and channels, set the Riga date and time, and confirm. When a time occurs twice in autumn, select the first or second occurrence by its UTC offset. In spring, choose a time outside the skipped hour.",
+                "Ja plānošana ir pieejama, reklāmas vai servisa paziņojuma redaktorā izvēlieties «Ieplānot». Pārbaudiet auditoriju un kanālus, norādiet Rīgas datumu un laiku un apstipriniet. Ja rudenī laiks atkārtojas, pēc UTC nobīdes izvēlieties pirmo vai otro reizi. Pavasarī izvēlieties laiku ārpus izlaistās stundas."
+            ],
+            [
+                "Счётчики предварительные. К моменту запуска сервер заново определяет состав всей аудитории или сегмента и проверяет согласия, отписки и каналы. Ручной список сохраняет выбранные аккаунты и подписки.",
+                "Counts are estimates. At send time the server recalculates the entire audience or segment and checks consent, unsubscribes and channels. A manual selection keeps the selected accounts and subscriptions.",
+                "Skaits ir aptuvens. Sūtīšanas brīdī serveris atkārtoti atlasa visu auditoriju vai segmentu un pārbauda piekrišanu, atteikumus un kanālus. Manuālajā atlasē paliek izvēlētie konti un abonementi."
+            ],
+            [
+                "Во вкладке «Запланированные» откройте рассылку. До начала выполнения можно изменить материалы или аудиторию, перенести, отменить или запросить запуск сейчас. При конфликте обновите данные и проверьте актуальные статус и время перед повторным действием.",
+                "Open the mailing under Scheduled. Before execution begins you can edit the content or audience, reschedule, cancel or request Send now. If changes conflict, reload and check the current status and time before trying again.",
+                "Cilnē «Ieplānotās» atveriet izsūtni. Pirms izpildes sākuma varat mainīt saturu vai auditoriju, pārcelt, atcelt vai pieprasīt tūlītēju sūtīšanu. Ja radies konflikts, atjauniniet datus un pārbaudiet statusu un laiku."
+            ],
+            [
+                "После запуска проверьте фактический результат в «Истории». После 30 минут опоздания рассылка становится пропущенной. При неизвестном результате сначала проверьте историю и обратитесь к ответственному администратору.",
+                "After execution, check the actual outcome in History. When a mailing is over 30 minutes late it is marked Missed. If the outcome is unknown, check History and contact the administrator responsible for mailings.",
+                "Pēc izpildes sadaļā «Vēsture» pārbaudiet faktisko iznākumu. Ja kavējums pārsniedz 30 minūtes, izsūtne tiek atzīmēta kā nokavēta. Ja iznākums nav zināms, pārbaudiet vēsturi un sazinieties ar atbildīgo administratoru."
+            ]
+        ]
+    ],
 ] as const;
 
 const captions = {
@@ -347,6 +374,11 @@ const memo = [
                 "Сверьте число писем и карточек. Подтвердите отправку один раз. В «Истории» проверьте итог по каналам. Принятое почтовой службой письмо ещё не означает, что клиент его получил или прочёл.",
                 "Check the email and card counts. Confirm once. Review results by channel in History. Acceptance by the mail service leaves receipt and reading unconfirmed.",
                 "Pārbaudiet vēstuļu un kartīšu skaitu. Apstipriniet vienreiz. Sadaļā «Vēsture» pārbaudiet rezultātu pa kanāliem. Pasta pakalpojuma pieņemta vēstule vēl neapstiprina saņemšanu vai izlasīšanu."
+            ],
+            [
+                "Для отправки позже задайте время по Риге. До запуска изменения доступны во вкладке «Запланированные». При статусе «Пропущена» проверьте расписание перед новым решением.",
+                "For later delivery, set the time in Riga. Change the mailing under Scheduled before execution. If marked Missed, check the schedule before deciding what to do.",
+                "Vēlākai sūtīšanai norādiet Rīgas laiku. Pirms izpildes veiciet izmaiņas cilnē «Ieplānotās». Ja izsūtne nokavēta, pārbaudiet grafiku pirms lēmuma."
             ]
         ]
     ],

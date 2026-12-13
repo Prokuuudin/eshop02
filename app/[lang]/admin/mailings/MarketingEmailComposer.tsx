@@ -25,12 +25,13 @@ const SEGMENT_CHOICES: MarketingSegmentChoice[] = ['all', ...MAILING_SEGMENTS];
  * clients with an account (email and/or the account, attachments). The audience decides the
  * mechanism; every recipient needs a marketing basis either way.
  */
-export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, locked }: {
+export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, locked, planned = false }: {
     state: MarketingEmailComposerState
     canMarketingEmail: boolean
     canNotify: boolean
     /** Sending, or a draft that is no longer editable (sending, sent…): every field is read-only. */
     locked: boolean
+    planned?: boolean
 }): React.ReactElement {
     const { l } = useAdminLocale();
     const s = state;
@@ -194,7 +195,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
             {s.viaAccounts && a.createsCard && <AccountCardFields state={a} draft={s.draft} idPrefix="mailing-marketing" disabled={locked} />}
             {s.viaAccounts && <AttachmentsField state={a} disabled={locked} />}
 
-            <div className="flex flex-wrap items-center gap-3">
+            {!planned && <div className="flex flex-wrap items-center gap-3">
                 {!needsHistoryCheck(shownError?.error) && <ConfirmActionDialog
                     title={l('Подтвердите рассылку', 'Confirm the mailing', 'Apstipriniet izsūtni')}
                     description={s.viaAccounts ? l(
@@ -229,7 +230,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
                             : l(`В одной рассылке допустимо не более ${BROADCAST_MAX_RECIPIENTS} получателей. Выберите более узкую аудиторию.`, `A broadcast can have at most ${BROADCAST_MAX_RECIPIENTS} recipients. Select a narrower audience.`, `Vienā izsūtnē drīkst būt ne vairāk kā ${BROADCAST_MAX_RECIPIENTS} saņēmēju. Izvēlieties šaurāku auditoriju.`)}
                     </span>
                 )}
-            </div>
+            </div>}
 
             {shownError && <SendErrorNotice error={shownError} />}
 

@@ -12,6 +12,8 @@ import { MailContentFields } from './editor/MailContentFields';
 import { useMailDraft } from './editor/useMailDraft';
 import { errorBlockIndex, mailErrorMessage } from './editor/mail-editor-model';
 import { SendErrorNotice } from './SendFeedback';
+import { CreateSchedule, ScheduleMode } from './scheduled/CreateSchedule';
+import { useMailingScheduling } from './MailingsTabs';
 import { needsHistoryCheck } from './send-feedback-model';
 import { useAccountSend } from './useAccountSend';
 import { useDraftPersistence, useLateBridge } from './useDraftPersistence';
@@ -39,6 +41,9 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
     onDraft: (id: string) => void
 }): React.ReactElement {
     const { l } = useAdminLocale();
+    const canSchedule = useMailingScheduling();
+    const [planned, setPlanned] = useState(false);
+    const [scheduling, setScheduling] = useState(false);
     const [type, setType] = useState<ServiceNotificationType>(start.type);
     // The administrator confirms each send is a service message (not a control: a reminder of the rule).
     const [confirmedService, setConfirmedService] = useState(false);
@@ -65,7 +70,7 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
     useEffect(() => { late.connect(persistence.bridge); }, [late, persistence.bridge]);
     const draftId = persistence.state.id;
     useEffect(() => { if (draftId) onDraft(draftId); }, [draftId, onDraft]);
-    const locked = s.sending || persistence.readonly;
+    const locked = s.sending || persistence.readonly || scheduling;
 
     const typeLabel = (value: ServiceNotificationType): string => ({
         info: l('Информация', 'Information', 'Informācija'),
@@ -83,6 +88,7 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
     return (
         <div className="mailing-service space-y-5">
             <DraftStatusBar draft={persistence} idPrefix={ID} canTest />
+            {canSchedule && !persistence.readonly && <ScheduleMode planned={planned} setPlanned={setPlanned} disabled={s.sending || scheduling} />}
             <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
                 {l(
                     'Только служебные сообщения: о заказах, аккаунте, работе магазина. Рекламу, акции и скидки отправляйте через «Рекламную рассылку» — она учитывает согласия на рекламу и отписки.',
@@ -127,7 +133,7 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
                 <span>{l('Это служебное сообщение, а не реклама', 'This is a service message, not advertising', 'Šī ir servisa ziņa, nevis reklāma')}</span>
             </label>
 
-            <div className="flex flex-wrap items-center gap-3">
+            {canSchedule && planned ? <CreateSchedule draft={persistence} disabled={s.sending || !confirmedService} setBusy={setScheduling} /> : <div className="flex flex-wrap items-center gap-3">
                 {!needsHistoryCheck(s.sendError?.error) && <ConfirmActionDialog
                     title={l('Подтвердите отправку', 'Confirm sending', 'Apstipriniet nosūtīšanu')}
                     description={l(
@@ -147,7 +153,7 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
                     }
                 />}
                 {!s.sendError && hint && <span className="text-xs text-muted-foreground">{mailErrorMessage(hint, l)}</span>}
-            </div>
+            </div>}
 
             {s.sendError && <SendErrorNotice error={s.sendError} />}
             <AccountSendResultView state={s} />

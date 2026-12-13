@@ -65,7 +65,7 @@ function ImageBlockEditor({ block, onChange, images, disabled }: {
             <div className="flex min-h-24 items-center justify-center rounded-md border border-dashed border-input bg-muted/20 p-1">
                 {block.asset
                     // eslint-disable-next-line @next/next/no-img-element -- the original media, as in the email
-                    ? <img src={`/api/media/${block.asset}`} alt={block.alt} className="max-h-32 w-full object-contain" />
+                    ? <img src={images.src?.(block.asset) ?? `/api/media/${block.asset}`} alt={block.alt} className="max-h-32 w-full object-contain" />
                     : <span className="px-2 text-center text-xs text-muted-foreground">{l('Изображение не выбрано', 'No image chosen', 'Attēls nav izvēlēts')}</span>}
             </div>
             <div className="space-y-2">
@@ -126,7 +126,7 @@ function ImageBlockEditor({ block, onChange, images, disabled }: {
                                             aria-label={`${l('Выбрать изображение', 'Select image', 'Izvēlēties attēlu')} · ${date}`}
                                             onClick={() => { onChange({ ...block, asset: name }); setPickerOpen(false); }}>
                                             {/* eslint-disable-next-line @next/next/no-img-element -- the original media, as in the email */}
-                                            <img src={`/api/media/${name}`} alt="" loading="lazy" className="h-20 w-full object-contain" />
+                                            <img src={images.src?.(name) ?? `/api/media/${name}`} alt="" loading="lazy" className="h-20 w-full object-contain" />
                                             <span>{date}</span>
                                         </Button>
                                     );

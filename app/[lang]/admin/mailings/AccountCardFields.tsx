@@ -111,17 +111,18 @@ export function AccountCardFields({ state, draft, idPrefix, disabled }: {
 
             <div className="space-y-1">
                 <p className="text-sm font-medium">{l('Предпросмотр карточки', 'Card preview', 'Kartītes priekšskatījums')}</p>
-                <AccountCardPreview card={card} type={state.type} attachments={state.attachments} />
+                <AccountCardPreview card={card} type={state.type} attachments={state.attachments} imageSrc={draft.images.src} />
             </div>
         </section>
     );
 }
 
 /** The card as the client sees it in the account (also the template preview, stage 4c). */
-export function AccountCardPreview({ card, type, attachments }: {
+export function AccountCardPreview({ card, type, attachments, imageSrc }: {
     card: AccountCard
     type: NotificationType
     attachments: { path: string; name: string }[]
+    imageSrc?: (asset: string) => string
 }): React.ReactElement {
     const { l } = useAdminLocale();
     const title = card.title.trim();
@@ -137,7 +138,7 @@ export function AccountCardPreview({ card, type, attachments }: {
                 <p className="mt-1 whitespace-pre-line break-words text-xs leading-relaxed text-muted-foreground">{message || l('Текст карточки', 'Card text', 'Kartītes teksts')}</p>
                 {card.image && (
                     // eslint-disable-next-line @next/next/no-img-element -- uploaded mailing image, size unknown
-                    <img src={`/api/media/${card.image}`} alt="" className="mt-3 max-h-64 w-full rounded-lg object-cover" />
+                    <img src={imageSrc?.(card.image) ?? `/api/media/${card.image}`} alt="" className="mt-3 max-h-64 w-full rounded-lg object-cover" />
                 )}
                 {attachments.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-2">

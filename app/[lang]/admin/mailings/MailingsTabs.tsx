@@ -6,12 +6,14 @@ import { useAdminLocale } from '@/lib/use-admin-locale';
 import { MAILINGS_PATH } from './mailing-model';
 
 const TestAddressAccess = createContext(false);
-type Section = 'create' | 'drafts' | 'templates' | 'history' | 'test-addresses';
+const SchedulingAccess = createContext(false);
+export const useMailingScheduling = (): boolean => useContext(SchedulingAccess);
+type Section = 'create' | 'drafts' | 'templates' | 'history' | 'scheduled' | 'test-addresses';
 
-export function MailingsNavigationAccess({ canManageAddresses, children }: {
-    canManageAddresses: boolean; children: ReactNode;
+export function MailingsNavigationAccess({ canManageAddresses, canSchedule = false, children }: {
+    canManageAddresses: boolean; canSchedule?: boolean; children: ReactNode;
 }): React.ReactElement {
-    return <TestAddressAccess.Provider value={canManageAddresses}>{children}</TestAddressAccess.Provider>;
+    return <TestAddressAccess.Provider value={canManageAddresses}><SchedulingAccess.Provider value={canSchedule}>{children}</SchedulingAccess.Provider></TestAddressAccess.Provider>;
 }
 
 export function MailingsTabs({ current }: { current: Section }): React.ReactElement {
@@ -23,6 +25,7 @@ export function MailingsTabs({ current }: { current: Section }): React.ReactElem
         { id: 'templates', label: l('Шаблоны', 'Templates', 'Veidnes') },
         { id: 'history', label: l('История', 'History', 'Vēsture') },
     ];
+    if (useMailingScheduling()) sections.splice(3, 0, { id: 'scheduled', label: l('???????????????', 'Scheduled', 'Iepl?not?s') });
     if (canManageAddresses) {
         sections.push({ id: 'test-addresses', label: l('Тестовые адреса', 'Test addresses', 'Testa adreses') });
     }

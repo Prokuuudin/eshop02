@@ -1,0 +1,239 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { performance } from 'node:perf_hooks'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { parseEnv } from 'node:util'
+import layoutModule from './release-layout.cjs'
+
+const { layout, release, activeRelease } = layoutModule
+const [app, command, ...args] = process.argv.slice(2)
+process.umask(0o077)
+
+function run(file, args, options) {
+  const result = spawnSync(file, args, { stdio: 'inherit', ...options })
+  if (result.status !== 0) throw new Error(`${file} failed (${result.signal ?? result.status ?? result.error?.code})`)
+}
+
+function atomicFile(destination, text) {
+  const temporary = `${destination}.${randomUUID()}`
+  fs.writeFileSync(temporary, text, { flag: 'wx' })
+  fs.renameSync(temporary, destination)
+}
+
+function switchTo(paths, next) {
+  const temporary = path.join(paths.home, `.current-${randomUUID()}`)
+  fs.symlinkSync(next.dir, temporary)
+  fs.renameSync(temporary, paths.current)
+}
+
+function hash(data) {
+  return createHash('sha256').update(data).digest('hex')
+}
+
+function publishStatic(source, assets) {
+  const inventory = {}
+  for (const entry of fs.readdirSync(source, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory()) continue
+    if (!entry.isFile()) throw new Error('Unexpected non-regular file in Next.js static output')
+    const file = path.join(entry.parentPath, entry.name)
+    const relative = path.relative(source, file)
+    const digest = hash(fs.readFileSync(file))
+    const target = path.join(assets, relative)
+    if (fs.existsSync(target)) {
+      if (hash(fs.readFileSync(target)) !== digest) throw new Error(`Static content collision: ${relative}`)
+    } else {
+      fs.mkdirSync(path.dirname(target), { recursive: true })
+      fs.linkSync(file, target)
+    }
+    inventory[relative] = digest
+  }
+  return inventory
+}
+
+function build(paths, source, sha, buildFile) {
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Build needs a full commit SHA')
+  const id = `${sha}-${Date.now()}-${randomUUID().slice(0, 8)}`
+  const dir = path.join(paths.releases, id)
+  const credentials = fs.lstatSync(buildFile)
+  if (!credentials.isFile() || (credentials.mode & 0o077) || credentials.uid !== process.getuid()) {
+    throw new Error('Build environment file must be private and owned by this user')
+  }
+  const supplied = parseEnv(fs.readFileSync(buildFile, 'utf8'))
+  const database = new URL(supplied.DATABASE_URL)
+  if (!['postgres:', 'postgresql:'].includes(database.protocol) ||
+      database.hostname.includes('-pooler.') ||
+      !database.searchParams.get('options')?.split(/\s+/).includes('default_transaction_read_only=on')) {
+    throw new Error('Use a direct build DATABASE_URL with default_transaction_read_only=on')
+  }
+  const env = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    LANG: process.env.LANG ?? 'C.UTF-8',
+    NEXT_TELEMETRY_DISABLED: '1',
+    NEXT_DEPLOYMENT_ID: id,
+    DATABASE_URL: supplied.DATABASE_URL,
+  }
+  for (const [key, value] of Object.entries(supplied)) {
+    if (key.startsWith('NEXT_PUBLIC_')) env[key] = value
+  }
+
+  fs.mkdirSync(paths.releases, { recursive: true })
+  fs.mkdirSync(paths.assets, { recursive: true })
+  fs.mkdirSync(dir)
+  const archive = path.join(dir, '.source.tar')
+  run('git', ['-C', source, 'archive', '--output', archive, sha])
+  run('tar', ['-xf', archive, '-C', dir])
+  fs.unlinkSync(archive)
+  const options = { cwd: dir, env }
+  run('nice', ['-n', '10', 'npm', 'ci', '--include=dev'], options)
+  run('nice', ['-n', '10', 'npx', '--no-install', 'prisma', 'generate'], options)
+  const preflight = path.join(dir, 'scripts', 'plesk', 'check-build-db.cjs')
+  run(process.execPath, [preflight], options)
+  run('nice', ['-n', '10', 'npm', 'run', 'build:plesk'], options)
+
+  const output = path.join(dir, '.next')
+  const staticDir = path.join(output, 'static')
+  const inventory = publishStatic(staticDir, paths.assets)
+  if (!['.js', '.css'].every(ext => Object.keys(inventory).some(file => file.endsWith(ext)))) {
+    throw new Error('Expected both JS and CSS in build output')
+  }
+  // The hardlinks retain the published bytes after replacing this build's static tree.
+  fs.renameSync(staticDir, path.join(dir, '.static-published'))
+  fs.symlinkSync(paths.assets, staticDir)
+  fs.rmSync(path.join(dir, '.static-published'), { recursive: true })
+  fs.symlinkSync(path.join(paths.app, '.env.local'), path.join(dir, '.env.local'))
+  atomicFile(path.join(dir, '.release.json'), JSON.stringify({ id, sha, inventory }))
+  console.log(`READY ${id}`)
+}
+
+async function restart(paths) {
+  const previous = fs.statSync(paths.restart, { throwIfNoEntry: false })
+  // Passenger compares restart timestamps at second-level precision.
+  const wait = previous ? Math.floor(previous.mtimeMs / 1000) * 1000 + 1001 - Date.now() : 0
+  if (wait > 2000) throw new Error('Restart marker timestamp is in the future')
+  if (wait > 0) await sleep(wait)
+  fs.closeSync(fs.openSync(paths.restart, 'a'))
+  const now = new Date()
+  fs.utimesSync(paths.restart, now, now)
+}
+
+function assetSamples(manifest, other) {
+  return ['.js', '.css'].map(ext => {
+    const files = Object.keys(manifest.inventory).filter(name => name.endsWith(ext))
+    const file = files.find(name => !other.inventory[name]) ?? files[0]
+    if (!file) throw new Error(`Release has no ${ext} health sample`)
+    return [file, manifest.inventory[file], ext]
+  })
+}
+
+async function verify(site, target, previous, deadlineMs) {
+  const samples = [...assetSamples(target, previous), ...assetSamples(previous, target)]
+  const end = performance.now() + deadlineMs
+  let successful = 0
+  let lastError
+  while (performance.now() < end) {
+    const options = {
+      signal: AbortSignal.timeout(Math.max(1, Math.min(5000, Math.ceil(end - performance.now())))),
+      redirect: 'error',
+      headers: { 'cache-control': 'no-cache', 'accept-encoding': 'identity' },
+    }
+    try {
+      const healthUrl = new URL('/api/health', site)
+      healthUrl.searchParams.set('_deploy', randomUUID())
+      const response = await fetch(healthUrl, options)
+      if (response.status !== 200 || response.headers.get('x-release-id') !== target.id ||
+          response.headers.get('x-release-sha') !== target.sha) {
+        await response.body?.cancel()
+        throw new Error('Health did not match the target release')
+      }
+      const health = await response.json()
+      if (health.status !== 'ok' || health.db !== 'ok') throw new Error('Database health is degraded')
+      const storefront = await fetch(new URL('/lv', site), options)
+      const html = await storefront.text()
+      if (storefront.status !== 200 || !html.includes('/_next/static/')) {
+        throw new Error('Storefront probe failed')
+      }
+      for (const [file, digest, ext] of samples) {
+        const url = new URL('/_next/static/' + file.split('/').map(encodeURIComponent).join('/'), site)
+        const asset = await fetch(url, options)
+        const body = Buffer.from(await asset.arrayBuffer())
+        const mime = asset.headers.get('content-type')?.split(';')[0]
+        const validMime = ext === '.css' ? mime === 'text/css' : ['text/javascript', 'application/javascript'].includes(mime)
+        if (asset.status !== 200 || !validMime || hash(body) !== digest) {
+          throw new Error(`Static probe failed: ${file}`)
+        }
+      }
+      if (++successful === 3) return
+    } catch (error) {
+      successful = 0
+      lastError = error
+    }
+    await sleep(Math.max(0, Math.min(500, end - performance.now())))
+  }
+  throw new Error(`Release verification timed out: ${lastError?.message ?? 'too few successful samples'}`)
+}
+
+async function activate(paths, command, site, requested, seconds = '45') {
+  const url = new URL(site)
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === '127.0.0.1')) {
+    throw new Error('Use public HTTPS or an isolated loopback rehearsal')
+  }
+  const deadlineMs = Number(seconds) * 1000
+  if (!Number.isInteger(deadlineMs) || deadlineMs < 2000 || deadlineMs > 120000) {
+    throw new Error('Health deadline must be between 2 and 120 seconds')
+  }
+  const pending = fs.existsSync(paths.pending)
+  if (command === 'recover') {
+    if (!pending) throw new Error('No interrupted release to recover')
+    const journal = JSON.parse(fs.readFileSync(paths.pending, 'utf8'))
+    const previous = release(paths, journal.previous)
+    const next = release(paths, journal.next)
+    const current = activeRelease(paths)
+    if (current.id !== previous.id && current.id !== next.id) throw new Error('Current disagrees with recovery journal')
+    await rollback(paths, url, previous, next, deadlineMs)
+    return
+  }
+  if (pending) throw new Error('Recover the pending release first')
+
+  const previous = activeRelease(paths)
+  const next = release(paths, requested)
+  if (previous.id === next.id) throw new Error('Target is already active')
+  await verify(url, previous, previous, deadlineMs)
+  atomicFile(paths.pending, JSON.stringify({ previous: previous.id, next: next.id }))
+  const start = performance.now()
+  try {
+    switchTo(paths, next)
+    await restart(paths)
+    await verify(url, next, previous, deadlineMs)
+    fs.unlinkSync(paths.pending)
+    console.log(`ACTIVE ${next.id} ${Math.round(performance.now() - start)}ms`)
+  } catch (error) {
+    console.error(error.message)
+    await rollback(paths, url, previous, next, deadlineMs)
+    process.exitCode = 1
+  }
+}
+
+async function rollback(paths, url, previous, next, deadlineMs) {
+  const start = performance.now()
+  switchTo(paths, previous)
+  await restart(paths)
+  // A candidate with broken static output must not keep jobs paused after
+  // the previous release has been restored.
+  await verify(url, previous, previous, deadlineMs)
+  fs.unlinkSync(paths.pending)
+  console.log(`ROLLED BACK ${previous.id} ${Math.round(performance.now() - start)}ms`)
+}
+
+try {
+  const paths = layout(app)
+  if (command === 'cwd') console.log(activeRelease(paths).dir)
+  else if (command === 'build') build(paths, ...args)
+  else if (command === 'activate' || command === 'recover') await activate(paths, command, ...args)
+  else throw new Error('Unknown deployment command')
+} catch (error) {
+  console.error(error.message)
+  process.exitCode = 1
+}

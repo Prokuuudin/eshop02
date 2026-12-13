@@ -9,6 +9,8 @@ const dev = process.env.NODE_ENV !== 'production'
 const hostname = process.env.HOST || '0.0.0.0'
 // 'iisnode' (default, Windows/IIS) or 'passenger' (Linux/Plesk); see server-client-ip.js.
 const clientIpSource = resolveClientIpSource(process.env.CLIENT_IP_SOURCE)
+const releaseId = process.env.HAIRSHOP_RELEASE_ID
+const releaseSha = process.env.HAIRSHOP_RELEASE_SHA
 
 // iisnode assigns a Windows named pipe (e.g. "\\.\pipe\...") via PORT instead of
 // a TCP port number, so it can reverse-proxy the app without binding a real port.
@@ -76,6 +78,11 @@ app.prepare()
     .then(() => {
         const server = createServer((request, response) => {
             applyTrustedClientIp(request.headers, clientIpSource)
+            if (releaseId && releaseSha && request.url?.split('?')[0] === '/api/health') {
+                response.setHeader('X-Release-Id', releaseId)
+                response.setHeader('X-Release-Sha', releaseSha)
+                response.setHeader('Cache-Control', 'no-store')
+            }
             handle(request, response).catch((error) => {
                 console.error('Failed to handle request', error)
 

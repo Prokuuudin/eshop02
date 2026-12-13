@@ -65,12 +65,15 @@ test.describe('scheduled mailing admin', () => {
     await page.locator('section[aria-labelledby="scheduled-detail"] input[type="file"]').setInputFiles('public/mailings-guide/en/marketing.jpg')
     const upload = await uploadResult
     expect(upload.status()).toBe(201)
-    const image = await upload.json() as { name: string; path: string }
     await page.getByLabel('Image description (required)', { exact: true }).fill('Synthetic preview')
-    const privateImage = await page.request.get(image.path)
+    const privatePreview = page.getByLabel('Letter preview').getByRole('img', { name: 'Synthetic preview', exact: true })
+    await expect(privatePreview).toHaveAttribute('src', /\/api\/admin\/mailings\/scheduled\/.+\/images\//u)
+    const imagePath = await privatePreview.getAttribute('src')
+    if (!imagePath) throw new Error('Missing private image preview URL')
+    const privateImage = await page.request.get(imagePath)
     expect(privateImage.status()).toBe(200)
     expect(privateImage.headers()['cache-control']).toContain('no-store')
-    expect((await page.request.get('/api/media/' + image.name)).status()).toBe(404)
+    expect((await page.request.get('/api/media/' + imagePath.split('/').pop())).status()).toBe(404)
     await page.getByRole('button', { name: 'Save changes', exact: true }).click()
     await expect(page.getByText('Edited synthetic subject', { exact: true })).toBeVisible()
     const task = new URL(page.url()).searchParams.get('task')

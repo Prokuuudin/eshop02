@@ -364,6 +364,7 @@ const ruCommon: Record<string, string> = {
   'breadcrumb.notifications': 'Уведомления',
   'breadcrumb.mailings': 'Рассылки',
   'breadcrumb.testAddresses': 'Тестовые адреса',
+  'breadcrumb.mailingsGuide': 'Руководство',
   'breadcrumb.send': 'Рассылка',
   'breadcrumb.adminLog': 'Лог администраторов',
   'breadcrumb.designSystem': 'Дизайн-система',

@@ -2,7 +2,9 @@
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { useAdminLocale } from '@/lib/use-admin-locale';
+import LocalizedLink from '@/components/LocalizedLink';
 import { mailingsHelp } from './mailings-help';
+import { MAILINGS_PATH } from './mailing-model';
 
 /** The built-in help of the mailings centre (stage 4c): folded by default under the section tabs. */
 export function MailingsHelp(): React.ReactElement {
@@ -12,16 +14,19 @@ export function MailingsHelp(): React.ReactElement {
             <AccordionItem value="help" className="border-b-0">
                 <AccordionTrigger className="py-2 text-sm">{l('Справка: как работают рассылки', 'Help: how mailings work', 'Palīdzība: kā darbojas izsūtnes')}</AccordionTrigger>
                 <AccordionContent>
-                    <div className="grid gap-4 pb-2 md:grid-cols-2">
-                        {mailingsHelp(language).map((section) => (
-                            <section key={section.id} aria-labelledby={`mailing-help-${section.id}`} className="space-y-1">
-                                <h2 id={`mailing-help-${section.id}`} className="text-sm font-semibold">{section.title}</h2>
-                                {section.paragraphs.map((text) => <p key={text.slice(0, 40)} className="text-xs leading-relaxed text-muted-foreground">{text}</p>)}
-                            </section>
-                        ))}
-                    </div>
+                    <ul className="list-disc space-y-1 pb-2 pl-4 text-sm text-muted-foreground">
+                        {mailingsHelp(language).map(hint => <li key={hint}>{hint}</li>)}
+                    </ul>
                 </AccordionContent>
             </AccordionItem>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border py-2 text-sm">
+                <LocalizedLink href={`${MAILINGS_PATH}/guide`} className="underline underline-offset-4">
+                    {l('Руководство со скриншотами', 'Illustrated guide', 'Rokasgrāmata ar ekrānattēliem')}
+                </LocalizedLink>
+                <LocalizedLink href={`${MAILINGS_PATH}/guide#checklist`} className="underline underline-offset-4">
+                    {l('Краткая памятка', 'Quick checklist', 'Īsā atgādne')}
+                </LocalizedLink>
+            </div>
         </Accordion>
     );
 }

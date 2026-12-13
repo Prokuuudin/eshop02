@@ -103,9 +103,9 @@ const steps: OnboardingStep[] = [
         id: 18,
         group: 'week1',
         icon: '🔔',
-        text: 'Изучите раздел «Рассылки»: выбор получателей, каналы уведомлений и предпросмотр. Тестовое уведомление отправляйте только себе, канал «Только личный кабинет»',
-        href: '/admin/mailings?scenario=notification',
-        linkLabel: 'Рассылки',
+        text: 'Пройдите пример из руководства по рассылкам. Проверьте карточку в предпросмотре, а письмо — через «Отправить тестовое письмо» на разрешённый адрес.',
+        href: '/admin/mailings/guide#marketing',
+        linkLabel: 'Открыть руководство',
     },
 
     // Первый месяц
@@ -262,8 +262,8 @@ const stepsEn = toStepTranslations([
         'Email templates',
     ],
     [
-        'Explore Mailings: recipient selection, notification channels and preview. Send test notifications only to yourself, channel «Account only»',
-        'Mailings',
+        'Work through an example in the mailings guide. Check the account card in its preview, and use Send a test letter with an approved address to check the email.',
+        'Open the guide',
     ],
     [
         'Process real orders according to procedure: verify payment and delivery before changing status and use bulk actions only for matching orders',
@@ -362,8 +362,8 @@ const stepsLv = toStepTranslations([
         'E-pasta veidnes',
     ],
     [
-        'Izpētiet sadaļu «Izsūtnes»: saņēmēju izvēli, paziņojumu kanālus un priekšskatījumu. Testa paziņojumu sūtiet tikai sev, kanāls «Tikai konts»',
-        'Izsūtnes',
+        'Izpildiet piemēru izsūtņu rokasgrāmatā. Pārbaudiet kartīti priekšskatījumā, bet vēstulei izmantojiet «Nosūtīt testa vēstuli» ar atļautu adresi.',
+        'Atvērt rokasgrāmatu',
     ],
     [
         'Apstrādājiet pasūtījumus pēc noteiktās kārtības: pirms statusa maiņas pārbaudiet apmaksu un piegādi un grupveida darbības lietojiet tikai vienādai atlasei',

@@ -9,9 +9,8 @@ import { appendServerAudit } from '@/lib/server-audit'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import type { ServerUser } from '@/lib/server-auth'
 import { createMailDraft, SAVED_MAIL_TRANSACTION } from './draft-store'
-import { campaignGroups, finishCampaignDraft } from './campaign'
 import { DETAIL_RETENTION_MS, historyAccess } from './history'
-import { withMailSendLock } from './send-lock'
+import { reconcileCampaign } from './reconcile-campaign'
 import { parseMailTemplateContent, draftContentFromTemplate, type MailDraftAccess, type MailScenario } from './saved-mail'
 
 type Actor = { request: NextRequest; user: ServerUser }
@@ -40,44 +39,10 @@ export async function makeDraftFromHistory(id: string, actor: Actor): Promise<Ac
 }
 
 export async function reconcileHistory(id: string, actor: Actor): Promise<ActionResult> {
-  const where = { id, kind: 'campaign' as const, access: { in: historyAccess(actor.user) } }
-  const match = await prisma.mailSend.findFirst({ where, select: { id: true } })
-  if (!match) return failure(404, 'not_found')
-  const result = await withMailSendLock(id, async check => {
-    await check()
-    return prisma.$transaction(async tx => {
-      const current = await tx.mailSend.findFirst({ where, select: { draftId: true, draftRevision: true, status: true, generation: true, totals: true } })
-      if (!current) return failure(404, 'not_found')
-      if (current.status !== 'running') return failure(409, 'mail_send_already_finished')
-      const finishedAt = new Date()
-      const changed = await tx.mailSend.updateMany({
-        where: { id, status: 'running', generation: current.generation },
-        data: { status: 'interrupted', finishedAt, generation: { increment: 1 }, ownerToken: null },
-      })
-      if (!changed.count) return failure(409, 'mail_send_already_finished')
-      await tx.mailDeliveryAttempt.updateMany({
-        where: { delivery: { sendId: id, channel: 'email', status: 'started' }, outcome: null },
-        data: { outcome: 'smtp_unknown', finishedAt },
-      })
-      await tx.mailDelivery.updateMany({
-        where: { sendId: id, status: 'started', channel: 'email' }, data: { status: 'smtp_unknown', finishedAt },
-      })
-      await tx.mailDelivery.updateMany({
-        where: { sendId: id, OR: [{ status: 'pending' }, { status: 'started', channel: 'app' }] },
-        data: { status: 'not_started', finishedAt },
-      })
-      const groups = await campaignGroups(tx, id)
-      const draft = current.draftId && current.draftRevision ? { id: current.draftId, revision: current.draftRevision } : null
-      await finishCampaignDraft(tx, draft, groups)
-      const previous = current.totals as Prisma.InputJsonObject | null
-      await tx.mailSend.update({ where: { id }, data: { totals: { ...previous, groups } } })
-      await appendServerAudit(tx, actor.request, actor.user, {
-        action: 'mail_send.reconciled', entityType: 'mail_send', entityId: id, after: { groups },
-      })
-      return success({ status: 'interrupted' })
-    }, SAVED_MAIL_TRANSACTION)
-  })
-  return result ?? failure(409, 'mail_send_execution_lock_held')
+  const outcome = await reconcileCampaign(id, { access: historyAccess(actor.user) }, (tx, input) =>
+    appendServerAudit(tx, actor.request, actor.user, input))
+  if (outcome === 'interrupted') return success({ status: outcome })
+  return failure(outcome === 'not_found' ? 404 : 409, outcome)
 }
 
 const retentionInput = z.strictObject({

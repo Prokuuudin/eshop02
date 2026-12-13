@@ -43,6 +43,7 @@ suite('sending a mail draft on isolated PostgreSQL', () => {
   const clients = [`mail-send-a-${tag}`, `mail-send-b-${tag}`]
   const email = (id: string) => `${id}@example.test`
   const assets: string[] = []
+  const recoverySends: string[] = []
   const admin = { id: adminId, email: email(adminId), name: 'Synthetic Admin', platformRole: 'admin', approvalRequired: false, auditLoggingEnabled: true }
   const actor = () => ({ user: admin as unknown as import('@/lib/server-auth').ServerUser, request: new NextRequest('http://localhost/api/admin/mailings/drafts', { method: 'POST' }) })
   const mediaActor = () => { const { user, request } = actor(); return { actor: user, request } }
@@ -104,7 +105,12 @@ suite('sending a mail draft on isolated PostgreSQL', () => {
 
   afterAll(async () => {
     if (!prisma) return
-    await prisma.auditLog.deleteMany({ where: { actorUserId: adminId } })
+    await prisma.auditLog.deleteMany({
+      where: { OR: [
+        { actorUserId: adminId },
+        { actorUserId: 'system:mailings-recovery', entityType: 'mail_send', entityId: { in: recoverySends } },
+      ] },
+    })
     await prisma.user.deleteMany({ where: { id: { in: [adminId, ...clients] } } })
     await prisma.$disconnect()
   })
@@ -323,13 +329,15 @@ suite('sending a mail draft on isolated PostgreSQL', () => {
     expect(await prisma.mailDeliveryAttempt.count({ where: { delivery: { sendId: first.sendId } } })).toBe(2)
   })
 
-  it('won’t reconcile an owned job, then reconciles abandoned slots without retrying SMTP', async () => {
+  it.each(['history', 'worker'])('%s reconciles an abandoned send under the send lock without retrying SMTP', async (source) => {
     const { reconcileHistory } = await import('@/lib/mailings/history-actions')
+    const { reconcileCampaignFromWorker } = await import('@/lib/mailings/reconcile-campaign')
     const { withMailSendLock } = await import('@/lib/mailings/send-lock')
     const { mailHistoryDetail } = await import('@/lib/mailings/history')
     const { id: draftId, revision } = await createDraft('notification', accountsContent({ channel: 'email' }))
     await prisma.mailDraft.update({ where: { id: draftId }, data: { status: 'sending', revision: revision + 1 } })
     const id = randomUUID()
+    recoverySends.push(id)
     await prisma.mailSend.create({
       data: {
         id, kind: 'campaign', actorId: adminId, actorName: admin.name, name: 'Interrupted test', subject: 'Test',
@@ -345,12 +353,41 @@ suite('sending a mail draft on isolated PostgreSQL', () => {
     await withMailSendLock(id, async () => {
       expect(await mailHistoryDetail(id, ['notify'])).toMatchObject({ execution: 'active' })
       expect(await reconcileHistory(id, actor())).toMatchObject({ status: 409, body: { error: 'mail_send_execution_lock_held' } })
+      expect(await reconcileCampaignFromWorker(id, adminId)).toBe('mail_send_execution_lock_held')
     })
     expect(await mailHistoryDetail(id, ['notify'])).toMatchObject({ execution: 'unconfirmed' })
-    expect(await reconcileHistory(id, actor())).toMatchObject({ status: 200, body: { status: 'interrupted' } })
+    const viewer = actor()
+    viewer.user = { ...viewer.user, platformRole: 'customer' }
+    expect(await reconcileHistory(id, viewer)).toEqual({ status: 404, body: { error: 'not_found' } })
+    expect(await reconcileCampaignFromWorker(id, clients[0])).toBe('not_found')
+    expect(await reconcileCampaignFromWorker(id, '')).toBe('not_found')
+    if (source === 'worker') {
+      const outcomes = await Promise.all([
+        reconcileCampaignFromWorker(id, adminId),
+        reconcileCampaignFromWorker(id, adminId),
+      ])
+      expect(outcomes.filter(outcome => outcome === 'interrupted')).toHaveLength(1)
+      expect(outcomes.find(outcome => outcome !== 'interrupted')).toMatch(/^mail_send_(already_finished|execution_lock_held)$/u)
+    } else {
+      expect(await reconcileHistory(id, actor())).toEqual({ status: 200, body: { ok: true, status: 'interrupted' } })
+    }
+    expect(await reconcileCampaignFromWorker(id, adminId)).toBe('mail_send_already_finished')
     expect((await prisma.mailDelivery.findMany({ where: { sendId: id }, select: { status: true } })).map(row => row.status).sort())
       .toEqual(['not_started', 'smtp_unknown'])
     expect(await row(draftId)).toMatchObject({ status: 'unknown' })
+    expect(await prisma.mailDeliveryAttempt.findMany({
+      where: { delivery: { sendId: id } }, select: { outcome: true },
+    })).toEqual([{ outcome: 'smtp_unknown' }])
+    const auditRows = await prisma.auditLog.findMany({ where: { entityId: id, action: 'mail_send.reconciled' } })
+    expect(auditRows).toHaveLength(1)
+    if (source === 'worker') {
+      expect(auditRows[0]).toMatchObject({
+        actorUserId: 'system:mailings-recovery', after: { originalActorId: adminId },
+        sessionHash: null, ipAddress: null, userAgent: null,
+      })
+    } else {
+      expect(auditRows[0]).toMatchObject({ actorUserId: adminId })
+    }
     expect(sendEmailMock).not.toHaveBeenCalled()
   })
 

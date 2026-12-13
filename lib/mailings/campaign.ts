@@ -28,13 +28,22 @@ export type CampaignJob = EmailJob | AppJob
 type Actor = { request: NextRequest; user: ServerUser }
 type CampaignRequest = Actor & { key: string; hash: string; kind: MailSendKind }
 type Result = { status: number; body: Record<string, unknown> }
-type ClaimPlan = Pick<MailSendPlan, 'scenario' | 'access' | 'channels' | 'audience' | 'content' | 'preview' | 'attachments'> & {
+export type CampaignPlan = Pick<MailSendPlan, 'scenario' | 'access' | 'channels' | 'audience' | 'content' | 'preview' | 'attachments'> & {
   draft?: DraftSendRef | null
   jobs: CampaignJob[]
   concurrency?: number
   response: (groups: CampaignGroup[]) => Prisma.InputJsonObject
   /** Refusal checked inside the claim transaction, after the replay lookup (stage 5c test limits). */
   guard?: (tx: ExtendedTransactionClient) => Promise<Result | null>
+}
+
+export type CampaignPreparationFailure = Result & { kind: 'failure' }
+export type CampaignPreparation =
+  | CampaignPreparationFailure
+  | { kind: 'ready'; plan: CampaignPlan }
+
+export function rejectCampaign(status: number, body: Record<string, unknown>): CampaignPreparationFailure {
+  return { kind: 'failure', status, body }
 }
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -103,7 +112,7 @@ export async function campaignGroups(tx: ExtendedTransactionClient, id: string):
 
 export async function finishCampaignDraft(
   tx: ExtendedTransactionClient, draft: DraftSendRef | null | undefined, groups: CampaignGroup[],
-) {
+): Promise<(DraftSendRef & { status: 'unknown' | 'partial' | 'sent' | 'draft' }) | null> {
   if (!draft) return null
   const unknown = groups.some(group => group.status === 'smtp_unknown')
   const delivered = groups.some(group => group.status === 'smtp_accepted' || group.status === 'app_created')
@@ -173,7 +182,7 @@ async function runJob(
   })
 }
 
-export async function executeCampaign(attempt: CampaignRequest, plan: ClaimPlan): Promise<Result> {
+export async function executeCampaign(attempt: CampaignRequest, plan: CampaignPlan): Promise<Result> {
   const id = randomUUID()
   const ownerToken = randomUUID()
   // A test letter (stage 5c) has its own audit actions, apart from campaigns.

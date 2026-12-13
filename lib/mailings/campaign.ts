@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { NextRequest } from 'next/server'
 import type { MailDeliveryChannel, MailDeliveryStatus, MailSendKind, Prisma } from '@/generated/prisma/client'
 import { prisma, type ExtendedTransactionClient } from '@/lib/prisma'
-import { appendServerAudit } from '@/lib/server-audit'
+import { appendServerAudit, type ServerAuditInput } from '@/lib/server-audit'
 import type { ServerUser } from '@/lib/server-auth'
 import { invitationBatchId } from '@/lib/invitation-dispatch'
 import type { CampaignEmailResult } from '@/lib/mailer'
@@ -111,13 +111,13 @@ export async function campaignGroups(tx: ExtendedTransactionClient, id: string):
 }
 
 export async function finishCampaignDraft(
-  tx: ExtendedTransactionClient, draft: DraftSendRef | null | undefined, groups: CampaignGroup[],
-): Promise<(DraftSendRef & { status: 'unknown' | 'partial' | 'sent' | 'draft' }) | null> {
+  tx: ExtendedTransactionClient, draft: DraftSendRef | null | undefined, groups: CampaignGroup[], keepClosed = false,
+): Promise<(DraftSendRef & { status: 'unknown' | 'partial' | 'sent' | 'draft' | 'finished' }) | null> {
   if (!draft) return null
   const unknown = groups.some(group => group.status === 'smtp_unknown')
   const delivered = groups.some(group => group.status === 'smtp_accepted' || group.status === 'app_created')
   const losses = groups.some(group => group.status === 'failed_confirmed' || group.status === 'not_started')
-  const status = unknown ? 'unknown' : delivered ? (losses ? 'partial' : 'sent') : 'draft'
+  const status = unknown ? 'unknown' : delivered ? (losses ? 'partial' : 'sent') : keepClosed ? 'finished' : 'draft'
   const result = await tx.mailDraft.updateMany({
     where: { id: draft.id, status: 'sending', revision: draft.revision + 1 },
     data: { status, revision: { increment: 1 }, sendResult: { groups }, ...(status !== 'draft' ? { sentAt: new Date() } : {}) },
@@ -168,6 +168,7 @@ async function runJob(
   } catch {
     // The eligibility lookup failed before the transport was called.
   }
+  await check()
   await prisma.$transaction(async tx => {
     await owned(tx, id, token)
     const finishedAt = new Date()
@@ -187,12 +188,7 @@ export async function executeCampaign(attempt: CampaignRequest, plan: CampaignPl
   const ownerToken = randomUUID()
   // A test letter (stage 5c) has its own audit actions, apart from campaigns.
   const journal = attempt.kind === 'test' ? 'mail_test' : 'mail_send'
-  const jobs = plan.jobs.map(job => ({ ...job, targetKey: randomUUID() }))
-  const planned = (['app', 'email'] as const).map(channel => {
-    const units = jobs.filter(job => job.channel === channel)
-    const excluded = units.filter(job => job.excludedReason).length
-    return { channel, planned: units.length - excluded, excluded }
-  })
+  const { jobs, planned } = campaignDeliveryPlan(plan.jobs)
   const result = await withMailSendLock(id, async check => {
     const claim = await prisma.$transaction(async tx => {
       // Serializes idempotency lookup and claim, including a request whose draft changed meanwhile.
@@ -223,33 +219,62 @@ export async function executeCampaign(attempt: CampaignRequest, plan: CampaignPl
     if (typeof claim === 'object') return claim
     if (claim === 'replay') return await replayCampaign(attempt) ?? { status: 409, body: { error: 'in_progress' } }
     if (claim === 'draft_conflict') return { status: 409, body: { error: 'draft_conflict' } }
-    const persisted = await prisma.mailDelivery.findMany({ where: { sendId: id }, select: { id: true, targetKey: true } })
-    const deliveryIds = new Map(persisted.map(row => [row.targetKey, row.id]))
-    const concurrency = plan.concurrency ?? 1
-    for (const medium of ['app', 'email'] as const) {
-      const channelJobs = jobs.filter(job => job.channel === medium)
-      for (let i = 0; i < channelJobs.length; i += concurrency) {
-        const batch = await Promise.allSettled(channelJobs.slice(i, i + concurrency).map(async job => {
-          const deliveryId = deliveryIds.get(job.targetKey)
-          if (!deliveryId) throw new Error('mail_delivery_missing')
-          await runJob(job, deliveryId, id, ownerToken, check)
-        }))
-        const failure = batch.find(row => row.status === 'rejected')
-        if (failure) throw failure.reason
-      }
-    }
-    await check()
-    return await prisma.$transaction(async tx => {
-      await owned(tx, id, ownerToken)
-      const groups = await campaignGroups(tx, id)
-      const draft = await finishCampaignDraft(tx, plan.draft, groups)
-      const response = { ...plan.response(groups), ...(draft ? { draft } : {}) }
-      await tx.mailSend.update({ where: { id }, data: { status: 'finished', ownerToken: null, finishedAt: new Date(), totals: { planned, groups, response } } })
-      await appendServerAudit(tx, attempt.request, attempt.user, {
-        action: `${journal}.finished`, entityType: 'mail_send', entityId: id, after: { groups },
-      })
-      return { status: 200, body: { ...response, ok: true, sendId: id } }
-    }, SAVED_MAIL_TRANSACTION)
+    return deliverClaimedCampaign(id, ownerToken, jobs, planned, plan, check,
+      (tx, input) => appendServerAudit(tx, attempt.request, attempt.user, input), journal)
   })
   return result ?? { status: 409, body: { error: 'in_progress' } }
+}
+
+
+export function campaignDeliveryPlan(source: CampaignJob[]): {
+  jobs: Array<CampaignJob & { targetKey: string }>; planned: Array<{ channel: MailDeliveryChannel; planned: number; excluded: number }>
+} {
+  const jobs = source.map(job => ({ ...job, targetKey: randomUUID() }))
+  const planned = (['app', 'email'] as const).map(channel => {
+    const units = jobs.filter(job => job.channel === channel)
+    const excluded = units.filter(job => job.excludedReason).length
+    return { channel, planned: units.length - excluded, excluded }
+  })
+  return { jobs, planned }
+}
+
+/** Deliver a durably claimed send while holding its original session lock. */
+export async function deliverClaimedCampaign(
+  id: string, ownerToken: string,
+  jobs: ReturnType<typeof campaignDeliveryPlan>['jobs'], planned: ReturnType<typeof campaignDeliveryPlan>['planned'],
+  plan: CampaignPlan, check: () => Promise<void>,
+  audit: (tx: ExtendedTransactionClient, input: ServerAuditInput) => Promise<void>,
+  journal = 'mail_send', shouldStop?: () => boolean,
+): Promise<Result> {
+  const persisted = await prisma.mailDelivery.findMany({ where: { sendId: id }, select: { id: true, targetKey: true } })
+  const deliveryIds = new Map(persisted.map(row => [row.targetKey, row.id]))
+  const concurrency = plan.concurrency ?? 1
+  batches: for (const medium of ['app', 'email'] as const) {
+    const channelJobs = jobs.filter(job => job.channel === medium)
+    for (let i = 0; i < channelJobs.length; i += concurrency) {
+      if (shouldStop?.()) break batches
+      const batch = await Promise.allSettled(channelJobs.slice(i, i + concurrency).map(async job => {
+        const deliveryId = deliveryIds.get(job.targetKey)
+        if (!deliveryId) throw new Error('mail_delivery_missing')
+        await runJob(job, deliveryId, id, ownerToken, check)
+      }))
+      const failure = batch.find(row => row.status === 'rejected')
+      if (failure) throw failure.reason
+    }
+  }
+  await check()
+  return await prisma.$transaction(async tx => {
+    await owned(tx, id, ownerToken)
+    if (shouldStop) await tx.mailDelivery.updateMany({
+      where: { sendId: id, status: 'pending' }, data: { status: 'not_started', reason: 'time_budget', finishedAt: new Date() },
+    })
+    const groups = await campaignGroups(tx, id)
+    const draft = await finishCampaignDraft(tx, plan.draft, groups, Boolean(shouldStop))
+    const response = { ...plan.response(groups), ...(draft ? { draft } : {}) }
+    await tx.mailSend.update({ where: { id }, data: { status: 'finished', ownerToken: null, finishedAt: new Date(), totals: { planned, groups, response } } })
+    await audit(tx, {
+      action: `${journal}.finished`, entityType: 'mail_send', entityId: id, after: { groups },
+    })
+    return { status: 200, body: { ...response, ok: true, sendId: id } }
+  }, SAVED_MAIL_TRANSACTION)
 }

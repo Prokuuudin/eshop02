@@ -36,3 +36,10 @@ export function resolveScheduleTime(input: ScheduleTime): ResolvedTime | TimeFai
     error: 'invalid_offset', offsets: options.map(o => o.utcOffsetMinutes),
   }
 }
+
+
+export function scheduleTimeAt(dueAt: Date): ResolvedTime {
+  const localTime = formatter.format(dueAt).replace(' ', 'T')
+  const utcOffsetMinutes = (Date.parse(localTime + ':00Z') - Math.floor(dueAt.getTime() / 60_000) * 60_000) / 60_000
+  return { dueAt, localTime, utcOffsetMinutes, timeZone: SCHEDULING_ZONE }
+}

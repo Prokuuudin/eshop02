@@ -13,6 +13,41 @@ vi.mock('@/lib/server-auth', async (original) => ({
   requireAdminPermission: vi.fn(async () => auth.user ?? NextResponse.json({ error: 'unauthorized' }, { status: 401 })),
 }))
 
+const { smtp, beforeSubmission, beforeSendLock } = vi.hoisted(() => ({ smtp: vi.fn(), beforeSubmission: vi.fn(), beforeSendLock: vi.fn() }))
+vi.mock('@/lib/mailer', async (original) => ({
+  ...await original<typeof import('@/lib/mailer')>(), sendCampaignEmailOnce: smtp,
+}))
+
+vi.mock('@/lib/marketing-suppression', async (original) => {
+  const real = await original<typeof import('@/lib/marketing-suppression')>()
+  return { ...real, sendMarketingCampaignOnce: async (...args: Parameters<typeof real.sendMarketingCampaignOnce>) => {
+    await beforeSubmission()
+    return real.sendMarketingCampaignOnce(...args)
+  } }
+})
+
+vi.mock('@/lib/mailings/send-lock', async (original) => {
+  const real = await original<typeof import('@/lib/mailings/send-lock')>()
+  return { ...real, withMailSendLock: async (...args: Parameters<typeof real.withMailSendLock>) => {
+    await beforeSendLock()
+    return real.withMailSendLock(...args)
+  } }
+})
+
+const { deliveryCheck, beforeDelivery } = vi.hoisted(() => ({ deliveryCheck: vi.fn(), beforeDelivery: vi.fn() }))
+vi.mock('@/lib/mailings/campaign', async (original) => {
+  const real = await original<typeof import('@/lib/mailings/campaign')>()
+  return { ...real, deliverClaimedCampaign: async (
+    id, token, jobs, planned, plan, check, audit, journal, shouldStop,
+  ): ReturnType<typeof real.deliverClaimedCampaign> => {
+    await beforeDelivery()
+    return real.deliverClaimedCampaign(id, token, jobs, planned, plan, async () => {
+      await check()
+      await deliveryCheck()
+    }, audit, journal, shouldStop)
+  } } satisfies typeof real
+})
+
 const suite = process.env.ALLOW_MAIL_DRAFT_DB_TESTS === 'isolated-postgres' ? describe : describe.skip
 const text = { id: 'text', type: 'text', content: [{ type: 'paragraph', children: [{ text: 'Synthetic body' }] }] }
 const body = {
@@ -105,7 +140,15 @@ suite('scheduled mailing HTTP API on isolated PostgreSQL', () => {
     if (!db) return
     await db.scheduledMailingImage.deleteMany({ where: { taskId: { in: tasks } } })
     await db.scheduledMailingAsset.deleteMany({ where: { taskId: { in: tasks } } })
+    const linked = await db.scheduledMailing.findMany({ where: { taskId: { in: tasks } }, select: { mailSendId: true } })
+    const sendIds = linked.flatMap(row => row.mailSendId ? [row.mailSendId] : [])
+    const published = await db.mailSendAsset.findMany({ where: { sendId: { in: sendIds } }, select: { assetName: true } })
     await db.scheduledMailing.deleteMany({ where: { taskId: { in: tasks } } })
+    await db.mailDeliveryAttempt.deleteMany({ where: { delivery: { sendId: { in: sendIds } } } })
+    await db.mailDelivery.deleteMany({ where: { sendId: { in: sendIds } } })
+    await db.mailSendAsset.deleteMany({ where: { sendId: { in: sendIds } } })
+    await db.mailSend.deleteMany({ where: { id: { in: sendIds } } })
+    sharedAssets.push(...published.map(asset => asset.assetName))
     await db.scheduledTask.deleteMany({ where: { id: { in: tasks } } })
     await db.mailDraft.updateMany({ where: { id: { in: draftIds }, status: 'scheduled' }, data: { status: 'draft' } })
     await db.mailDraft.deleteMany({ where: { id: { in: draftIds } } })
@@ -149,8 +192,9 @@ suite('scheduled mailing HTTP API on isolated PostgreSQL', () => {
       item.PATCH(json({ action: 'edit', name: 'Edited', expectedRevision: 1, content: body, audience }, 'PATCH'), ctx(mailing.taskId)),
       item.PATCH(json({ action: 'reschedule', expectedRevision: 1, time: { ...time, localTime: '2099-01-16T12:00' } }, 'PATCH'), ctx(mailing.taskId)),
       item.PATCH(json({ action: 'cancel', expectedRevision: 1 }, 'PATCH'), ctx(mailing.taskId)),
+      item.PATCH(json({ action: 'send_now', expectedRevision: 1 }, 'PATCH'), ctx(mailing.taskId)),
     ])
-    expect(calls.map(response => response.status).sort()).toEqual([200, 409, 409])
+    expect(calls.map(response => response.status).sort()).toEqual([200, 409, 409, 409])
     const current = await db.scheduledMailing.findUniqueOrThrow({ where: { taskId: mailing.taskId }, include: { task: true } })
     if (current.task.status !== 'cancelled') {
       expect((await item.PATCH(json({ action: 'cancel', expectedRevision: 2 }, 'PATCH'), ctx(mailing.taskId))).status).toBe(200)
@@ -300,4 +344,237 @@ suite('scheduled mailing HTTP API on isolated PostgreSQL', () => {
     const after = await item.GET(get(), ctx(result.mailing.taskId))
     expect((await after.json()).mailing.audience).toEqual(fixed)
   })
+  describe('scheduled executor', () => {
+    beforeEach(async () => {
+      await db.scheduledTask.updateMany({ where: { id: { in: tasks } }, data: { status: 'finished' } })
+      smtp.mockReset().mockResolvedValue('smtp_accepted')
+      beforeSubmission.mockReset()
+      beforeSendLock.mockReset()
+      beforeDelivery.mockReset()
+      deliveryCheck.mockReset()
+      vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://shop.example.test')
+    })
+
+    const seedSubscriber = async () => {
+      const email = 'worker-' + randomUUID() + '@example.test'
+      emails.add(email)
+      const row = await db.keyValueSetting.create({ data: {
+        key: 'newsletter:subscriber:' + email, value: { method: 'synthetic', consentAt: new Date().toISOString() },
+      } })
+      return { id: row.subscriptionInstanceId!, email }
+    }
+
+    const sendNow = async (id: string, expectedRevision = 1) => {
+      const reply = await item.PATCH(json({ action: 'send_now', expectedRevision }, 'PATCH'), ctx(id))
+      expect(reply.status).toBe(200)
+      return (await reply.json()).mailing
+    }
+
+    it('sends from a single task despite parallel passes, using the audience at execution and publishing only then', async () => {
+      const { runScheduledMailings } = await import('@/lib/mailings/scheduled-worker')
+      const { id } = await draft()
+      const { mailing } = await create(id)
+      const reply = await upload.POST(new NextRequest(root, {
+        method: 'POST', headers: { 'content-type': 'image/png', 'x-mailing-revision': '1' }, body: png,
+      }), ctx(mailing.taskId))
+      expect(reply.status).toBe(201)
+      const { name, revision } = await reply.json()
+      const content = { ...body, document: { version: 1, blocks: [text, { id: 'hero', type: 'image', asset: name, alt: 'Synthetic' }] } }
+      expect((await item.PATCH(json({ action: 'edit', name: 'Worker test', expectedRevision: revision, content, audience }, 'PATCH'), ctx(mailing.taskId))).status).toBe(200)
+      expect(await db.mediaAsset.findUnique({ where: { name } })).toBeNull()
+      const fresh = await seedSubscriber()
+      await sendNow(mailing.taskId, revision + 1)
+      const runs = await Promise.all([runScheduledMailings(), runScheduledMailings()])
+      expect(runs.map(run => run.result).sort()).toEqual(['busy', 'completed'])
+      const record = await db.scheduledMailing.findUniqueOrThrow({ where: { taskId: mailing.taskId }, include: { mailSend: true } })
+      expect(record.mailSend).toMatchObject({ status: 'finished', actorId: admin.id, draftRevision: 2 })
+      expect(smtp.mock.calls.filter(call => call[0] === fresh.email)).toHaveLength(1)
+      expect(await db.mediaAsset.findUnique({ where: { name } })).not.toBeNull()
+      await db.scheduledTask.update({ where: { id: mailing.taskId }, data: { status: 'running', finishedAt: null } })
+      expect(await runScheduledMailings()).toMatchObject({ result: 'completed', taskId: mailing.taskId })
+      expect(smtp.mock.calls.filter(call => call[0] === fresh.email)).toHaveLength(1)
+      expect(await runScheduledMailings()).toMatchObject({ result: 'idle' })
+    }, 30_000)
+
+    it('marks overdue work missed, retries an abandoned pre-send claim, and denies a revoked operator', async () => {
+      const { runScheduledMailings } = await import('@/lib/mailings/scheduled-worker')
+      const target = await seedSubscriber()
+      const fixed = { kind: 'subscribers_manual', ids: [target.id] }
+      const expired = (await create((await draft()).id, fixed)).mailing.taskId
+      const old = new Date(Date.now() - 31 * 60_000)
+      await db.scheduledTask.update({ where: { id: expired }, data: { dueAt: old, nextAttemptAt: old } })
+      expect(await runScheduledMailings()).toMatchObject({ result: 'missed', taskId: expired })
+      const abandoned = (await create((await draft()).id, fixed)).mailing.taskId
+      await sendNow(abandoned)
+      await db.scheduledTask.update({ where: { id: abandoned }, data: { status: 'running', ownerToken: randomUUID(), generation: 1 } })
+      expect(await runScheduledMailings()).toMatchObject({ result: 'retry_1', taskId: abandoned, generation: 2 })
+      await db.scheduledTask.update({ where: { id: abandoned }, data: { nextAttemptAt: new Date() } })
+      await db.user.update({ where: { id: admin.id }, data: { platformRole: 'customer' } })
+      try {
+        expect(await runScheduledMailings()).toMatchObject({ result: 'operator_forbidden', taskId: abandoned })
+      } finally {
+        await db.user.update({ where: { id: admin.id }, data: { platformRole: 'admin' } })
+      }
+      expect(smtp).not.toHaveBeenCalled()
+      expect(await db.scheduledMailing.findUniqueOrThrow({ where: { taskId: abandoned } })).toMatchObject({ mailSendId: null })
+    })
+
+    it('rechecks the operator after claiming but before creating MailSend', async () => {
+      const { runScheduledMailings } = await import('@/lib/mailings/scheduled-worker')
+      const target = await seedSubscriber()
+      const { mailing } = await create((await draft()).id, { kind: 'subscribers_manual', ids: [target.id] })
+      await sendNow(mailing.taskId)
+      beforeSendLock.mockImplementationOnce(async () => {
+        await db.user.update({ where: { id: admin.id }, data: { platformRole: 'customer' } })
+      })
+      try {
+        expect(await runScheduledMailings()).toMatchObject({ result: 'operator_forbidden', taskId: mailing.taskId, generation: 1 })
+      } finally {
+        await db.user.update({ where: { id: admin.id }, data: { platformRole: 'admin' } })
+      }
+      expect(await db.scheduledMailing.findUniqueOrThrow({ where: { taskId: mailing.taskId } })).toMatchObject({ mailSendId: null })
+      expect(smtp).not.toHaveBeenCalled()
+    })
+
+    it('skips a task held by a concurrent editor and leaves a cancelled task untouched', async () => {
+      const { runScheduledMailings } = await import('@/lib/mailings/scheduled-worker')
+      const target = await seedSubscriber()
+      const { mailing } = await create((await draft()).id, { kind: 'subscribers_manual', ids: [target.id] })
+      await sendNow(mailing.taskId)
+      await db.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM "ScheduledTask" WHERE id = ${mailing.taskId}::uuid FOR UPDATE`
+        expect(await runScheduledMailings()).toMatchObject({ result: 'idle' })
+      })
+      expect((await item.PATCH(json({ action: 'cancel', expectedRevision: 2 }, 'PATCH'), ctx(mailing.taskId))).status).toBe(200)
+      expect(await runScheduledMailings()).toMatchObject({ result: 'idle' })
+      expect(smtp).not.toHaveBeenCalled()
+    })
+
+    it('stops starting deliveries at the soft limit and records the remaining delivery', async () => {
+      const { runScheduledMailings, SCHEDULED_MAILING_BUDGET } = await import('@/lib/mailings/scheduled-worker')
+      const targets = await Promise.all([seedSubscriber(), seedSubscriber()])
+      const { mailing } = await create((await draft()).id, { kind: 'subscribers_manual', ids: targets.map(target => target.id) })
+      const clock = Date.now.bind(Date)
+      await sendNow(mailing.taskId)
+      const time = vi.spyOn(Date, 'now')
+      smtp.mockImplementationOnce(() => {
+        time.mockImplementation(() => clock() + SCHEDULED_MAILING_BUDGET.softMs)
+        return 'smtp_accepted'
+      })
+      try {
+        expect(await runScheduledMailings()).toMatchObject({ result: 'completed', emailAccepted: 1 })
+      } finally {
+        time.mockRestore()
+      }
+      const saved = await db.scheduledMailing.findUniqueOrThrow({ where: { taskId: mailing.taskId } })
+      expect(await db.mailDelivery.count({ where: { sendId: saved.mailSendId!, status: 'not_started', reason: 'time_budget' } })).toBe(1)
+      expect(smtp).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ['after MailSend', false, 0],
+      ['after MailSend with ScheduleError', false, 0],
+      ['after an SMTP attempt was recorded', true, 0],
+      ['after SMTP accepted the message', true, 1],
+    ] as const)('recovers an ordinary exception %s without sending again', async (point, attempted, calls) => {
+      const { runScheduledMailings } = await import('@/lib/mailings/scheduled-worker')
+      const { ScheduleError } = await import('@/lib/mailings/scheduled-store')
+      const target = await seedSubscriber()
+      const { id } = await draft()
+      const { mailing } = await create(id, { kind: 'subscribers_manual', ids: [target.id] })
+      await sendNow(mailing.taskId)
+      const error = point === 'after MailSend with ScheduleError'
+        ? new ScheduleError(400, 'synthetic_delivery_error') : new Error('synthetic_delivery_error')
+      const interruptChecks = () => { deliveryCheck.mockRejectedValue(error) }
+      if (!attempted) beforeDelivery.mockRejectedValueOnce(error)
+      else if (!calls) beforeSubmission.mockImplementationOnce(interruptChecks)
+      else smtp.mockImplementationOnce(() => { interruptChecks(); return 'smtp_accepted' })
+
+      expect(await runScheduledMailings()).toMatchObject({ result: 'recovery_needed', taskId: mailing.taskId, generation: 1 })
+      const running = await db.scheduledMailing.findUniqueOrThrow({
+        where: { taskId: mailing.taskId }, include: { task: true, mailSend: true },
+      })
+      expect(running.task).toMatchObject({ status: 'running', generation: 1, ownerToken: expect.any(String), resultCode: null })
+      expect(running.mailSend).toMatchObject({ status: 'running', ownerToken: expect.any(String) })
+      const sendId = running.mailSend!.id
+      const attempts = await db.mailDeliveryAttempt.findMany({ where: { delivery: { sendId } } })
+      expect(attempts.map(attempt => attempt.outcome)).toEqual(attempted ? [null] : [])
+      expect(smtp).toHaveBeenCalledTimes(calls)
+
+      expect(await runScheduledMailings()).toMatchObject({
+        result: 'interrupted', taskId: mailing.taskId, generation: 2, emailUnknown: attempted ? 1 : 0,
+      })
+      expect(await db.scheduledTask.findUniqueOrThrow({ where: { id: mailing.taskId } })).toMatchObject({
+        status: 'finished', resultCode: 'interrupted', generation: 2, ownerToken: null,
+      })
+      expect(await db.mailSend.findUniqueOrThrow({ where: { id: sendId } })).toMatchObject({ status: 'interrupted', ownerToken: null })
+      expect(await db.mailDelivery.findFirstOrThrow({ where: { sendId } })).toMatchObject({
+        status: attempted ? 'smtp_unknown' : 'not_started',
+      })
+      expect(await db.mailSend.count({ where: { draftId: id } })).toBe(1)
+      expect(await runScheduledMailings()).toMatchObject({ result: 'idle' })
+      expect(smtp).toHaveBeenCalledTimes(calls)
+    })
+
+    it.each(['before', 'after'] as const)('reconciles loss of the advisory session %s SMTP without retrying', async point => {
+      const { runScheduledMailings } = await import('@/lib/mailings/scheduled-worker')
+      const target = await seedSubscriber()
+      const { mailing } = await create((await draft()).id, { kind: 'subscribers_manual', ids: [target.id] })
+      await sendNow(mailing.taskId)
+      const loseSession = async () => {
+        await db.$queryRaw`SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory'
+          AND classid = 602521 AND granted AND pid <> pg_backend_pid()`
+        return 'smtp_accepted'
+      }
+      if (point === 'before') beforeSubmission.mockImplementationOnce(loseSession)
+      else smtp.mockImplementationOnce(loseSession)
+      await expect(runScheduledMailings()).rejects.toThrow()
+      expect(await db.scheduledTask.findUniqueOrThrow({ where: { id: mailing.taskId } })).toMatchObject({
+        status: 'running', generation: 1, ownerToken: expect.any(String), resultCode: null,
+      })
+      expect(await runScheduledMailings()).toMatchObject({ result: 'interrupted', emailUnknown: 1 })
+      expect(await runScheduledMailings()).toMatchObject({ result: 'idle' })
+      expect(smtp).toHaveBeenCalledTimes(point === 'before' ? 0 : 1)
+    }, 30_000)
+
+    it('finishes 500 email deliveries within the local preparation and pass budgets', async () => {
+      const { runScheduledMailings, SCHEDULED_MAILING_BUDGET } = await import('@/lib/mailings/scheduled-worker')
+      const users = Array.from({ length: 500 }, (_, i) => ({
+        id: 'worker-cap-' + tag + '-' + i, email: 'account-cap-' + i + '-' + tag + '@example.test',
+        passwordHash: 'synthetic', name: 'Synthetic', platformRole: 'customer', marketingConsent: true,
+      }))
+      userIds.push(...users.map(row => row.id))
+      await db.user.createMany({ data: users })
+      const fixed = { kind: 'accounts_manual', ids: users.map(row => row.id) }
+      const { mailing } = await create((await draft()).id, fixed)
+      await sendNow(mailing.taskId)
+      const start = Date.now()
+      try {
+        expect(await runScheduledMailings()).toMatchObject({ result: 'completed', plannedJobs: 1000, emailAccepted: 500 })
+        expect(smtp).toHaveBeenCalledTimes(500)
+        expect(Date.now() - start).toBeLessThan(SCHEDULED_MAILING_BUDGET.softMs)
+      } finally {
+        await db.user.updateMany({ where: { id: { in: users.map(row => row.id) } }, data: { marketingConsent: false } })
+      }
+    }, 90_000)
+
+    it('refuses a dynamic audience above 500 before claiming MailSend', async () => {
+      const { runScheduledMailings } = await import('@/lib/mailings/scheduled-worker')
+      const { mailing } = await create((await draft()).id)
+      const addresses = Array.from({ length: 501 }, (_, i) => 'cap-' + i + '-' + tag + '@example.test')
+      for (const address of addresses) emails.add(address)
+      try {
+        await db.keyValueSetting.createMany({ data: addresses.map(email => ({
+          key: 'newsletter:subscriber:' + email, value: { method: 'synthetic' },
+        })) })
+        await sendNow(mailing.taskId)
+        expect(await runScheduledMailings()).toMatchObject({ result: 'too_many_recipients' })
+        expect(smtp).not.toHaveBeenCalled()
+        expect(await db.scheduledMailing.findUniqueOrThrow({ where: { taskId: mailing.taskId } })).toMatchObject({ mailSendId: null })
+      } finally {
+        await db.keyValueSetting.deleteMany({ where: { key: { in: addresses.map(email => 'newsletter:subscriber:' + email) } } })
+      }
+    }, 30_000)
+  })
+
 })

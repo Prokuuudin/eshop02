@@ -4,7 +4,15 @@ import { Client as NeonClient } from '@neondatabase/serverless'
 import { Client as PgClient } from 'pg'
 
 /** Pin a direct database session. Transaction-mode pooling cannot hold this lock. */
-export async function withMailSendLock<T>(id: string, run: (check: () => Promise<void>) => Promise<T>): Promise<T | null> {
+export function withMailSendLock<T>(id: string, run: (check: () => Promise<void>) => Promise<T>): Promise<T | null> {
+  return withSessionLock('602519', id, run)
+}
+
+export function withScheduledMailingsLock<T>(run: (check: () => Promise<void>) => Promise<T>): Promise<T | null> {
+  return withSessionLock('602521', 'mailing.send', run)
+}
+
+async function withSessionLock<T>(namespace: string, id: string, run: (check: () => Promise<void>) => Promise<T>): Promise<T | null> {
   const raw = process.env.DATABASE_URL || process.env.POSTGRES_PRISMA_URL || process.env.POSTGRES_URL || process.env.POSTGRES_URL_NON_POOLING
   if (!raw) throw new Error('mail_send_database_unavailable')
   const connectionString = raw.replace('-pooler.', '.')
@@ -18,7 +26,7 @@ export async function withMailSendLock<T>(id: string, run: (check: () => Promise
   client.on('end', () => { usable = false })
   try {
     await client.connect()
-    const result = await query('SELECT pg_try_advisory_lock(602519, hashtext($1)) AS acquired', [id])
+    const result = await query('SELECT pg_try_advisory_lock($1::int, hashtext($2)) AS acquired', [namespace, id])
     if (!result.rows[0]?.acquired) return null
     return await run(async () => {
       if (!usable) throw new Error('mail_send_ownership_lost')

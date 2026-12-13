@@ -46,7 +46,7 @@ function assetName(value: string): string | null {
 
 /** Resolve account eligibility for preview or build a send plan using the same channel rules. */
 export async function prepareAccountCampaign(
-  body: AccountCampaignInput,
+  body: AccountCampaignInput, db: ExtendedTransactionClient = prisma,
 ): Promise<CampaignPreparation | { kind: 'preview'; body: Record<string, unknown> }> {
   const userIds = [...new Set(Array.isArray(body?.userIds) ? body.userIds.filter((id): id is string => typeof id === 'string' && id.length > 0) : [])]
   const type: AllowedType = NOTIFICATION_TYPES.includes(body?.type as AllowedType) ? body?.type as AllowedType : 'info'
@@ -59,7 +59,7 @@ export async function prepareAccountCampaign(
 
   // Planned from the database on every call (preview and send alike): the page's badges
   // are only a hint, this is what decides who receives what.
-  const users = await prisma.user.findMany({
+  const users = await db.user.findMany({
     where: {
       id: { in: userIds },
       platformRole: 'customer',
@@ -73,8 +73,8 @@ export async function prepareAccountCampaign(
   })
   const userIdsFound = users.map((u) => u.id)
   const [suppressedIds, subscribedIds] = await Promise.all([
-    suppressedUserIds(prisma, userIdsFound).then((list) => new Set(list)),
-    newsletterSubscriberUserIds(prisma, userIdsFound).then((list) => new Set(list)),
+    suppressedUserIds(db, userIdsFound).then((list) => new Set(list)),
+    newsletterSubscriberUserIds(db, userIdsFound).then((list) => new Set(list)),
   ])
   const basePlans = users.map((u) => ({ u, plan: planRecipient(type, { ...u, marketingSuppressed: suppressedIds.has(u.id), newsletterSubscribed: subscribedIds.has(u.id) }) }))
   const planned = basePlans.map(({ u, plan }) => ({ u, plan: narrowPlan(plan, channel) }))
@@ -127,7 +127,7 @@ export async function prepareAccountCampaign(
   const doc: MailDocument = parsed.doc
   if (!documentHasText(doc)) return rejectCampaign(400, { error: 'body_required' })
   const imageAssets = documentImageAssets(doc)
-  if (!await verifyMailImages([...imageAssets, ...(typeof appImage === 'string' ? [appImage] : [])])) return rejectCampaign(400, { error: 'invalid_image_asset' })
+  if (!await verifyMailImages([...imageAssets, ...(typeof appImage === 'string' ? [appImage] : [])], db)) return rejectCampaign(400, { error: 'invalid_image_asset' })
   const assetSrc = mailImageSrc(getSiteUrl())
   if (imageAssets.length && !assetSrc) return rejectCampaign(503, { error: 'image_https_unavailable' })
   if (attachments.length > 3 || attachments.some((item) => !assetName(item.path) || !item.name.trim() || item.name.length > 150)) return rejectCampaign(400, { error: 'invalid_attachments', max: 3 })
@@ -137,7 +137,7 @@ export async function prepareAccountCampaign(
   }
   const link = rawLink || null
   const requestedNames = attachments.map((item) => assetName(item.path) as string)
-  const assets = requestedNames.length ? await prisma.mediaAsset.findMany({ where: { name: { in: requestedNames } }, select: { name: true, mimeType: true, size: true, data: true } }) : []
+  const assets = requestedNames.length ? await db.mediaAsset.findMany({ where: { name: { in: requestedNames } }, select: { name: true, mimeType: true, size: true, data: true } }) : []
   if (assets.length !== new Set(requestedNames).size) return rejectCampaign(400, { error: 'asset_not_found' })
   const attachmentAssets = attachments.map((item) => ({ item, asset: assets.find((asset) => asset.name === assetName(item.path))! }))
   if (attachmentAssets.reduce((sum, entry) => sum + entry.asset.size, 0) > 20 * 1024 * 1024) return rejectCampaign(400, { error: 'attachments_too_large' })

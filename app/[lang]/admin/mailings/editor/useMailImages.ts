@@ -14,6 +14,7 @@ export type MailImageUpload = { name: string } | { error: 'size' | 'format' | 'u
 export type MailImages = {
     library: MailImageLibrary | null;
     loadLibrary: () => Promise<void>;
+    src?: (name: string) => string;
     upload: (file: File) => Promise<MailImageUpload>;
 };
 

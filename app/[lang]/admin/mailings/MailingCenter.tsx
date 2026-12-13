@@ -7,7 +7,8 @@ import { marketingAudiences, type MailingScenario, type MailingStart } from './m
 import { useMarketingEmailComposer } from './useMarketingEmailComposer';
 import { MarketingEmailComposer } from './MarketingEmailComposer';
 import { ServiceNotificationComposer } from './ServiceNotificationComposer';
-import { MailingsTabs } from './MailingsTabs';
+import { CreateSchedule, ScheduleMode } from './scheduled/CreateSchedule';
+import { MailingsTabs, useMailingScheduling } from './MailingsTabs';
 import { DraftStatusBar, copyDraftName } from './DraftStatusBar';
 import { useDraftPersistence, useLateBridge } from './useDraftPersistence';
 import { copyAudienceHint, marketingDraftContent, type DraftSeed, type OpenedDraft } from './draft-model';
@@ -25,6 +26,9 @@ function MarketingScenario({ start, canMarketingEmail, canNotify, opened, seed, 
 }): React.ReactElement {
     const { l } = useAdminLocale();
     const late = useLateBridge();
+    const canSchedule = useMailingScheduling();
+    const [planned, setPlanned] = useState(false);
+    const [scheduling, setScheduling] = useState(false);
     const saved = opened?.content ?? seed?.content ?? null;
     // A saved or copied mailing without an audience (Д1) and one from a template start with none
     // chosen: the default audience is offered only to a new, empty form.
@@ -53,7 +57,11 @@ function MarketingScenario({ start, canMarketingEmail, canNotify, opened, seed, 
     return (
         <div className="space-y-5">
             <DraftStatusBar draft={persistence} idPrefix="mailing-marketing" canTest={canMarketingEmail} />
-            <MarketingEmailComposer state={state} canMarketingEmail={canMarketingEmail} canNotify={canNotify} locked={state.busy || persistence.readonly} />
+            {canSchedule && !persistence.readonly && <ScheduleMode planned={planned} setPlanned={setPlanned} disabled={state.busy || scheduling} />}
+            <MarketingEmailComposer state={state} canMarketingEmail={canMarketingEmail} canNotify={canNotify}
+                locked={state.busy || persistence.readonly || scheduling} planned={canSchedule && planned} />
+            {canSchedule && planned && <CreateSchedule key={content.audience?.kind ?? 'none'} draft={persistence} disabled={state.busy}
+                setBusy={setScheduling} />}
         </div>
     );
 }

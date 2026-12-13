@@ -14,6 +14,7 @@ import { documentForSend } from './draft-send-model'
 import { documentHasText, documentImageAssets, MAIL_LIMITS, parseMailDocument } from './document'
 import { allowedDraftAccess, mailNameSchema, mediaAssetNameFromPath, parseMailDraftContent, MAIL_SCENARIOS, SAVED_MAIL_LIMITS, type MailDraftAccess, type MailDraftContent, type MailScenario } from './saved-mail'
 import { estimateScheduledAudience, type ScheduledEstimate } from './scheduled-audience'
+import { isScheduledBroadcast, scheduledSnapshot } from './scheduled-content'
 import { resolveScheduleTime, scheduleTimeAt } from './scheduled-time'
 import type { ScheduleChange, ScheduleCreate, ScheduledAudience, ScheduleTime } from './scheduled-input'
 
@@ -25,9 +26,8 @@ export class ScheduleError extends Error {
 
 const deny = (): never => { throw new ScheduleError(404, 'not_found') }
 const accessFor = (user: ServerUser) => allowedDraftAccess(mailingCapabilities(user))
-const isBroadcast = (audience: ScheduledAudience) =>
-  audience.kind === 'broadcast_list' || audience.kind === 'broadcast_segment' || audience.kind === 'subscribers_manual'
-export const scheduledAudienceAccess = (audience: ScheduledAudience): MailDraftAccess => isBroadcast(audience) ? 'marketing_email' : 'notify'
+
+export const scheduledAudienceAccess = (audience: ScheduledAudience): MailDraftAccess => isScheduledBroadcast(audience) ? 'marketing_email' : 'notify'
 
 const taskView = { status: true, dueAt: true, resultCode: true, finishedAt: true } as const
 const summary = {
@@ -80,7 +80,7 @@ export function scheduleContent(scenario: MailScenario, raw: unknown, audience: 
   if (!parsed.ok) throw new ScheduleError(400, parsed.error, { path: parsed.path, reason: parsed.reason })
   const content = parsed.content
   if (content.audience !== null) throw new ScheduleError(400, 'use_schedule_audience')
-  const broadcast = isBroadcast(audience)
+  const broadcast = isScheduledBroadcast(audience)
   if (broadcast && (scenario !== 'marketing' || content.channel !== 'email' || content.attachments.length)) {
     throw new ScheduleError(400, 'audience_channel_mismatch')
   }
@@ -183,7 +183,7 @@ export async function createScheduledMailing(input: ScheduleCreate, caller: Save
     if (!scenario) throw new ScheduleError(400, 'invalid_scenario')
     const parsed = parseMailDraftContent(scenario, draft.content)
     if (!parsed.ok) throw new ScheduleError(400, parsed.error)
-    const content = scheduleContent(scenario, { ...parsed.content, audience: null }, input.audience)
+    const content = scheduleContent(scenario, scheduledSnapshot(parsed.content, input.audience), input.audience)
     const estimate = await validateSelection(tx, input.audience, content)
     const { dueAt, ...local } = await futureTime(tx, input.time)
     const task = await tx.scheduledTask.create({ data: { type: 'mailing_send', dueAt, nextAttemptAt: dueAt } })

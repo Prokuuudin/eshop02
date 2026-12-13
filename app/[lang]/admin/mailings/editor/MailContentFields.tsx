@@ -36,7 +36,7 @@ export function MailContentFields({ draft, idPrefix, disabled, errorBlock, accen
     const titleId = `${idPrefix}-content-title`;
     const subjectLength = draft.subject.trim().length;
     const preheaderLength = (draft.doc.preheader ?? '').trim().length;
-    const previewHtml = previewMailHtml(draft.docForSend, sampleVars, typeof window === 'undefined' ? '' : window.location.origin, { accent, unsubscribe });
+    const previewHtml = previewMailHtml(draft.docForSend, sampleVars, typeof window === 'undefined' ? '' : window.location.origin, { accent, unsubscribe, assetSrc: draft.images.src });
 
     return (
         <div className="mail-content space-y-5">

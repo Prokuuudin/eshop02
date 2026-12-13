@@ -12,6 +12,7 @@ import { MAILINGS_PATH } from './mailing-model';
 import { copyAudienceHint, copyDraftName, draftStatusHint, draftStatusLabel, sendingLooksStale } from './draft-model';
 import { SaveAsTemplate } from './SaveAsTemplate';
 import { SendTestEmail } from './SendTestEmail';
+import { useMailingScheduling } from './MailingsTabs';
 import { MailingHistoryLink } from './SendFeedback';
 import type { DraftPersistence } from './useDraftPersistence';
 
@@ -46,6 +47,7 @@ export function DraftStatusBar({ draft, idPrefix, canTest = false }: {
 }): React.ReactElement {
     const { l, locale } = useAdminLocale();
     const { state } = draft;
+    const canSchedule = useMailingScheduling();
     const [copyError, setCopyError] = useState<string | null>(null);
     const [copyNotice, setCopyNotice] = useState<boolean | null>(null);
     const [copying, setCopying] = useState(false);
@@ -98,7 +100,9 @@ export function DraftStatusBar({ draft, idPrefix, canTest = false }: {
                 </p>
                 <p className="text-xs">{draftStatusHint(state.status ?? 'sending', l, stale)}</p>
                 <div className="flex flex-wrap gap-2">
-                    <MailingHistoryLink check={state.status !== 'sent'} />
+                    {state.status === 'scheduled' && canSchedule
+                        ? <Button asChild size="sm" variant="outline"><LocalizedLink href={MAILINGS_PATH + '/scheduled'}>{l('???????????????', 'Scheduled', 'Iepl?not?s')}</LocalizedLink></Button>
+                        : <MailingHistoryLink check={state.status !== 'sent'} />}
                     {state.status !== 'sending' || stale ? (
                         <Button type="button" size="sm" variant="outline" disabled={copying} onClick={() => void duplicateAndOpen()}>
                             {l('Дублировать', 'Duplicate', 'Dublēt')}

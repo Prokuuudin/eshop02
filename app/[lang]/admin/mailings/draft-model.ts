@@ -141,6 +141,8 @@ type Translate = (ru: string, en: string, lv: string) => string;
 export function draftStatusLabel(status: string, l: Translate, stale = false): string {
     switch (status) {
         case 'draft': return l('Черновик', 'Draft', 'Melnraksts');
+        case 'scheduled': return l('?????????????', 'Scheduled', 'Iepl?nota');
+        case 'finished': return l('?????????', 'Finished', 'Pabeigta');
         case 'sending': return stale
             ? l('Отправка не подтверждена', 'Sending not confirmed', 'Sūtīšana nav apstiprināta')
             : l('Отправляется', 'Sending', 'Tiek sūtīts');
@@ -154,6 +156,8 @@ export function draftStatusLabel(status: string, l: Translate, stale = false): s
 /** What a read-only draft's status means for the administrator. */
 export function draftStatusHint(status: string, l: Translate, stale = false): string {
     switch (status) {
+        case 'scheduled': return l('????????? ????? ????????? ?? ??????? ?????????????????.', 'Manage the mailing in the Scheduled tab.', 'P?rvaldiet izs?tni ciln? ?Iepl?not?s?.');
+        case 'finished': return l('?????????? ???????? ? ???????.', 'Results are available in history.', 'Rezult?ti ir pieejami v?stur?.');
         case 'sending': return stale
             ? l(
                 'Отправка может ещё идти. Часть сообщений могла уйти. Проверьте историю. Если по ней непонятно, завершилась ли отправка, обратитесь к ответственному администратору.',

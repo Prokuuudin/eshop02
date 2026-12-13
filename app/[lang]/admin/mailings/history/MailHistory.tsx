@@ -120,8 +120,8 @@ async function requestJson<T>(path: string, signal?: AbortSignal): Promise<T> {
     return response.json() as Promise<T>;
 }
 
-export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft }: {
-    canReadDeliveries: boolean; canAnonymize: boolean; legacyDraft?: string;
+export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft, initialSend }: {
+    canReadDeliveries: boolean; canAnonymize: boolean; legacyDraft?: string; initialSend?: string;
 }): React.ReactElement {
     const { l, locale, language } = useAdminLocale();
     const router = useRouter();
@@ -129,7 +129,7 @@ export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft }: {
     const [filters, setFilters] = useState('');
     const [cursor, setCursor] = useState<string | null>(null);
     const [rows, setRows] = useState<Page<Row>>(emptyPage);
-    const [selected, setSelected] = useState<string | null>(null);
+    const [selected, setSelected] = useState<string | null>(initialSend ?? null);
     const [detail, setDetail] = useState<Detail | null>(null);
     const [deliveryCursor, setDeliveryCursor] = useState<string | null>(null);
     const [deliveries, setDeliveries] = useState<Page<Delivery>>(emptyPage);

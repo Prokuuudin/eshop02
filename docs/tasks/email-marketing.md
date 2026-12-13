@@ -81,7 +81,8 @@ JPEG/PNG с X-Mailing-Revision; чтение находится в /{id}/images/
 PostgreSQL-сценариев API. Исходные данные подтверждения подписки при
 заполнении UUID сохранены. TypeScript, целевой ESLint и кодировка прошли.
 
-Следующий шаг — CI и ревью PR. Для 5d-3 — проверять переключатель и права
+[PR #147 и его проверки](https://github.com/Prokuuudin/eshop02/pull/147/checks).
+Следующий шаг — ревью. Для 5d-3 — проверять переключатель и права
 подтвердившего оператора до захвата и внутри фиксации MailSend. Связь
 ScheduledTask → ScheduledMailing → MailSend и исходного оператора сверять
 перед системной сверкой (getScheduledCampaignForRecovery). При старте в

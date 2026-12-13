@@ -140,7 +140,7 @@ suite('scheduled mailing HTTP API on isolated PostgreSQL', () => {
   it('replays creation, serializes revision changes and restores the original draft on cancellation', async () => {
     const { id } = await draft()
     const { mailing } = await create(id)
-    expect((await create(id)).mailing.taskId).toBe(mailing.taskId)
+    expect(await create(id)).toMatchObject({ replayed: true, mailing: { taskId: mailing.taskId, revision: 1 } })
     expect((await db.mailDraft.findUniqueOrThrow({ where: { id } })).status).toBe('scheduled')
     // Previous application candidates for renaming/deletion still meet the DB guard.
     await expect(db.mailDraft.update({ where: { id }, data: { name: 'Legacy rename' } })).rejects.toThrow()
@@ -158,6 +158,46 @@ suite('scheduled mailing HTTP API on isolated PostgreSQL', () => {
     expect(await db.mailDraft.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'draft', revision: 3 })
     expect(await db.scheduledMailing.findUniqueOrThrow({ where: { taskId: mailing.taskId } })).toMatchObject({ content: null, audience: null, mailSendId: null })
   })
+
+  it('replays a rescheduled mailing at its current revision and due date', async () => {
+    const { id } = await draft()
+    const { mailing } = await create(id)
+    const movedTime = { ...time, localTime: '2099-01-16T12:00' }
+    const moved = await item.PATCH(json({ action: 'reschedule', expectedRevision: 1, time: movedTime }, 'PATCH'), ctx(mailing.taskId))
+    expect(moved.status).toBe(200)
+    expect(await create(id)).toMatchObject({
+      replayed: true,
+      mailing: {
+        taskId: mailing.taskId, revision: 2, localTime: movedTime.localTime,
+        task: { status: 'scheduled', dueAt: '2099-01-16T10:00:00.000Z' },
+      },
+    })
+    expect(await db.scheduledMailing.count({ where: { draftId: id } })).toBe(1)
+    expect(await db.mailDraft.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'scheduled', revision: 2 })
+  })
+
+  it.each(['cancelled', 'missed', 'running', 'finished'] as const)(
+    'reports a creation replay for a %s task as a conflict with its current status',
+    async status => {
+      const { id } = await draft()
+      const { mailing } = await create(id)
+      if (status === 'cancelled') {
+        const cancellation = await item.PATCH(json({ action: 'cancel', expectedRevision: 1 }, 'PATCH'), ctx(mailing.taskId))
+        expect(cancellation.status).toBe(200)
+      } else {
+        await db.scheduledTask.update({ where: { id: mailing.taskId }, data: { status } })
+      }
+      const replay = await routes.POST(json({ draftId: id, draftRevision: 1, time, audience }))
+      expect(replay.status).toBe(409)
+      expect(await replay.json()).toEqual({
+        error: 'schedule_not_active', taskId: mailing.taskId, status, revision: status === 'cancelled' ? 2 : 1,
+      })
+      expect(await db.scheduledMailing.count({ where: { draftId: id } })).toBe(1)
+      expect(await db.mailDraft.findUniqueOrThrow({ where: { id } })).toMatchObject(
+        status === 'cancelled' ? { status: 'draft', revision: 3 } : { status: 'scheduled', revision: 2 },
+      )
+    },
+  )
 
   it('isolates private images and pins shared materials through an old-release write', async () => {
     const assetName = 'broadcast-banner-' + randomUUID() + '.png'

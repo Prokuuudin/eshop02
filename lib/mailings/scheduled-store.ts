@@ -42,7 +42,7 @@ const detail = {
 } as const
 type ScheduledSummary = Prisma.ScheduledMailingGetPayload<{ select: typeof summary }>
 type ScheduledDetail = Prisma.ScheduledMailingGetPayload<{ select: typeof detail }>
-type ChangedSchedule = { mailing: ScheduledDetail; estimate?: ScheduledEstimate }
+type ChangedSchedule = { mailing: ScheduledDetail; estimate?: ScheduledEstimate; replayed?: true }
 
 export async function listScheduledMailings(user: ServerUser, after: string | undefined): Promise<{
   mailings: ScheduledSummary[]; next: string | null
@@ -165,9 +165,14 @@ export async function createScheduledMailing(input: ScheduleCreate, caller: Save
       if (existing.creationHash !== creationHash || existing.createdById !== actor.user.id) {
         throw new ScheduleError(409, 'schedule_create_conflict')
       }
+      if (existing.task.status !== 'scheduled' || existing.mailSendId) {
+        throw new ScheduleError(409, 'schedule_not_active', {
+          taskId: existing.taskId, status: existing.task.status, revision: existing.revision,
+        })
+      }
       const { creationHash: _hash, ...mailing } = existing
       void _hash
-      return { mailing }
+      return { mailing, replayed: true }
     }
     const draft = await tx.mailDraft.findFirst({ where: { id: input.draftId, access: { in: allowed } } })
     if (!draft) return deny()

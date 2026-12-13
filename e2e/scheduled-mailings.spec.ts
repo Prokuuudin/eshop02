@@ -76,7 +76,7 @@ test.describe('scheduled mailing admin', () => {
     expect((await page.request.get('/api/media/' + imagePath.split('/').pop())).status()).toBe(404)
     await page.getByRole('button', { name: 'Save changes', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
-    await expect(page.getByText('Edited synthetic subject', { exact: true })).toBeVisible()
+    await expect(page.getByRole('paragraph').filter({ hasText: /^Edited synthetic subject$/u })).toBeVisible()
     const task = new URL(page.url()).searchParams.get('task')
     expect(task).toBeTruthy()
     const currentResponse = await page.request.get(scheduled + '/' + task)

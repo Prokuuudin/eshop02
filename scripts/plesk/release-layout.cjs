@@ -25,7 +25,7 @@ function release(layout, id) {
   if (fs.realpathSync(dir) !== dir) throw new Error('Release must be a physical directory')
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, '.release.json'), 'utf8'))
   if (manifest.id !== id || manifest.sha !== id.slice(0, 40)) throw new Error('Invalid release manifest')
-  return { dir, ...manifest }
+  return { dir, id, sha: manifest.sha, inventory: manifest.inventory }
 }
 
 function activeRelease(paths) {

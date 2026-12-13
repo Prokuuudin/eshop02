@@ -31,17 +31,19 @@ case "$command" in
       printf '%s previous run active; deferred %s\n' "$(date -Is)" "$task"
       exit 75
     fi
-    release_dir=$(node "$scripts/release.mjs" "$app" cwd")
+    release_dir=$(node "$scripts/release.mjs" "$app" cwd)
     cd "$release_dir"
     exec npm run "$npm_script"
     ;;
   build|activate|recover)
     exec 7>"$home/deploy.lock"
     flock -n 7
-    if [[ "$command" != build ]]; then
-      exec 8>"$home/jobs.lock"
-      flock -x -w "${HAIRSHOP_JOB_DRAIN_SECONDS:-60}" 8
+    if [[ "$command" == build ]]; then
+      exec timeout --signal=TERM --kill-after=30s "${HAIRSHOP_BUILD_TIMEOUT:-25m}" \
+        node "$scripts/release.mjs" "$app" "$command" "$@"
     fi
+    exec 8>"$home/jobs.lock"
+    flock -x -w "${HAIRSHOP_JOB_DRAIN_SECONDS:-60}" 8
     exec node "$scripts/release.mjs" "$app" "$command" "$@"
     ;;
   *) exit 2 ;;

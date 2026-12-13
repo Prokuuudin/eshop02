@@ -33,7 +33,7 @@ function hash(data) {
 }
 
 function publishStatic(source, assets) {
-  const inventory = {}
+  const inventory = Object.create(null)
   for (const entry of fs.readdirSync(source, { recursive: true, withFileTypes: true })) {
     if (entry.isDirectory()) continue
     if (!entry.isFile()) throw new Error('Unexpected non-regular file in Next.js static output')
@@ -81,6 +81,9 @@ function build(paths, source, sha, buildFile) {
 
   fs.mkdirSync(paths.releases, { recursive: true })
   fs.mkdirSync(paths.assets, { recursive: true })
+  if (fs.readdirSync(paths.releases).length >= 3) {
+    throw new Error('Review release retention before starting another build')
+  }
   fs.mkdirSync(dir)
   const archive = path.join(dir, '.source.tar')
   run('git', ['-C', source, 'archive', '--output', archive, sha])
@@ -175,12 +178,13 @@ async function verify(site, target, previous, deadlineMs) {
   throw new Error(`Release verification timed out: ${lastError?.message ?? 'too few successful samples'}`)
 }
 
-async function activate(paths, command, site, requested, seconds = '45') {
+async function activate(paths, command, site, requested, healthSeconds) {
   const url = new URL(site)
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === '127.0.0.1')) {
     throw new Error('Use public HTTPS or an isolated loopback rehearsal')
   }
-  const deadlineMs = Number(seconds) * 1000
+  const seconds = command === 'recover' ? requested : healthSeconds
+  const deadlineMs = Number(seconds ?? '45') * 1000
   if (!Number.isInteger(deadlineMs) || deadlineMs < 2000 || deadlineMs > 120000) {
     throw new Error('Health deadline must be between 2 and 120 seconds')
   }

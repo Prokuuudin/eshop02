@@ -31,11 +31,11 @@ export function TestAddressManager(): React.ReactElement {
         switch (error) {
             case 'invalid_address': return l('Введите один точный email-адрес.', 'Enter one exact email address.', 'Ievadiet vienu precīzu e-pasta adresi.');
             case 'invalid_label': return l('Укажите метку (почтовый клиент), до 60 символов.', 'Enter a label (mail client), up to 60 characters.', 'Norādiet iezīmi (pasta klients), līdz 60 rakstzīmēm.');
-            case 'invalid_operator': return l('Выберите оператора.', 'Choose an operator.', 'Izvēlieties operatoru.');
+            case 'invalid_operator': return l('Выберите администратора, который будет отправлять тест.', 'Choose the administrator who will send the test.', 'Izvēlieties administratoru, kurš sūtīs testa vēstuli.');
             case 'already_allowed': return l('Этот адрес уже разрешён этому оператору.', 'This address is already allowed for this operator.', 'Šī adrese šim operatoram jau ir atļauta.');
             case 'too_many': return l(`У оператора уже ${max} адресов.`, `The operator already has ${max} addresses.`, `Operatoram jau ir ${max} adreses.`);
             case 'not_found': return l('Запись уже отключена или не найдена.', 'The entry is already disabled or not found.', 'Ieraksts jau ir atspējots vai nav atrasts.');
-            case 'forbidden': return l('Нет прав на управление списком.', 'You may not manage the list.', 'Jums nav tiesību pārvaldīt sarakstu.');
+            case 'forbidden': return l('Списком управляет администратор с доступом к рассылкам и пользователям.', 'An administrator with access to mailings and users manages this list.', 'Sarakstu pārvalda administrators ar piekļuvi izsūtnēm un lietotājiem.');
             default: return l('Не удалось выполнить действие. Повторите.', 'The action failed. Try again.', 'Darbību neizdevās izpildīt. Mēģiniet vēlreiz.');
         }
     }, [l]);
@@ -94,21 +94,21 @@ export function TestAddressManager(): React.ReactElement {
         <main className="mailing-test-addresses w-full space-y-6 py-4 text-foreground">
             <div>
                 <h1 className="text-3xl font-bold">{l('Рассылки', 'Mailings', 'Izsūtnes')}</h1>
-                <MailingsTabs current="create" />
+                <MailingsTabs current="test-addresses" />
                 <MailingsHelp />
             </div>
             <section className="space-y-2">
                 <h2 className="text-xl font-semibold">{l('Тестовые адреса', 'Test addresses', 'Testa adreses')}</h2>
                 <p className="text-sm text-muted-foreground">
                     {l(
-                        'Тестовое письмо уходит только на адрес из этого списка, закреплённый за оператором: его собственный ящик или выделенный тестовый под его контролем. Перед добавлением адрес подтверждает владелец магазина. Без масок и групп — только точные адреса.',
-                        'A test letter goes only to an address from this list, assigned to an operator: their own mailbox or a dedicated test mailbox under their control. The shop owner confirms an address before it is added. No wildcards or groups — exact addresses only.',
-                        'Testa vēstule tiek sūtīta tikai uz adresi no šī saraksta, kas piesaistīta operatoram: viņa paša pastkastīte vai īpaša testa pastkastīte viņa kontrolē. Pirms pievienošanas adresi apstiprina veikala īpašnieks. Bez maskām un grupām — tikai precīzas adreses.'
+                        'Согласуйте адрес с владельцем магазина. Назначьте администратору, который будет отправлять тест, точный адрес его ящика или тестового ящика под его контролем. Он сможет выбрать этот адрес в окне тестовой отправки.',
+                        'Confirm the address with the shop owner. Assign the administrator sending the test the exact address of their own mailbox or a test mailbox they control. They can then select it in the test dialog.',
+                        'Saskaņojiet adresi ar veikala īpašnieku. Piešķiriet administratoram, kurš sūtīs testu, precīzu viņa pastkastītes vai viņa pārvaldītas testa pastkastītes adresi. Viņš varēs to izvēlēties testa sūtīšanas logā.'
                     )}
                 </p>
             </section>
             <form className="mailing-test-addresses__form grid gap-3 rounded-lg border border-border bg-card p-4 md:grid-cols-4 md:items-end" onSubmit={(event) => void add(event)}>
-                <label className="grid gap-1 text-sm">{l('Оператор', 'Operator', 'Operators')}
+                <label className="grid gap-1 text-sm">{l('Кто отправляет тест', 'Who sends the test', 'Kas sūta testa vēstuli')}
                     <Select value={operatorId} onValueChange={setOperatorId}>
                         <SelectTrigger><SelectValue placeholder={l('Выберите', 'Choose', 'Izvēlieties')} /></SelectTrigger>
                         <SelectContent>

@@ -1,29 +1,44 @@
 'use client';
 
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { createContext, useContext, type ReactNode } from 'react';
 import LocalizedLink from '@/components/LocalizedLink';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import { MAILINGS_PATH } from './mailing-model';
 
-/** Switch between the sections of the mailings centre. */
-export function MailingsTabs({ current }: { current: 'create' | 'drafts' | 'templates' | 'history' }): React.ReactElement {
+const TestAddressAccess = createContext(false);
+type Section = 'create' | 'drafts' | 'templates' | 'history' | 'test-addresses';
+
+export function MailingsNavigationAccess({ canManageAddresses, children }: {
+    canManageAddresses: boolean; children: ReactNode;
+}): React.ReactElement {
+    return <TestAddressAccess.Provider value={canManageAddresses}>{children}</TestAddressAccess.Provider>;
+}
+
+export function MailingsTabs({ current }: { current: Section }): React.ReactElement {
     const { l } = useAdminLocale();
+    const canManageAddresses = useContext(TestAddressAccess);
+    const sections: { id: Section; label: string }[] = [
+        { id: 'create', label: l('Создать рассылку', 'Create a mailing', 'Izveidot izsūtni') },
+        { id: 'drafts', label: l('Черновики', 'Drafts', 'Melnraksti') },
+        { id: 'templates', label: l('Шаблоны', 'Templates', 'Veidnes') },
+        { id: 'history', label: l('История', 'History', 'Vēsture') },
+    ];
+    if (canManageAddresses) {
+        sections.push({ id: 'test-addresses', label: l('Тестовые адреса', 'Test addresses', 'Testa adreses') });
+    }
     return (
-        <Tabs value={current} className="mailing-center__tabs mt-4">
-            <TabsList aria-label={l('Разделы рассылок', 'Mailing sections', 'Izsūtņu sadaļas')}>
-                <TabsTrigger value="create" asChild>
-                    <LocalizedLink href={MAILINGS_PATH}>{l('Создать рассылку', 'Create a mailing', 'Izveidot izsūtni')}</LocalizedLink>
-                </TabsTrigger>
-                <TabsTrigger value="drafts" asChild>
-                    <LocalizedLink href={`${MAILINGS_PATH}/drafts`}>{l('Черновики', 'Drafts', 'Melnraksti')}</LocalizedLink>
-                </TabsTrigger>
-                <TabsTrigger value="templates" asChild>
-                    <LocalizedLink href={`${MAILINGS_PATH}/templates`}>{l('Шаблоны', 'Templates', 'Veidnes')}</LocalizedLink>
-                </TabsTrigger>
-                <TabsTrigger value="history" asChild>
-                    <LocalizedLink href={`${MAILINGS_PATH}/history`}>{l('История', 'History', 'Vēsture')}</LocalizedLink>
-                </TabsTrigger>
-            </TabsList>
-        </Tabs>
+        <nav className="mailing-center__tabs mt-4" aria-label={l('Разделы рассылок', 'Mailing sections', 'Izsūtņu sadaļas')}>
+            <ul className="inline-flex max-w-full flex-wrap gap-1 rounded-lg bg-muted p-1 text-muted-foreground">
+                {sections.map(({ id, label }) => (
+                    <li key={id}>
+                        <LocalizedLink href={id === 'create' ? MAILINGS_PATH : `${MAILINGS_PATH}/${id}`}
+                            aria-current={current === id ? 'page' : undefined}
+                            className="inline-flex rounded-md px-3 py-1 text-sm font-medium hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-background aria-[current=page]:text-foreground aria-[current=page]:shadow-sm">
+                            {label}
+                        </LocalizedLink>
+                    </li>
+                ))}
+            </ul>
+        </nav>
     );
 }

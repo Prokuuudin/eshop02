@@ -9,7 +9,7 @@ import LocalizedLink from '@/components/LocalizedLink';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import { templateContentFromDraft } from '@/lib/mailings/saved-mail';
 import { MAILINGS_PATH } from './mailing-model';
-import { testErrorMessage, testResultMessage, type TestTone } from './test-send-model';
+import { testAddressEmptyHint, testAddressLoadError, testErrorMessage, testResultMessage, type TestTone } from './test-send-model';
 import type { DraftPersistence } from './useDraftPersistence';
 
 type Address = { id: string; address: string; label: string };
@@ -49,13 +49,14 @@ export function SendTestEmail({ draft }: { draft: DraftPersistence }): React.Rea
         setConfirmed(false);
         setKey(null);
         setAddresses(null);
+        setCanManage(false);
         const res = await fetch('/api/admin/mailings/test-addresses?scope=mine').catch(() => null);
         const data = res?.ok ? await res.json().catch(() => null) as { addresses?: Address[]; canManage?: boolean } | null : null;
         const list = Array.isArray(data?.addresses) ? data.addresses : [];
         setAddresses(list);
         setCanManage(data?.canManage === true);
         setChosen((current) => list.some((entry) => entry.id === current) ? current : list.length === 1 ? list[0].id : '');
-        if (!res?.ok) setNotice({ tone: 'error', text: testErrorMessage({ error: res?.status === 403 ? 'forbidden' : 'network' }, l) });
+        if (!Array.isArray(data?.addresses)) setNotice({ tone: 'error', text: testAddressLoadError(res?.status, l) });
         void loadRecent();
     };
     const send = async () => {
@@ -117,8 +118,8 @@ export function SendTestEmail({ draft }: { draft: DraftPersistence }): React.Rea
                     {addresses === null ? (
                         <p className="text-sm text-muted-foreground">{l('Загрузка…', 'Loading…', 'Ielādē…')}</p>
                     ) : addresses.length === 0 ? (
-                        <p role="status" className="rounded-md border border-border bg-muted/40 p-3 text-sm">
-                            {l('Для вас нет разрешённых тестовых адресов. Их добавляет администратор.', 'No test addresses are allowed for you. An administrator adds them.', 'Jums nav atļautu testa adrešu. Tās pievieno administrators.')}
+                        notice ? null : <p role="status" className="rounded-md border border-border bg-muted/40 p-3 text-sm">
+                            {testAddressEmptyHint(canManage, l)}
                         </p>
                     ) : (
                         <fieldset className="mailing-test__addresses space-y-2">

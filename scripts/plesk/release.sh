@@ -35,12 +35,15 @@ case "$command" in
     cd "$release_dir"
     exec npm run "$npm_script"
     ;;
-  build|activate|recover)
+  build|import-legacy-static|activate|recover)
     exec 7>"$home/deploy.lock"
     flock -n 7
     if [[ "$command" == build ]]; then
       exec timeout --signal=TERM --kill-after=30s "${HAIRSHOP_BUILD_TIMEOUT:-25m}" \
         node "$scripts/release.mjs" "$app" "$command" "$@"
+    fi
+    if [[ "$command" == import-legacy-static ]]; then
+      exec node "$scripts/release.mjs" "$app" "$command"
     fi
     exec 8>"$home/jobs.lock"
     flock -x -w "${HAIRSHOP_JOB_DRAIN_SECONDS:-60}" 8

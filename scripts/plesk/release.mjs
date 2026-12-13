@@ -39,17 +39,27 @@ function publishStatic(source, assets) {
     if (!entry.isFile()) throw new Error('Unexpected non-regular file in Next.js static output')
     const file = path.join(entry.parentPath, entry.name)
     const relative = path.relative(source, file)
-    const digest = hash(fs.readFileSync(file))
+    const bytes = fs.readFileSync(file)
+    const digest = hash(bytes)
     const target = path.join(assets, relative)
     if (fs.existsSync(target)) {
       if (hash(fs.readFileSync(target)) !== digest) throw new Error(`Static content collision: ${relative}`)
     } else {
       fs.mkdirSync(path.dirname(target), { recursive: true })
-      fs.linkSync(file, target)
+      atomicFile(target, bytes)
     }
     inventory[relative] = digest
   }
   return inventory
+}
+
+function importLegacyStatic(paths) {
+  const source = path.join(paths.app, '.next', 'static')
+  if (fs.realpathSync(source) !== source) throw new Error('Legacy static must be a physical directory')
+  fs.mkdirSync(paths.assets, { recursive: true })
+  const inventory = publishStatic(source, paths.assets)
+  atomicFile(path.join(paths.home, 'legacy-static.json'), JSON.stringify(inventory))
+  console.log(`IMPORTED ${Object.keys(inventory).length} legacy static files`)
 }
 
 function build(paths, source, sha, buildFile) {
@@ -102,7 +112,7 @@ function build(paths, source, sha, buildFile) {
   if (!['.js', '.css'].every(ext => Object.keys(inventory).some(file => file.endsWith(ext)))) {
     throw new Error('Expected both JS and CSS in build output')
   }
-  // The hardlinks retain the published bytes after replacing this build's static tree.
+  // The shared store now owns a copy of the published bytes.
   fs.renameSync(staticDir, path.join(dir, '.static-published'))
   fs.symlinkSync(paths.assets, staticDir)
   fs.rmSync(path.join(dir, '.static-published'), { recursive: true })
@@ -155,7 +165,8 @@ async function verify(site, target, previous, deadlineMs) {
       if (health.status !== 'ok' || health.db !== 'ok') throw new Error('Database health is degraded')
       const storefront = await fetch(new URL('/lv', site), options)
       const html = await storefront.text()
-      if (storefront.status !== 200 || !html.includes('/_next/static/')) {
+      if (storefront.status !== 200 || !html.includes('/_next/static/') ||
+          !html.includes(`data-dpl-id="${target.id}"`)) {
         throw new Error('Storefront probe failed')
       }
       for (const [file, digest, ext] of samples) {
@@ -235,6 +246,7 @@ try {
   const paths = layout(app)
   if (command === 'cwd') console.log(activeRelease(paths).dir)
   else if (command === 'build') build(paths, ...args)
+  else if (command === 'import-legacy-static') importLegacyStatic(paths)
   else if (command === 'activate' || command === 'recover') await activate(paths, command, ...args)
   else throw new Error('Unknown deployment command')
 } catch (error) {

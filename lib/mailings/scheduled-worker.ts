@@ -77,13 +77,21 @@ async function lockClaim(tx: ExtendedTransactionClient, task: Claim) {
   if (!row) throw new Error('scheduled_mailing_ownership_lost')
 }
 
-async function finalize(task: Claim, check: Check, code: string, temporary = false): Promise<Pass> {
+type Completion =
+  | { phase: 'preparation'; code: string; temporary?: boolean }
+  | { phase: 'delivery'; code: 'completed' | 'interrupted' }
+
+async function finalize(task: Claim, check: Check, completion: Completion): Promise<Pass> {
+  const { code } = completion
+  const temporary = completion.phase === 'preparation' && completion.temporary
   await check()
   return prisma.$transaction(async tx => {
     await lockClaim(tx, task)
+    await check()
     const now = await dbNow(tx)
     const mailing = await tx.scheduledMailing.findUnique({ where: { taskId: task.id }, select: { mailSendId: true, draftId: true, draftRevision: true } })
-    if (temporary && mailing?.mailSendId) return { result: 'recovery_needed', taskId: task.id }
+    // A failed transaction acknowledgement can hide a committed send. Check the durable link.
+    if (completion.phase === 'preparation' && mailing?.mailSendId) return { result: 'recovery_needed', taskId: task.id }
     const nextRetry = task.resultCode === 'retry_1' ? 2 : task.resultCode === 'retry_2' ? null : 1
     const nextAttemptAt = nextRetry ? new Date(now.getTime() + (nextRetry === 1 ? 60_000 : 300_000)) : null
     const expired = !mailing?.mailSendId && now.getTime() - task.dueAt.getTime() > OVERDUE_MS
@@ -114,16 +122,16 @@ async function finalize(task: Claim, check: Check, code: string, temporary = fal
 
 async function recover(task: Claim, check: Check): Promise<Pass> {
   const mailing = await prisma.scheduledMailing.findUnique({ where: { taskId: task.id }, select: { mailSendId: true } })
-  if (!mailing?.mailSendId) return finalize(task, check, 'abandoned_before_send', true)
+  if (!mailing?.mailSendId) return finalize(task, check, { phase: 'preparation', code: 'abandoned_before_send', temporary: true })
   const linked = await getScheduledCampaignForRecovery(task.id)
-  if (!linked || linked.sendId !== mailing.mailSendId) return finalize(task, check, 'invalid_send_link')
+  if (!linked || linked.sendId !== mailing.mailSendId) return { result: 'invalid_send_link', taskId: task.id }
   await check()
   const send = await prisma.mailSend.findUnique({ where: { id: linked.sendId }, select: { status: true } })
-  if (send?.status === 'finished') return finalize(task, check, 'completed')
-  if (send?.status === 'interrupted') return finalize(task, check, 'interrupted')
+  if (send?.status === 'finished') return finalize(task, check, { phase: 'delivery', code: 'completed' })
+  if (send?.status === 'interrupted') return finalize(task, check, { phase: 'delivery', code: 'interrupted' })
   const outcome = await reconcileCampaignFromWorker(linked.sendId, linked.originalActorId)
-  if (outcome === 'interrupted') return finalize(task, check, 'interrupted')
-  if (outcome === 'not_found') return finalize(task, check, 'invalid_send_link')
+  if (outcome === 'interrupted') return finalize(task, check, { phase: 'delivery', code: 'interrupted' })
+  if (outcome === 'not_found') return { result: 'invalid_send_link', taskId: task.id }
   return { result: 'recovery_needed', taskId: task.id }
 }
 
@@ -172,10 +180,23 @@ async function sendClaim(task: Claim, check: Check, passStart: number): Promise<
       // The mail-send row and the session checks are shared by all deliveries.
       // Keep worker batches serial to avoid lock contention at the 500-recipient limit.
       return { plan: { ...plan, draft, concurrency: 1 }, jobs, planned }
-    }, { ...SAVED_MAIL_TRANSACTION, timeout: SCHEDULED_MAILING_BUDGET.preparationMs })
-    await deliverClaimedCampaign(id, token, prepared.jobs, prepared.planned, prepared.plan, ownership, audit,
-      'mail_send', () => Date.now() - passStart >= SCHEDULED_MAILING_BUDGET.softMs)
-    return { ...await finalize(task, ownership, 'completed'), plannedJobs: prepared.jobs.length }
+    }, { ...SAVED_MAIL_TRANSACTION, timeout: SCHEDULED_MAILING_BUDGET.preparationMs }).catch(async (error: unknown) => ({
+      failure: await finalize(task, ownership, {
+        phase: 'preparation',
+        code: error instanceof ScheduleError ? error.code : 'preparation_failed',
+        temporary: !(error instanceof ScheduleError),
+      }),
+    }))
+    if ('failure' in prepared) return prepared.failure
+    try {
+      await deliverClaimedCampaign(id, token, prepared.jobs, prepared.planned, prepared.plan, ownership, audit,
+        'mail_send', () => Date.now() - passStart >= SCHEDULED_MAILING_BUDGET.softMs)
+      return { ...await finalize(task, ownership, { phase: 'delivery', code: 'completed' }), plannedJobs: prepared.jobs.length }
+    } catch {
+      // Let the next pass verify and reconcile the committed send after this lock is released.
+      await ownership()
+      return { result: 'recovery_needed', taskId: task.id }
+    }
   })
   if (!result) throw new Error('scheduled_mail_send_lock_held')
   return result
@@ -187,14 +208,9 @@ export async function runScheduledMailings(): Promise<Pass> {
   return await withScheduledMailingsLock(async check => {
     const task = await claimOne(check)
     if (!task) return { result: 'idle' }
-    let result: Pass
-    try {
-      if (task.initialError) result = await finalize(task, check, task.initialError)
-      else result = task.recovering ? await recover(task, check) : await sendClaim(task, check, passStart)
-    } catch (error) {
-      if (task.recovering) throw error
-      result = await finalize(task, check, error instanceof ScheduleError ? error.code : 'preparation_failed', !(error instanceof ScheduleError))
-    }
+    const result = task.initialError
+      ? await finalize(task, check, { phase: 'preparation', code: task.initialError })
+      : task.recovering ? await recover(task, check) : await sendClaim(task, check, passStart)
     return { ...result, generation: task.generation, delayMs: Math.max(0, passStart - task.dueAt.getTime()) }
   }) ?? { result: 'busy' }
 }

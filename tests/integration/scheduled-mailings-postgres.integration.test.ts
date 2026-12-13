@@ -34,6 +34,20 @@ vi.mock('@/lib/mailings/send-lock', async (original) => {
   } }
 })
 
+const { deliveryCheck, beforeDelivery } = vi.hoisted(() => ({ deliveryCheck: vi.fn(), beforeDelivery: vi.fn() }))
+vi.mock('@/lib/mailings/campaign', async (original) => {
+  const real = await original<typeof import('@/lib/mailings/campaign')>()
+  return { ...real, deliverClaimedCampaign: async (
+    id, token, jobs, planned, plan, check, audit, journal, shouldStop,
+  ): ReturnType<typeof real.deliverClaimedCampaign> => {
+    await beforeDelivery()
+    return real.deliverClaimedCampaign(id, token, jobs, planned, plan, async () => {
+      await check()
+      await deliveryCheck()
+    }, audit, journal, shouldStop)
+  } } satisfies typeof real
+})
+
 const suite = process.env.ALLOW_MAIL_DRAFT_DB_TESTS === 'isolated-postgres' ? describe : describe.skip
 const text = { id: 'text', type: 'text', content: [{ type: 'paragraph', children: [{ text: 'Synthetic body' }] }] }
 const body = {
@@ -336,6 +350,8 @@ suite('scheduled mailing HTTP API on isolated PostgreSQL', () => {
       smtp.mockReset().mockResolvedValue('smtp_accepted')
       beforeSubmission.mockReset()
       beforeSendLock.mockReset()
+      beforeDelivery.mockReset()
+      deliveryCheck.mockReset()
       vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://shop.example.test')
     })
 
@@ -455,6 +471,51 @@ suite('scheduled mailing HTTP API on isolated PostgreSQL', () => {
       expect(smtp).toHaveBeenCalledTimes(1)
     })
 
+    it.each([
+      ['after MailSend', false, 0],
+      ['after MailSend with ScheduleError', false, 0],
+      ['after an SMTP attempt was recorded', true, 0],
+      ['after SMTP accepted the message', true, 1],
+    ] as const)('recovers an ordinary exception %s without sending again', async (point, attempted, calls) => {
+      const { runScheduledMailings } = await import('@/lib/mailings/scheduled-worker')
+      const { ScheduleError } = await import('@/lib/mailings/scheduled-store')
+      const target = await seedSubscriber()
+      const { id } = await draft()
+      const { mailing } = await create(id, { kind: 'subscribers_manual', ids: [target.id] })
+      await sendNow(mailing.taskId)
+      const error = point === 'after MailSend with ScheduleError'
+        ? new ScheduleError(400, 'synthetic_delivery_error') : new Error('synthetic_delivery_error')
+      const interruptChecks = () => { deliveryCheck.mockRejectedValue(error) }
+      if (!attempted) beforeDelivery.mockRejectedValueOnce(error)
+      else if (!calls) beforeSubmission.mockImplementationOnce(interruptChecks)
+      else smtp.mockImplementationOnce(() => { interruptChecks(); return 'smtp_accepted' })
+
+      expect(await runScheduledMailings()).toMatchObject({ result: 'recovery_needed', taskId: mailing.taskId, generation: 1 })
+      const running = await db.scheduledMailing.findUniqueOrThrow({
+        where: { taskId: mailing.taskId }, include: { task: true, mailSend: true },
+      })
+      expect(running.task).toMatchObject({ status: 'running', generation: 1, ownerToken: expect.any(String), resultCode: null })
+      expect(running.mailSend).toMatchObject({ status: 'running', ownerToken: expect.any(String) })
+      const sendId = running.mailSend!.id
+      const attempts = await db.mailDeliveryAttempt.findMany({ where: { delivery: { sendId } } })
+      expect(attempts.map(attempt => attempt.outcome)).toEqual(attempted ? [null] : [])
+      expect(smtp).toHaveBeenCalledTimes(calls)
+
+      expect(await runScheduledMailings()).toMatchObject({
+        result: 'interrupted', taskId: mailing.taskId, generation: 2, emailUnknown: attempted ? 1 : 0,
+      })
+      expect(await db.scheduledTask.findUniqueOrThrow({ where: { id: mailing.taskId } })).toMatchObject({
+        status: 'finished', resultCode: 'interrupted', generation: 2, ownerToken: null,
+      })
+      expect(await db.mailSend.findUniqueOrThrow({ where: { id: sendId } })).toMatchObject({ status: 'interrupted', ownerToken: null })
+      expect(await db.mailDelivery.findFirstOrThrow({ where: { sendId } })).toMatchObject({
+        status: attempted ? 'smtp_unknown' : 'not_started',
+      })
+      expect(await db.mailSend.count({ where: { draftId: id } })).toBe(1)
+      expect(await runScheduledMailings()).toMatchObject({ result: 'idle' })
+      expect(smtp).toHaveBeenCalledTimes(calls)
+    })
+
     it.each(['before', 'after'] as const)('reconciles loss of the advisory session %s SMTP without retrying', async point => {
       const { runScheduledMailings } = await import('@/lib/mailings/scheduled-worker')
       const target = await seedSubscriber()
@@ -468,6 +529,9 @@ suite('scheduled mailing HTTP API on isolated PostgreSQL', () => {
       if (point === 'before') beforeSubmission.mockImplementationOnce(loseSession)
       else smtp.mockImplementationOnce(loseSession)
       await expect(runScheduledMailings()).rejects.toThrow()
+      expect(await db.scheduledTask.findUniqueOrThrow({ where: { id: mailing.taskId } })).toMatchObject({
+        status: 'running', generation: 1, ownerToken: expect.any(String), resultCode: null,
+      })
       expect(await runScheduledMailings()).toMatchObject({ result: 'interrupted', emailUnknown: 1 })
       expect(await runScheduledMailings()).toMatchObject({ result: 'idle' })
       expect(smtp).toHaveBeenCalledTimes(point === 'before' ? 0 : 1)

@@ -103,6 +103,11 @@ export function CreateSchedule({ draft, disabled, setBusy }: {
     </p> : <>
       <ScheduleAudienceFields audience={audience} onChange={setAudience} disabled={blocked || preview.estimating} />
       <p className="text-sm">{l('Каналы', 'Channels', 'Kanāli')} · {channelLabel(scheduledSnapshot(draft.content, audience).channel, l)}</p>
+      <p className="text-xs text-muted-foreground">{l(
+        'Файлы из общей библиотеки доступны по публичным ссылкам. Изображения для публикации только при запуске добавляйте через «Редактировать» во вкладке «Запланированные».',
+        'Shared library images have public URLs. To keep a new image private until execution, add it with Edit in the Scheduled tab.',
+        'Kopīgās bibliotēkas attēliem ir publiskas saites. Lai jauns attēls paliktu privāts līdz izpildei, pievienojiet to ar «Rediģēt» cilnē «Ieplānotās».'
+      )}</p>
       <ScheduleTimeFields value={date} disabled={blocked} />
       <Button type="button" variant="outline" disabled={blocked || preview.estimating || !preview.valid} onClick={() => void preview.estimate()}>
         {l('Проверить аудиторию', 'Check audience', 'Pārbaudīt auditoriju')}

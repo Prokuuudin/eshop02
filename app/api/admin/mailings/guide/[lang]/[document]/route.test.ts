@@ -34,7 +34,7 @@ describe('admin mailings guide downloads', () => {
     expect(html).toContain(data.title)
     expect(html).toContain(data.sections[data.sections.length - 1].title)
     expect(data.sections.map(({ id }) => id)).toEqual(['start', 'marketing', 'service', 'consent', 'editor', 'test', 'drafts', 'history', 'scheduled'])
-    expect(html.match(/data:image\/jpeg;base64,/gu)).toHaveLength(6)
+    expect(html.match(/data:image\/jpeg;base64,/gu)).toHaveLength(7)
     const memo = await download(lang, 'memo')
     expect(memo.headers.get('Content-Disposition')).toContain(`memo-${lang}.html`)
     const checklist = await memo.text()

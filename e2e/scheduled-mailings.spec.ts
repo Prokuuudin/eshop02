@@ -59,6 +59,18 @@ test.describe('scheduled mailing admin', () => {
 
     await page.getByRole('button', { name: 'Edit', exact: true }).click()
     await page.getByLabel('Email subject', { exact: true }).fill('Edited synthetic subject')
+    await page.getByRole('button', { name: 'Image or banner', exact: true }).click()
+    const uploadResult = page.waitForResponse(response => response.request().method() === 'POST' &&
+      response.url().endsWith('/images'))
+    await page.locator('section[aria-labelledby="scheduled-detail"] input[type="file"]').setInputFiles('public/mailings-guide/en/marketing.jpg')
+    const upload = await uploadResult
+    expect(upload.status()).toBe(201)
+    const image = await upload.json() as { name: string; path: string }
+    await page.getByLabel('Image description (required)', { exact: true }).fill('Synthetic preview')
+    const privateImage = await page.request.get(image.path)
+    expect(privateImage.status()).toBe(200)
+    expect(privateImage.headers()['cache-control']).toContain('no-store')
+    expect((await page.request.get('/api/media/' + image.name)).status()).toBe(404)
     await page.getByRole('button', { name: 'Save changes', exact: true }).click()
     await expect(page.getByText('Edited synthetic subject', { exact: true })).toBeVisible()
     const task = new URL(page.url()).searchParams.get('task')
@@ -92,6 +104,18 @@ test.describe('scheduled mailing admin', () => {
     const translations = { email: 'Только email', app: 'Только личный кабинет', both: 'Email и личный кабинет' }
     for (const channel of ['email', 'app', 'both'] as const) {
       const draft = await makeDraft(page, 'E2E service ' + channel, 'info', channel)
+      if (channel === 'email') {
+        await page.goto('/ru/admin/mailings?draft=' + draft.id)
+        await page.getByRole('button', { name: 'Запланировать', exact: true }).click()
+        await page.getByRole('checkbox', { name: 'Это служебное сообщение, а не реклама' }).check()
+        await page.getByRole('button', { name: 'Проверить аудиторию', exact: true }).click()
+        await expect(page.getByText('Предварительно · Получатели 1', { exact: false })).toBeVisible()
+        await page.getByLabel('Дата и время в Риге', { exact: false }).fill('2099-01-15T12:00')
+        await page.getByRole('button', { name: 'Запланировать отправку' }).click()
+        await page.getByRole('link', { name: 'Открыть запланированные рассылки' }).click()
+        await expect(page.getByText('Запланирована · ' + translations[channel], { exact: true })).toBeVisible()
+        continue
+      }
       const created = await page.request.post(scheduled, { headers: origin, data: { draftId: draft.id, draftRevision: draft.revision,
         time: { localTime: '2099-01-15T12:00' }, audience: { kind: 'accounts_manual', ids: [E2E_CUSTOMER.id] } } })
       expect(created.ok(), await created.text()).toBeTruthy()

@@ -222,7 +222,7 @@ export const guideSections = [
     [
         "scheduled",
         ["Запланированные рассылки", "Scheduled mailings", "Ieplānotās izsūtnes"],
-        null,
+        "scheduled",
         [
             [
                 "Если расписание доступно, выберите «Запланировать» в редакторе рекламы или служебного уведомления. Проверьте аудиторию и каналы, задайте дату и время по Риге и подтвердите. Если осенью время встречается дважды, выберите первое или второе с указанным смещением UTC. Весной выберите время вне пропущенного часа.",
@@ -240,9 +240,9 @@ export const guideSections = [
                 "Cilnē «Ieplānotās» atveriet izsūtni. Pirms izpildes sākuma varat mainīt saturu vai auditoriju, pārcelt, atcelt vai pieprasīt tūlītēju sūtīšanu. Ja radies konflikts, atjauniniet datus un pārbaudiet statusu un laiku."
             ],
             [
-                "После запуска проверьте фактический результат в «Истории». После 30 минут опоздания рассылка становится пропущенной. При неизвестном результате сначала проверьте историю и обратитесь к ответственному администратору.",
-                "After execution, check the actual outcome in History. When a mailing is over 30 minutes late it is marked Missed. If the outcome is unknown, check History and contact the administrator responsible for mailings.",
-                "Pēc izpildes sadaļā «Vēsture» pārbaudiet faktisko iznākumu. Ja kavējums pārsniedz 30 minūtes, izsūtne tiek atzīmēta kā nokavēta. Ja iznākums nav zināms, pārbaudiet vēsturi un sazinieties ar atbildīgo administratoru."
+                "После запуска проверьте фактический результат в «Истории». После 30 минут опоздания рассылка становится пропущенной. Проверьте причину перед переносом или ручным запуском. При частичном результате сверяйте итоги по каналам. При неизвестном результате обратитесь к ответственному администратору до повторной отправки.",
+                "After execution, check the actual outcome in History. When a mailing is over 30 minutes late it is marked Missed. Check the reason before rescheduling or requesting Send now. For a partial result, check the totals by channel. For an unknown outcome, contact the administrator responsible for mailings before sending again.",
+                "Pēc izpildes sadaļā «Vēsture» pārbaudiet faktisko iznākumu. Ja kavējums pārsniedz 30 minūtes, izsūtne tiek atzīmēta kā nokavēta. Pirms pārcelšanas vai tūlītējas sūtīšanas pārbaudiet iemeslu. Daļēja iznākuma gadījumā pārbaudiet rezultātu pa kanāliem. Ja iznākums nav zināms, pirms atkārtotas sūtīšanas sazinieties ar atbildīgo administratoru."
             ]
         ]
     ],
@@ -278,6 +278,11 @@ const captions = {
         "1. Итоги по каналам. 2. Сохранённое письмо.",
         "1. Results by channel. 2. Saved letter.",
         "1. Rezultāti pa kanāliem. 2. Saglabātā vēstule."
+    ],
+    "scheduled": [
+        "Время по Риге, оценка аудитории и действия до запуска.",
+        "Riga time, audience estimate and actions available before execution.",
+        "Rīgas laiks, auditorijas aplēse un darbības pirms izpildes."
     ]
 } as const;
 

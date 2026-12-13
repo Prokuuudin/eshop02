@@ -27,7 +27,7 @@ export async function reconcileCampaign(
   const result = await withMailSendLock(id, async check => {
     await check()
     return prisma.$transaction(async tx => {
-      const current = await tx.mailSend.findFirst({ where, select: { draftId: true, draftRevision: true, status: true, generation: true, totals: true } })
+      const current = await tx.mailSend.findFirst({ where, select: { draftId: true, draftRevision: true, status: true, generation: true, totals: true, scheduledMailing: { select: { taskId: true } } } })
       if (!current) return 'not_found' as const
       if (current.status !== 'running') return 'mail_send_already_finished' as const
       const finishedAt = new Date()
@@ -49,7 +49,7 @@ export async function reconcileCampaign(
       })
       const groups = await campaignGroups(tx, id)
       const draft = current.draftId && current.draftRevision ? { id: current.draftId, revision: current.draftRevision } : null
-      await finishCampaignDraft(tx, draft, groups)
+      await finishCampaignDraft(tx, draft, groups, Boolean(current.scheduledMailing))
       const previous = current.totals as Prisma.InputJsonObject | null
       await tx.mailSend.update({ where: { id }, data: { totals: { ...previous, groups } } })
       await audit(tx, {

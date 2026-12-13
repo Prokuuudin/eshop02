@@ -3,15 +3,15 @@
  * mailing image upload (`broadcast-banner-<uuid>.jpg|png`, JPEG/PNG ≤ 1 MB, protected from
  * deletion and replacement by lib/media-asset-store.ts) can be used, as for the PR #109 banner.
  */
-import { prisma } from '@/lib/prisma'
+import { prisma, type ExtendedTransactionClient } from '@/lib/prisma'
 import { BROADCAST_BANNER_MAX_BYTES, broadcastBannerMime, isBroadcastBannerName } from '@/lib/broadcast-banner'
 
 /** True when every name is an existing, valid mailing image. */
-export async function verifyMailImages(names: string[]): Promise<boolean> {
+export async function verifyMailImages(names: string[], db: Pick<ExtendedTransactionClient, 'mediaAsset'> = prisma): Promise<boolean> {
   const unique = [...new Set(names)]
   if (!unique.length) return true
   if (!unique.every(isBroadcastBannerName)) return false
-  const assets = await prisma.mediaAsset.findMany({ where: { name: { in: unique } }, select: { name: true, size: true, mimeType: true } })
+  const assets = await db.mediaAsset.findMany({ where: { name: { in: unique } }, select: { name: true, size: true, mimeType: true } })
   return unique.every((name) => {
     const asset = assets.find((entry) => entry.name === name)
     return !!asset && asset.size > 0 && asset.size <= BROADCAST_BANNER_MAX_BYTES && broadcastBannerMime(asset.mimeType)

@@ -14,7 +14,7 @@ import { documentForSend } from './draft-send-model'
 import { documentHasText, documentImageAssets, MAIL_LIMITS, parseMailDocument } from './document'
 import { allowedDraftAccess, mailNameSchema, mediaAssetNameFromPath, parseMailDraftContent, MAIL_SCENARIOS, SAVED_MAIL_LIMITS, type MailDraftAccess, type MailDraftContent, type MailScenario } from './saved-mail'
 import { estimateScheduledAudience, type ScheduledEstimate } from './scheduled-audience'
-import { resolveScheduleTime } from './scheduled-time'
+import { resolveScheduleTime, scheduleTimeAt } from './scheduled-time'
 import type { ScheduleChange, ScheduleCreate, ScheduledAudience, ScheduleTime } from './scheduled-input'
 
 export class ScheduleError extends Error {
@@ -75,7 +75,7 @@ async function futureTime(tx: ExtendedTransactionClient, input: ScheduleTime) {
   return result
 }
 
-function scheduleContent(scenario: MailScenario, raw: unknown, audience: ScheduledAudience): MailDraftContent {
+export function scheduleContent(scenario: MailScenario, raw: unknown, audience: ScheduledAudience): MailDraftContent {
   const parsed = parseMailDraftContent(scenario, raw)
   if (!parsed.ok) throw new ScheduleError(400, parsed.error, { path: parsed.path, reason: parsed.reason })
   const content = parsed.content
@@ -240,8 +240,9 @@ export async function changeScheduledMailing(id: string, change: ScheduleChange,
       estimate = await validateSelection(tx, change.audience, content)
       await storeSharedAssets(tx, id, content)
       Object.assign(data, { name: name.data, access, content, audience: change.audience, channels: channelsFor(content.channel) })
-    } else if (change.action === 'reschedule') {
-      const { dueAt, ...local } = await futureTime(tx, change.time)
+    } else if (change.action === 'reschedule' || change.action === 'send_now') {
+      const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`
+      const { dueAt, ...local } = change.action === 'reschedule' ? await futureTime(tx, change.time) : scheduleTimeAt(now)
       await tx.scheduledTask.update({ where: { id }, data: {
         dueAt, nextAttemptAt: dueAt, status: 'scheduled', finishedAt: null, resultCode: null,
       } })
@@ -300,7 +301,7 @@ export async function getScheduledImage(id: string, name: string, user: ServerUs
 /** Verify the persisted link and confirming operator before calling the system reconciliation path. */
 export async function getScheduledCampaignForRecovery(taskId: string): Promise<{ sendId: string; originalActorId: string } | null> {
   const match = await prisma.scheduledMailing.findFirst({
-    where: { taskId, task: { status: 'running', type: 'mailing_send' }, mailSend: { kind: 'campaign', status: 'running' } },
+    where: { taskId, task: { status: 'running', type: 'mailing_send' }, mailSend: { kind: 'campaign' } },
     select: { confirmedById: true, draftId: true, draftRevision: true, access: true, scenario: true,
       mailSend: { select: { id: true, actorId: true, draftId: true, draftRevision: true, access: true, scenario: true } } },
   })

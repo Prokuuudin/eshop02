@@ -6,7 +6,7 @@ import { getSiteUrl } from '@/lib/site-url'
 import { getMarketingConsentedSet, getMarketingOptedOutSet, marketingUnsubAvailable, marketingUnsubUrl } from '@/lib/newsletter-store'
 import { CUSTOMER_SEGMENTS, type CustomerSegment } from '@/lib/admin/customer-segments'
 import { BROADCAST_LISTS, broadcastAudienceKey, getBroadcastAudienceCount, getBroadcastRecipients, type BroadcastAudience, type BroadcastList } from '@/lib/admin/broadcast-audience'
-import { prisma } from '@/lib/prisma'
+import { prisma, type ExtendedTransactionClient } from '@/lib/prisma'
 import {
   BROADCAST_BANNER_ALT_MAX_LENGTH, BROADCAST_BANNER_MAX_BYTES,
   broadcastBannerLink, broadcastBannerMime, isBroadcastBannerName,
@@ -37,7 +37,7 @@ type Recipient = { email: string; firstName: string; lastName: string }
  * The old request form (plain text `body`, optional `banner`) as a MailDocument, with the old
  * error codes. It goes through the same document limits: content is never cut down silently.
  */
-async function legacyDocument(rawBody: unknown, rawBanner: unknown): Promise<MailDocument | CampaignPreparationFailure> {
+async function legacyDocument(rawBody: unknown, rawBanner: unknown, db: ExtendedTransactionClient): Promise<MailDocument | CampaignPreparationFailure> {
   const bodyText = typeof rawBody === 'string' ? rawBody.trim() : ''
   if (!bodyText) return rejectCampaign(400, { error: 'body_required' })
 
@@ -56,7 +56,7 @@ async function legacyDocument(rawBody: unknown, rawBanner: unknown): Promise<Mai
     if (target === null) return rejectCampaign(400, { error: 'invalid_banner_link' })
 
     // Only immutable assets produced by the broadcast upload can be referenced.
-    const asset = await prisma.mediaAsset.findUnique({ where: { name }, select: { size: true, mimeType: true } })
+    const asset = await db.mediaAsset.findUnique({ where: { name }, select: { size: true, mimeType: true } })
     if (!asset || asset.size <= 0 || asset.size > BROADCAST_BANNER_MAX_BYTES ||
         !broadcastBannerMime(asset.mimeType) || !name.endsWith(asset.mimeType === 'image/jpeg' ? '.jpg' : '.png')) {
       return rejectCampaign(400, { error: 'invalid_banner_asset' })
@@ -69,7 +69,7 @@ async function legacyDocument(rawBody: unknown, rawBanner: unknown): Promise<Mai
 }
 
 /** Resolve the current audience and build the delivery plan. The caller authorizes and claims the send. */
-export async function prepareBroadcastCampaign(body: BroadcastCampaignInput): Promise<CampaignPreparation> {
+export async function prepareBroadcastCampaign(body: BroadcastCampaignInput, db: ExtendedTransactionClient = prisma): Promise<CampaignPreparation> {
   // Every broadcast email carries a signed unsubscribe link: refuse before the send is
   // claimed in the audit, instead of failing on the first recipient.
   if (!marketingUnsubAvailable()) {
@@ -88,10 +88,10 @@ export async function prepareBroadcastCampaign(body: BroadcastCampaignInput): Pr
     const parsed = parseMailDocument(body.content)
     if (!parsed.ok) return rejectCampaign(400, { error: parsed.error, path: parsed.path, reason: parsed.reason, max: parsed.max })
     if (!documentHasText(parsed.doc)) return rejectCampaign(400, { error: 'body_required' })
-    if (!await verifyMailImages(documentImageAssets(parsed.doc))) return rejectCampaign(400, { error: 'invalid_image_asset' })
+    if (!await verifyMailImages(documentImageAssets(parsed.doc), db)) return rejectCampaign(400, { error: 'invalid_image_asset' })
     doc = parsed.doc
   } else {
-    const legacy = await legacyDocument(body.body, body.banner)
+    const legacy = await legacyDocument(body.body, body.banner, db)
     if ('kind' in legacy) return legacy
     doc = legacy
   }

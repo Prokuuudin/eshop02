@@ -31,6 +31,7 @@ export const scheduleCreate = z.strictObject({
 export const scheduleChange = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('edit'), expectedRevision: revision, name: z.string(), content: z.unknown(), audience: scheduledAudience }),
   z.strictObject({ action: z.literal('reschedule'), expectedRevision: revision, time }),
+  z.strictObject({ action: z.literal('send_now'), expectedRevision: revision }),
   z.strictObject({ action: z.literal('cancel'), expectedRevision: revision }),
 ])
 export type ScheduleCreate = z.infer<typeof scheduleCreate>

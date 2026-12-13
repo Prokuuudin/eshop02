@@ -25,6 +25,17 @@ export async function estimateScheduledAudience(
     return { recipients: rows.length, email: rows.length, app: 0, overLimit: rows.length > limit }
   }
 
+  const { ids: _ids, ...estimate } = await resolveScheduledAccounts(db, audience, content)
+  void _ids
+  return estimate
+}
+
+export async function resolveScheduledAccounts(
+  db: ExtendedTransactionClient,
+  audience: Extract<ScheduledAudience, { kind: 'accounts_all' | 'accounts_segment' | 'accounts_manual' }>,
+  content: MailDraftContent,
+): Promise<ScheduledEstimate & { ids: string[] }> {
+  const resolved: string[] = []
   const emails = new Set<string>()
   let app = 0
   let recipients = 0
@@ -57,13 +68,16 @@ export async function estimateScheduledAudience(
       const plan = narrowPlan(planRecipient(content.type, {
         ...user, marketingSuppressed: suppressed.has(user.id), newsletterSubscribed: subscribed.has(user.id),
       }), content.channel)
-      if (plan.app || plan.email) recipients++
+      if (plan.app || plan.email) {
+        recipients++
+        resolved.push(user.id)
+      }
       if (plan.app) app++
       if (plan.email) emails.add(user.email.trim().toLowerCase())
-      if (recipients > limit) return { recipients, app, email: emails.size, overLimit: true }
+      if (recipients > limit) return { ids: resolved, recipients, app, email: emails.size, overLimit: true }
     }
     if (users.length < limit) break
     cursor = users[users.length - 1].id
   }
-  return { recipients, app, email: emails.size, overLimit: false }
+  return { ids: resolved, recipients, app, email: emails.size, overLimit: false }
 }

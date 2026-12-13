@@ -90,11 +90,11 @@ function memberOf(key: BroadcastAudienceKey): Prisma.Sql {
 }
 
 /** The audience's eligible recipients, by address, at most `limit` (ask for 501 to detect > 500). */
-export async function getBroadcastRecipients(audience: BroadcastAudience, limit: number): Promise<BroadcastRecipient[]> {
+export async function getBroadcastRecipients(audience: BroadcastAudience, limit: number, db: Pick<typeof prisma, '$queryRaw'> = prisma): Promise<BroadcastRecipient[]> {
   const picked = 'list' in audience && audience.emails ? [...new Set(audience.emails.map((e) => e.trim().toLowerCase()))] : null
   if (picked && picked.length === 0) return []
   const pickedOnly = picked ? Prisma.sql`AND address IN (${Prisma.join(picked)})` : Prisma.empty
-  const rows = await prisma.$queryRaw<Array<{ address: string; firstName: string; lastName: string; has_account: boolean }>>(Prisma.sql`${universe}
+  const rows = await db.$queryRaw<Array<{ address: string; firstName: string; lastName: string; has_account: boolean }>>(Prisma.sql`${universe}
     SELECT address, "firstName", "lastName", has_account FROM universe
     WHERE ${memberOf(broadcastAudienceKey(audience))} AND ${eligible} ${pickedOnly}
     ORDER BY address LIMIT ${limit}`)
@@ -132,4 +132,22 @@ export async function getBroadcastAudienceCounts(): Promise<Record<BroadcastAudi
 /** Counts of one audience (for the send's audit), by the same rules. */
 export async function getBroadcastAudienceCount(audience: BroadcastAudience): Promise<BroadcastAudienceCount> {
   return (await getBroadcastAudienceCounts())[broadcastAudienceKey(audience)]
+}
+
+/** Reuses the broadcast list rules and joins by subscription instance, never by a saved email. */
+export async function getScheduledSubscriptions(
+  db: Pick<typeof prisma, '$queryRaw'>,
+  selection: { ids: string[] } | { after?: string; search: string; take: number },
+): Promise<{ id: string; address: string }[]> {
+  const filter = 'ids' in selection
+    ? Prisma.sql`AND k."subscriptionInstanceId" = ANY(${selection.ids}::uuid[])`
+    : Prisma.sql`AND k."subscriptionInstanceId" > ${selection.after ?? '00000000-0000-0000-0000-000000000000'}::uuid
+        AND strpos(u.address, ${selection.search.toLowerCase()}) > 0`
+  return db.$queryRaw(Prisma.sql`${universe}
+    SELECT k."subscriptionInstanceId"::text AS id, u.address
+    FROM universe u
+    JOIN "KeyValueSetting" k ON k.key = ${NEWSLETTER_SUBSCRIBER_PREFIX} || u.address
+    WHERE k."subscriptionInstanceId" IS NOT NULL AND ${memberOf('subscribers_no_account')} AND ${eligible}
+      ${filter}
+    ORDER BY k."subscriptionInstanceId" LIMIT ${'ids' in selection ? selection.ids.length : selection.take}`)
 }

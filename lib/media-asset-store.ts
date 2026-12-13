@@ -60,6 +60,7 @@ async function assetsInUse(tx: ExtendedTransactionClient, names: string[]): Prom
     FROM unnest(${names}::text[], ${encoded}::text[]) AS n(name, encoded)
     WHERE EXISTS (SELECT 1 FROM "MailDraft" d WHERE d."attachmentNames" @> ARRAY[n.name])
        OR EXISTS (SELECT 1 FROM "MailSendAsset" s WHERE s."assetName" = n.name)
+       OR EXISTS (SELECT 1 FROM "ScheduledMailingAsset" s WHERE s."assetName" = n.name)
        OR EXISTS (
          SELECT 1 FROM "UserNotification" u
          WHERE u.attachments IS NOT NULL

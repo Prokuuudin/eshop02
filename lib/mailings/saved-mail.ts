@@ -29,7 +29,7 @@ export const SAVED_MAIL_LIMITS = {
   cardMessage: 5000,
 } as const
 
-export const MAIL_DRAFT_STATUSES = ['draft', 'sending', 'sent', 'partial', 'unknown'] as const
+export const MAIL_DRAFT_STATUSES = ['draft', 'sending', 'sent', 'partial', 'unknown', 'scheduled'] as const
 export type MailDraftStatus = typeof MAIL_DRAFT_STATUSES[number]
 export const MAIL_SCENARIOS = ['marketing', 'notification'] as const
 export type MailScenario = typeof MAIL_SCENARIOS[number]

@@ -111,6 +111,8 @@ export const USER_REFERENCES: readonly UserReference[] = [
   actor('MailTemplate', 'createdById', false),
   actor('MailTemplate', 'updatedById', false),
   actor('MailSend', 'actorId', false),
+  actor('ScheduledMailing', 'createdById', false),
+  actor('ScheduledMailing', 'confirmedById', false),
   actor('MailTestAddress', 'operatorId', false),
   actor('MailTestAddress', 'createdById', false),
   actor('MailTestAddress', 'disabledById', false),
@@ -133,7 +135,7 @@ export const NOT_USER_REFERENCES: readonly string[] = [
   // Staff identity copies inside the audit row itself (the id is AuditLog.actorUserId).
   'AuditLog.adminEmail', 'AuditLog.adminName', 'AuditLog.userAgent',
   'AccessRequest.reviewedByEmail',
-  'MailSend.actorName', 'MailSend.subject', 'MailSend.ownerToken',
+  'MailSend.actorName', 'MailSend.subject', 'MailSend.ownerToken', 'ScheduledTask.ownerToken',
   // Free text / unrelated keys.
   'Order.customerComment', 'ContactMessage.subject', 'BrandLineReviewItem.subjectKey', 'User.customerType',
 ]

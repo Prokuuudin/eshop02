@@ -247,6 +247,7 @@ model PromoCodeRedemption {
 }
 
 model KeyValueSetting {
+  subscriptionInstanceId String? @unique @db.Uuid
   key       String   @id
   value     Json
   updatedAt DateTime @updatedAt
@@ -1016,6 +1017,7 @@ model MediaAsset {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   mailSends MailSendAsset[]
+  scheduledMailings ScheduledMailingAsset[]
 }
 
 /// A mailing being prepared in the admin centre «Рассылки» (stage 4, docs/tasks/email-marketing.md).
@@ -1029,7 +1031,7 @@ model MailDraft {
   scenario        String
   /// marketing_email | notify | marketing
   access          String
-  /// draft | sending | sent | partial | unknown
+  /// draft | scheduled | sending | sent | partial | unknown
   status          String    @default("draft")
   revision        Int       @default(1)
   content         Json
@@ -1125,6 +1127,7 @@ model MailSend {
   ownerToken       String?               @db.Uuid
   generation       Int                   @default(1)
   heartbeatAt      DateTime?
+  scheduledMailing ScheduledMailing?
   deliveries       MailDelivery[]
   assets           MailSendAsset[]
 
@@ -1382,4 +1385,89 @@ model BrandLineReviewItem {
 
   @@unique([source, reason, subjectKey])
   @@index([status, reason])
+}
+
+enum ScheduledTaskType {
+  mailing_send @map("mailing.send")
+}
+
+enum ScheduledTaskStatus {
+  scheduled
+  running
+  cancelled
+  missed
+  needs_attention
+  finished
+}
+
+model ScheduledTask {
+  id            String              @id @default(uuid()) @db.Uuid
+  type          ScheduledTaskType
+  status        ScheduledTaskStatus @default(scheduled)
+  dueAt         DateTime            @db.Timestamptz(3)
+  nextAttemptAt DateTime            @db.Timestamptz(3)
+  generation    Int                 @default(0)
+  ownerToken    String?             @db.Uuid
+  claimedAt     DateTime?           @db.Timestamptz(3)
+  finishedAt    DateTime?           @db.Timestamptz(3)
+  resultCode    String?
+  createdAt     DateTime            @default(now()) @db.Timestamptz(3)
+  mailing       ScheduledMailing?
+
+  @@index([type, status, nextAttemptAt, dueAt, id])
+}
+
+model ScheduledMailing {
+  taskId            String                 @id @db.Uuid
+  task              ScheduledTask          @relation(fields: [taskId], references: [id], onDelete: Restrict)
+  revision          Int                    @default(1)
+  snapshotVersion   Int                    @default(1)
+  name              String
+  scenario          String
+  access            String
+  channels          MailDeliveryChannel[]
+  content           Json?
+  audience          Json?
+  localTime         String
+  timeZone          String                 @default("Europe/Riga")
+  utcOffsetMinutes  Int
+  draftId           String
+  draftRevision     Int
+  createdById       String
+  confirmedById     String
+  confirmedAt       DateTime               @db.Timestamptz(3)
+  creationHash      String
+  updatedAt         DateTime               @updatedAt @db.Timestamptz(3)
+  mailSendId        String?                @unique
+  mailSend          MailSend?              @relation(fields: [mailSendId], references: [id], onDelete: Restrict)
+  sharedAssets      ScheduledMailingAsset[]
+  privateImages     ScheduledMailingImage[]
+
+  @@unique([draftId, draftRevision])
+  @@index([access, taskId])
+}
+
+model ScheduledMailingAsset {
+  taskId    String           @db.Uuid
+  mailing   ScheduledMailing @relation(fields: [taskId], references: [taskId], onDelete: Restrict)
+  assetName String
+  asset     MediaAsset       @relation(fields: [assetName], references: [name], onDelete: Restrict, onUpdate: Restrict)
+  mimeType  String
+  size      Int
+  sha256    String
+
+  @@id([taskId, assetName])
+  @@index([assetName])
+}
+
+model ScheduledMailingImage {
+  taskId   String           @db.Uuid
+  mailing  ScheduledMailing @relation(fields: [taskId], references: [taskId], onDelete: Restrict)
+  name     String
+  mimeType String
+  size     Int
+  sha256   String
+  data     Bytes
+
+  @@id([taskId, name])
 }

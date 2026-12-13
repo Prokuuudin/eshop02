@@ -26,7 +26,14 @@ describe('admin API session guard coverage', () => {
 
   it.each(files.map((file) => [relative(process.cwd(), file)]))('%s resolves the caller through the server session', (file) => {
     const source = readFileSync(join(process.cwd(), file), 'utf8')
-    expect(source).toMatch(GUARDS)
+    if (source.includes("from '@/lib/mailings/scheduled-http'")) {
+      expect(source).toMatch(/\breturn scheduleRequest\(request,/u)
+      const wrapper = readFileSync(join(process.cwd(), 'lib', 'mailings', 'scheduled-http.ts'), 'utf8')
+      expect(wrapper).toMatch(/await requireAdminPermission\('marketing\.manage'\)/u)
+      expect(wrapper).not.toMatch(/SESSION_COOKIE|eshop_session/u)
+    } else {
+      expect(source).toMatch(GUARDS)
+    }
     // No route may read the session cookie directly instead of going through server-auth.
     expect(source).not.toMatch(/SESSION_COOKIE|eshop_session/)
   })

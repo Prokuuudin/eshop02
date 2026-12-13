@@ -42,7 +42,7 @@ Production на `896ad744facdaa9082d80e59f20eb34c3a38c1f8`, предыдущий
 [LV](https://hairshoppro.lv/lv/admin/mailings/guide),
 [EN](https://hairshoppro.lv/en/admin/mailings/guide).
 
-Точка продолжения — согласование документационного PR из ветки
+Точка продолжения — согласование [документационного PR #144](https://github.com/Prokuuudin/eshop02/pull/144) из ветки
 `docs/2026-12-13-mailings-practical-production`. Дополнительного выката для
 этого PR не требуется. Работа над этапом 6 начинается по отдельному решению владельца.
 

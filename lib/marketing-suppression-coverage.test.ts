@@ -12,8 +12,8 @@ const read = (file: string) => readFileSync(path.join(root, file), 'utf8')
 const MARKETING_SENDERS = [
   'app/api/admin/invitations/route.ts', // individual, bulk and repeated invitations
   'app/api/admin/card-rules-campaign/route.ts', // cursor-driven campaign ("how to get a card")
-  'app/api/admin/broadcast/route.ts', // segment / manual broadcast
-  'app/api/admin/notifications/send/route.ts', // admin mass notifications (email channel)
+  'lib/mailings/prepare-broadcast.ts', // segment / manual broadcast
+  'lib/mailings/prepare-accounts.ts', // admin mass notifications (email channel)
   'lib/product-news-notify.ts', // automatic price / restock / promo emails
 ]
 
@@ -47,6 +47,13 @@ describe('marketing email goes through the suppression check', () => {
     expect(source).toMatch(/(?:sendMarketingEmail|sendMarketingCampaignOnce)\(/u)
     expect(source).not.toMatch(/from '@\/lib\/mailer'/u)
     expect(source).not.toMatch(/\bsendEmail\(/u)
+  })
+
+  it.each([
+    ['app/api/admin/broadcast/route.ts', 'prepareBroadcastCampaign'],
+    ['app/api/admin/notifications/send/route.ts', 'prepareAccountCampaign'],
+  ])('%s delegates preparation to %s', (file, prepare) => {
+    expect(read(file)).toContain(`await ${prepare}(`)
   })
 
   it('only the suppression gate can make a single manual campaign submission', () => {

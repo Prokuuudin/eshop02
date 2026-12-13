@@ -43,6 +43,23 @@ export async function appendServerAudit(
   actor: ServerUser,
   input: ServerAuditInput,
 ): Promise<void> {
+  return appendAudit(tx, request, actor, input)
+}
+
+export async function appendSystemServerAudit(
+  tx: AuditTx,
+  actor: { id: `system:${string}`; email: string; name: string },
+  input: ServerAuditInput,
+): Promise<void> {
+  return appendAudit(tx, null, actor, input)
+}
+
+async function appendAudit(
+  tx: AuditTx,
+  request: NextRequest | null,
+  actor: Pick<ServerUser, 'id' | 'email' | 'name'>,
+  input: ServerAuditInput,
+): Promise<void> {
   // AuditLog.actorUserId has no foreign key (customers are actors too, e.g. returns and RFQs):
   // lock the actor's account like an FK would, so an account merge cannot leave an audit row
   // naming a deleted actor (lib/account-owner-lock). System actors have no account.
@@ -50,13 +67,13 @@ export async function appendServerAudit(
   // Serialize writers so two concurrent mutations cannot fork the integrity chain.
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(203948721)`
   const previous = await tx.auditLog.findFirst({ orderBy: { sequence: 'desc' }, select: { integrityHash: true } })
-  const requestIdHeader = request.headers.get('x-request-id')
+  const requestIdHeader = request?.headers.get('x-request-id')
   const requestId = input.requestId
     ?? (requestIdHeader && /^[A-Za-z0-9._:-]{1,128}$/u.test(requestIdHeader) ? requestIdHeader : randomUUID())
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-  const ipAddress = forwarded || request.headers.get('x-real-ip') || null
-  const userAgent = request.headers.get('user-agent')?.slice(0, 1024) || null
-  const token = request.cookies.get(SESSION_COOKIE)?.value
+  const forwarded = request?.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+  const ipAddress = forwarded || request?.headers.get('x-real-ip') || null
+  const userAgent = request?.headers.get('user-agent')?.slice(0, 1024) || null
+  const token = request?.cookies.get(SESSION_COOKIE)?.value
   const sessionHash = token ? createHash('sha256').update(token).digest('hex') : null
   const at = new Date()
   const id = randomUUID()

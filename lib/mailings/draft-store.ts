@@ -75,7 +75,7 @@ export async function getMailDraft(id: string, allowed: MailDraftAccess[]): Prom
 async function classifyMiss(tx: ExtendedTransactionClient, id: string, allowed: MailDraftAccess[], editableOnly: boolean): Promise<DraftFailure> {
   const row = await tx.mailDraft.findUnique({ where: { id }, select: { access: true, status: true, revision: true, updatedAt: true, updatedByName: true } })
   if (!row || !allowed.includes(row.access as MailDraftAccess)) return { ok: false, error: 'not_found' }
-  if (editableOnly ? row.status !== 'draft' : row.status === 'sending') return { ok: false, error: 'draft_not_editable', status: row.status }
+  if (editableOnly ? row.status !== 'draft' : ['sending', 'scheduled'].includes(row.status)) return { ok: false, error: 'draft_not_editable', status: row.status }
   return { ok: false, error: 'draft_conflict', revision: row.revision, updatedAt: row.updatedAt, updatedByName: row.updatedByName }
 }
 
@@ -159,7 +159,7 @@ export async function renameMailDraft(
   return prisma.$transaction(async (tx): Promise<Result<{ revision: number; updatedAt: Date }>> => {
     const before = await tx.mailDraft.findUnique({ where: { id }, select: { name: true } })
     const { count } = await tx.mailDraft.updateMany({
-      where: { id, revision: input.expectedRevision, status: { not: 'sending' }, access: { in: allowed } },
+      where: { id, revision: input.expectedRevision, status: { notIn: ['sending', 'scheduled'] }, access: { in: allowed } },
       data: { name: input.name, revision: { increment: 1 }, updatedById: actor.user.id, updatedByName: actorName(actor.user) },
     })
     if (count === 0) return classifyMiss(tx, id, allowed, false)
@@ -182,7 +182,7 @@ export async function deleteMailDraft(
   return prisma.$transaction(async (tx): Promise<Result<{ id: string }>> => {
     const before = await tx.mailDraft.findUnique({ where: { id }, select: { name: true, scenario: true, access: true, status: true } })
     const { count } = await tx.mailDraft.deleteMany({
-      where: { id, revision: input.expectedRevision, status: { not: 'sending' }, access: { in: allowed } },
+      where: { id, revision: input.expectedRevision, status: { notIn: ['sending', 'scheduled'] }, access: { in: allowed } },
     })
     if (count === 0) return classifyMiss(tx, id, allowed, false)
     await appendServerAudit(tx, actor.request, actor.user, {

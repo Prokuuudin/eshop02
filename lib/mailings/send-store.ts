@@ -51,7 +51,7 @@ export type MailSendPlan = {
   deliveries: PlannedDelivery[]
 }
 
-function maskRecipient(email: string | undefined): string | null {
+export function maskRecipient(email: string | undefined): string | null {
   const domain = email?.trim().toLowerCase().split('@')[1]
   return domain && /^[a-z0-9][a-z0-9.-]{0,252}$/u.test(domain) ? `***@${domain}` : null
 }

@@ -34,6 +34,27 @@ describe('campaign offer display', () => {
     expect(html).toContain('25% sleek line')
     expect(html).not.toContain('>25%</span>')
   })
+  it('does not repeat the discount size next to the badge when the campaign name is only that size', () => {
+    const product = {
+      campaignOffers: [
+        { id: 'forty', name: '40%', discountPercent: 40, minOrderAmount: 0 },
+        { id: 'quarter', name: '25', discountPercent: 25, minOrderAmount: 0 },
+        { id: 'ten', name: ' −10 % ', discountPercent: 10, minOrderAmount: 0 },
+      ],
+      secondItemOffers: [{ id: 'half', name: '50%', discountPercent: 50, minOrderAmount: 0 }],
+    } as Product
+    const html = renderToStaticMarkup(React.createElement(ProductCampaignOffers, { product }))
+    expect(html).toContain('−40%')
+    expect(html).toContain('−25%')
+    expect(html).toContain('−10%')
+    expect(html).toContain('2-й товар −50%')
+    expect(html).not.toContain('<span')
+  })
+  it('keeps a numeric campaign name that differs from the badge', () => {
+    const product = { campaignOffers: [{ id: 'odd', name: '30%', discountPercent: 25, minOrderAmount: 0 }] } as Product
+    const html = renderToStaticMarkup(React.createElement(ProductCampaignOffers, { product }))
+    expect(html).toContain('>30%</span>')
+  })
   it('keeps offers with different order thresholds visible', () => {
     const product = {
       campaignOffers: [

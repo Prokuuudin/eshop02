@@ -22,6 +22,14 @@ function visibleOffers(offers: CampaignOffer[]): CampaignOffer[] {
   return [...unique.values()];
 }
 
+// A campaign named only by its size ("40%", "25", "−10 %") would repeat the badge, so it gets no label.
+function offerLabel(offer: { name?: string; discountPercent: number }): string | undefined {
+  const name = offer.name?.trim();
+  if (!name) return undefined;
+  const sizeOnly = /^[-−–]?\s*(\d+(?:[.,]\d+)?)\s*%?$/.exec(name);
+  return sizeOnly && Number(sizeOnly[1].replace(',', '.')) === offer.discountPercent ? undefined : name;
+}
+
 export default function ProductCampaignOffers({ product }: { product: Product }): React.ReactElement | null {
   const { language } = useTranslation();
   const offers = visibleOffers(product.campaignOffers ?? []);
@@ -37,14 +45,14 @@ export default function ProductCampaignOffers({ product }: { product: Product })
       {offers.map((offer) => (
         <div key={offer.id}>
           <Badge className="bg-red-600 text-white">−{offer.discountPercent}%</Badge>
-          {offer.name && <span className="ml-1">{offer.name}</span>}
+          {offerLabel(offer) && <span className="ml-1">{offerLabel(offer)}</span>}
           {offer.minOrderAmount > 0 && ` ${text.minimum} ${formatEuro(offer.minOrderAmount, getLocaleFromLanguage(language))}`}
         </div>
       ))}
       {secondItemOffers.map((offer) => (
         <div key={offer.id} className="product-campaign-offers__second-item">
           <Badge className="bg-red-600 text-white">{text.secondItem} −{offer.discountPercent}%</Badge>
-          {offer.name && <span className="ml-1">{offer.name}</span>}
+          {offerLabel(offer) && <span className="ml-1">{offerLabel(offer)}</span>}
           {offer.minOrderAmount > 0 && ` ${text.minimum} ${formatEuro(offer.minOrderAmount, getLocaleFromLanguage(language))}`}
         </div>
       ))}

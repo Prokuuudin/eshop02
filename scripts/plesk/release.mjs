@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseEnv } from 'node:util'
+import { artifactRuntime, packArtifact, unpackArtifact } from './release-artifact.mjs'
 import layoutModule from './release-layout.cjs'
 
 const { layout, release, activeRelease } = layoutModule
@@ -32,7 +33,7 @@ function hash(data) {
   return createHash('sha256').update(data).digest('hex')
 }
 
-function publishStatic(source, assets) {
+function staticInventory(source) {
   const inventory = Object.create(null)
   for (const entry of fs.readdirSync(source, { recursive: true, withFileTypes: true })) {
     if (entry.isDirectory()) continue
@@ -41,14 +42,24 @@ function publishStatic(source, assets) {
     const relative = path.relative(source, file)
     const bytes = fs.readFileSync(file)
     const digest = hash(bytes)
+    inventory[relative] = digest
+  }
+  return inventory
+}
+
+function publishStatic(source, assets, inventory = staticInventory(source)) {
+  for (const [relative, digest] of Object.entries(inventory)) {
     const target = path.join(assets, relative)
     if (fs.existsSync(target)) {
       if (hash(fs.readFileSync(target)) !== digest) throw new Error(`Static content collision: ${relative}`)
-    } else {
-      fs.mkdirSync(path.dirname(target), { recursive: true })
-      atomicFile(target, bytes)
     }
-    inventory[relative] = digest
+  }
+  for (const relative of Object.keys(inventory)) {
+    const target = path.join(assets, relative)
+    if (!fs.existsSync(target)) {
+      fs.mkdirSync(path.dirname(target), { recursive: true })
+      atomicFile(target, fs.readFileSync(path.join(source, relative)))
+    }
   }
   return inventory
 }
@@ -62,10 +73,7 @@ function importLegacyStatic(paths) {
   console.log(`IMPORTED ${Object.keys(inventory).length} legacy static files`)
 }
 
-function build(paths, source, sha, buildFile) {
-  if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Build needs a full commit SHA')
-  const id = `${sha}-${Date.now()}-${randomUUID().slice(0, 8)}`
-  const dir = path.join(paths.releases, id)
+function buildIn(dir, source, sha, buildFile, id) {
   const credentials = fs.lstatSync(buildFile)
   if (!credentials.isFile() || (credentials.mode & 0o077) || credentials.uid !== process.getuid()) {
     throw new Error('Build environment file must be private and owned by this user')
@@ -90,12 +98,6 @@ function build(paths, source, sha, buildFile) {
     if (key.startsWith('NEXT_PUBLIC_')) env[key] = value
   }
 
-  fs.mkdirSync(paths.releases, { recursive: true })
-  fs.mkdirSync(paths.assets, { recursive: true })
-  if (fs.readdirSync(paths.releases).length >= 3) {
-    throw new Error('Review release retention before starting another build')
-  }
-  fs.mkdirSync(dir)
   const archive = path.join(dir, '.source.tar')
   run('git', ['-C', source, 'archive', '--output', archive, sha])
   run('tar', ['-xf', archive, '-C', dir])
@@ -106,20 +108,70 @@ function build(paths, source, sha, buildFile) {
   const preflight = path.join(dir, 'scripts', 'plesk', 'check-build-db.ts')
   run(process.execPath, ['--conditions=react-server', '--import', 'tsx', preflight], options)
   run('nice', ['-n', '10', 'npm', 'run', 'build:plesk'], options)
+}
 
-  const output = path.join(dir, '.next')
-  const staticDir = path.join(output, 'static')
-  const inventory = publishStatic(staticDir, paths.assets)
+function inventoryFor(dir) {
+  const inventory = staticInventory(path.join(dir, '.next', 'static'))
   if (!['.js', '.css'].every(ext => Object.keys(inventory).some(file => file.endsWith(ext)))) {
     throw new Error('Expected both JS and CSS in build output')
   }
+  return inventory
+}
+
+function seal(paths, dir, { id, sha, inventory }) {
+  const staticDir = path.join(dir, '.next', 'static')
+  publishStatic(staticDir, paths.assets, inventory)
   // The shared store now owns a copy of the published bytes.
   fs.renameSync(staticDir, path.join(dir, '.static-published'))
   fs.symlinkSync(paths.assets, staticDir)
   fs.rmSync(path.join(dir, '.static-published'), { recursive: true })
   fs.symlinkSync(path.join(paths.app, '.env.local'), path.join(dir, '.env.local'))
   atomicFile(path.join(dir, '.release.json'), JSON.stringify({ id, sha, inventory }))
+  const finalDir = path.join(paths.releases, id)
+  if (dir !== finalDir) fs.renameSync(dir, finalDir)
   console.log(`READY ${id}`)
+}
+
+function prepareReleases(paths) {
+  fs.mkdirSync(paths.releases, { recursive: true })
+  fs.mkdirSync(paths.assets, { recursive: true })
+  if (fs.readdirSync(paths.releases).length >= 3) {
+    throw new Error('Review release retention before preparing another release')
+  }
+}
+
+async function build(paths, source, sha, buildFile, archive) {
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Build needs a full commit SHA')
+  const id = `${sha}-${Date.now()}-${randomUUID().slice(0, 8)}`
+  if (archive) artifactRuntime()
+  else prepareReleases(paths)
+  const dir = archive ? fs.mkdtempSync(path.join(paths.home, '.build-')) : path.join(paths.releases, id)
+  if (!archive) fs.mkdirSync(dir)
+  try {
+    buildIn(dir, source, sha, buildFile, id)
+    const manifest = { id, sha, inventory: inventoryFor(dir) }
+    if (archive) await packArtifact(dir, archive, manifest)
+    else seal(paths, dir, manifest)
+  } finally {
+    if (archive) fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+async function importArtifact(paths, archive, sha, digest) {
+  prepareReleases(paths)
+  const dir = fs.mkdtempSync(path.join(paths.releases, '.incoming-'))
+  try {
+    const manifest = await unpackArtifact(dir, archive, sha, digest)
+    if (fs.existsSync(path.join(paths.releases, manifest.id))) throw new Error('Release ID already exists')
+    const inventory = inventoryFor(dir)
+    if (Object.keys(inventory).length !== Object.keys(manifest.inventory).length ||
+        Object.entries(inventory).some(([file, value]) => manifest.inventory[file] !== value)) {
+      throw new Error('Static checksums do not match the artifact manifest')
+    }
+    seal(paths, dir, { ...manifest, inventory })
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 async function restart(paths) {
@@ -248,7 +300,9 @@ async function rollback(paths, url, previous, next, deadlineMs) {
 try {
   const paths = layout(app)
   if (command === 'cwd') console.log(activeRelease(paths).dir)
-  else if (command === 'build') build(paths, ...args)
+  else if (command === 'build' && args.length === 3) await build(paths, ...args)
+  else if (command === 'build-artifact' && args.length === 4) await build(paths, ...args)
+  else if (command === 'import-artifact' && args.length === 3) await importArtifact(paths, ...args)
   else if (command === 'import-legacy-static') importLegacyStatic(paths)
   else if (command === 'activate' || command === 'recover') await activate(paths, command, ...args)
   else throw new Error('Unknown deployment command')

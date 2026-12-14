@@ -20,8 +20,12 @@ function layout(appRoot) {
   }
 }
 
+function validReleaseId(id) {
+  return typeof id === 'string' && /^[a-f0-9]{40}-[a-z0-9-]{1,48}$/.test(id)
+}
+
 function release(layout, id) {
-  if (!/^[a-f0-9]{40}-[a-z0-9-]{1,48}$/.test(id)) throw new Error('Invalid release ID')
+  if (!validReleaseId(id)) throw new Error('Invalid release ID')
   const dir = path.join(layout.releases, id)
   if (fs.realpathSync(dir) !== dir) throw new Error('Release must be a physical directory')
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, '.release.json'), 'utf8'))
@@ -35,4 +39,4 @@ function activeRelease(paths) {
   return release(paths, path.basename(dir))
 }
 
-module.exports = { layout, release, activeRelease }
+module.exports = { layout, release, activeRelease, validReleaseId }

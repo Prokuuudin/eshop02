@@ -129,8 +129,8 @@ export default function DraftsList(): React.ReactElement {
             </div>
             <p className="text-xs text-muted-foreground">
                 {filter === 'drafts'
-                    ? l('Незавершённые рассылки сохраняются автоматически. Откройте черновик, чтобы продолжить работу и отправить его.', 'Unfinished mailings are saved automatically. Open a draft to continue and send it.', 'Nepabeigtas izsūtnes tiek saglabātas automātiski. Atveriet melnrakstu, lai turpinātu darbu un to nosūtītu.')
-                    : l('Здесь показано состояние ваших рассылок. При частичном или неизвестном результате сначала проверьте историю.', 'See the status of your mailings here. For a partial or unknown outcome, check history first.', 'Šeit redzams izsūtņu statuss. Ja rezultāts ir daļējs vai nezināms, vispirms pārbaudiet vēsturi.')}
+                    ? l('Незавершённые рассылки сохраняются автоматически.', 'Unfinished mailings are saved automatically.', 'Nepabeigtas izsūtnes tiek saglabātas automātiski.')
+                    : l('При неизвестном результате сначала проверьте историю.', 'For an unknown outcome, check history first.', 'Ja rezultāts nav zināms, vispirms pārbaudiet vēsturi.')}
             </p>
 
             {message && (

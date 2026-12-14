@@ -4,7 +4,6 @@ import { useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { useAdminLocale } from '@/lib/use-admin-locale'
-import { BROADCAST_BANNER_MAX_BYTES, broadcastBannerMime } from '@/lib/broadcast-banner'
 import { isScheduledBroadcast, scheduledSnapshot } from '@/lib/mailings/scheduled-content'
 import { NOTIFICATION_ACCENT } from '@/lib/mailings/render-email'
 import type { MailDraftContent } from '@/lib/mailings/saved-mail'
@@ -13,6 +12,7 @@ import { AccountChannelField } from '../AccountRecipientPicker'
 import { MailContentFields } from '../editor/MailContentFields'
 import { useMailDraft } from '../editor/useMailDraft'
 import type { MailImageUpload } from '../editor/useMailImages'
+import { optimizeMailImage } from '../editor/optimize-image'
 import { useAccountSend } from '../useAccountSend'
 import { EstimateSummary, useScheduleEstimate } from './CreateSchedule'
 import { ScheduleAudienceFields } from './ScheduleAudienceFields'
@@ -48,9 +48,10 @@ export function EditSchedule({ mailing, onSaved, onClose }: {
       if (caught.status === 409 || caught.status === 404 || caught.status === 403 || caught.status === 401) setConflict(true)
     } else setError('internal_error')
   }
-  async function upload(file: File): Promise<MailImageUpload> {
-    if (!file.size || !broadcastBannerMime(file.type)) return { error: 'format' }
-    if (file.size > BROADCAST_BANNER_MAX_BYTES) return { error: 'size' }
+  async function upload(picked: File): Promise<MailImageUpload> {
+    const optimized = await optimizeMailImage(picked)
+    if ('error' in optimized) return optimized
+    const file = optimized.file
     setBusy(true)
     setError('')
     try {

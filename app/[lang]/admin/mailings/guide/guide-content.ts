@@ -42,19 +42,19 @@ export const guideSections = [
                 "Sadaļā «Izveidot izsūtni» izvēlieties «Reklāmas izsūtne». Piemērs ir vēstule «Matu kopšana ziemā» par matu kopšanas līdzekļu izlasi."
             ],
             [
-                "Для email выберите все доступные адреса, отдельный сегмент, ручной список или подписчиков без аккаунта. Для примера выберите «Сегмент клиентов» и нужную группу. Сверьте число подходящих адресов. Если нужны карточки в кабинете, выберите клиентов с аккаунтом и подходящие каналы.",
-                "For email, choose all eligible addresses, a customer segment, individual addresses or subscribers without accounts. For the example, select Customer segment and the relevant group. Check the eligible count. To include account cards, choose customers with accounts and the appropriate channels.",
-                "E-pastam atlasiet visas piemērotās adreses, klientu segmentu, atsevišķas adreses vai abonentus bez konta. Piemērā izvēlieties «Klientu segments» un vajadzīgo grupu. Pārbaudiet piemēroto adrešu skaitu. Ja vajadzīgas kartītes kontā, izvēlieties klientus ar kontu un atbilstošos kanālus."
+                "По умолчанию письмо получат все подписчики, согласные на рекламу; их число видно сразу. «Выбрать вручную» открывает список адресов, «Другие получатели» — сегмент, подписчиков без аккаунта или клиентов с аккаунтом (если нужны карточки в кабинете). Для примера оставьте всех подписчиков.",
+                "By default the letter goes to all subscribers who agreed to marketing; their number is shown at once. Pick by hand opens the address list; Other recipients offers a segment, subscribers without accounts or clients with accounts (for account cards). For the example, keep all subscribers.",
+                "Pēc noklusējuma vēstuli saņems visi abonenti, kas piekrituši reklāmai; viņu skaits redzams uzreiz. «Izvēlēties manuāli» atver adrešu sarakstu, «Citi saņēmēji» — segmentu, abonentus bez konta vai klientus ar kontu (ja vajadzīgas kartītes kontā). Piemērā atstājiet visus abonentus."
             ],
             [
-                "Введите тему и строку рядом с темой. Добавьте приветствие с {first_name}, фото подборки, ссылку на описание и кнопку «Открыть каталог». В предпросмотре проверьте письмо на двух ширинах и отправьте тест на разрешённый адрес.",
-                "Enter the subject and preview text. Add a greeting with {first_name}, an image of the selection, a text link and a “Browse the catalogue” button. Check both preview widths and send a test to an approved address.",
-                "Ievadiet tēmu un tekstu blakus tēmai. Pievienojiet sveicienu ar {first_name}, izlases attēlu, teksta saiti un pogu «Atvērt katalogu». Pārbaudiet abus priekšskatījuma platumus un nosūtiet testa vēstuli uz atļautu adresi."
+                "Введите тему и, при желании, строку рядом с темой. Напишите текст, перетащите или вставьте фото подборки, добавьте ссылку и кнопку «Открыть каталог». Нажмите «Предпросмотр», проверьте вид на компьютере и телефоне и отправьте «Тестовое письмо».",
+                "Enter the subject and, if you like, the preview text. Write the text, drop or paste an image of the selection, add a link and a “Browse the catalogue” button. Select Preview, check the desktop and mobile view and send a Test letter.",
+                "Ievadiet tēmu un, ja vēlaties, tekstu blakus tēmai. Uzrakstiet tekstu, ievelciet vai ielīmējiet izlases attēlu, pievienojiet saiti un pogu «Atvērt katalogu». Nospiediet «Priekšskatījums», pārbaudiet skatu datorā un tālrunī un nosūtiet «Testa vēstule»."
             ],
             [
-                "После проверки теста ещё раз сверяйте аудиторию, каналы и итоговое число сообщений. Нажмите «Отправить» и подтвердите один раз. Откройте «Историю» и проверьте итог по каждому каналу.",
-                "After checking the test, review the audience, channels and final counts. Select Send and confirm once. Open History and check the outcome for each channel.",
-                "Pēc testa vēlreiz pārbaudiet auditoriju, kanālus un ziņu skaitu. Nospiediet «Nosūtīt» un apstipriniet vienreiz. Atveriet «Vēsture» un pārbaudiet iznākumu katrā kanālā."
+                "В «Когда отправить» оставьте «Сейчас». Сверьте число получателей на кнопке «Отправить» и подтвердите один раз. Откройте «Историю» и проверьте итог по каждому каналу.",
+                "Under When to send, keep Now. Check the recipient count on the Send button and confirm once. Open History and check the outcome for each channel.",
+                "Sadaļā «Kad sūtīt» atstājiet «Tagad». Pārbaudiet saņēmēju skaitu uz pogas «Nosūtīt» un apstipriniet vienreiz. Atveriet «Vēsture» un pārbaudiet iznākumu katrā kanālā."
             ]
         ]
     ],
@@ -78,9 +78,9 @@ export const guideSections = [
                 "Atrodiet un atzīmējiet tikai klientus, uz kuriem izmaiņas attiecas. Izvēlieties e-pastu, klienta kontu vai abus. Atsevišķi pārbaudiet vēstuļu un kartīšu skaitu. Kanāla izvēle ievēro klienta iestatījumus."
             ],
             [
-                "Заполните письмо и отдельно заголовок и текст карточки. Для карточки используйте ссылку на страницу магазина и обычный текст без переменных. Проверьте предпросмотр карточки, а для email отправьте тест на разрешённый адрес.",
-                "Fill in the email and, separately, the account card title and message. Use a shop page link and plain text without variables in the card. Check the card preview and use an approved address to test the email.",
-                "Aizpildiet vēstuli un atsevišķi kartītes virsrakstu un tekstu. Kartītē izmantojiet veikala lapas saiti un tekstu bez mainīgajiem. Pārbaudiet kartītes priekšskatījumu, bet e-pastu pārbaudiet ar atļautu testa adresi."
+                "Заполните письмо и отдельно заголовок и текст карточки. Для карточки используйте ссылку на страницу магазина и обычный текст. Проверьте предпросмотр карточки, а для email отправьте «Тестовое письмо».",
+                "Fill in the email and, separately, the account card title and message. Use a shop page link and plain text in the card. Check the card preview and send a Test letter for the email.",
+                "Aizpildiet vēstuli un atsevišķi kartītes virsrakstu un tekstu. Kartītē izmantojiet veikala lapas saiti un vienkāršu tekstu. Pārbaudiet kartītes priekšskatījumu, bet e-pastam nosūtiet «Testa vēstule»."
             ],
             [
                 "Отметьте «Это служебное сообщение, а не реклама», сверьте список и числа, затем отправьте с одним подтверждением. В «Истории» проверьте отдельно, сколько писем принято и сколько карточек размещено.",
@@ -120,19 +120,19 @@ export const guideSections = [
         "editor",
         [
             [
-                "Заполните тему и короткую строку рядом с темой. В тексте можно выделять слова жирным, делать списки и добавлять ссылки. Блоки письма перемещаются стрелками или перетаскиванием.",
-                "Enter a subject and a short preview line. Format text with bold, lists and links. Reorder blocks with the arrows or by dragging.",
-                "Ievadiet tēmu un īsu tekstu blakus tēmai. Tekstu var izcelt treknrakstā, veidot sarakstus un pievienot saites. Blokus var pārkārtot ar bultiņām vai velkot."
+                "Заполните тему и, при желании, строку рядом с темой. На панели текста — жирный, курсив, заголовок, список и ссылка; подзаголовок, подчёркивание и нумерованный список — в меню «…». Блоки письма перемещаются стрелками или перетаскиванием.",
+                "Enter a subject and, optionally, a preview line. The text toolbar has bold, italic, heading, list and link; subheading, underline and numbered list are in the “…” menu. Reorder blocks with the arrows or by dragging.",
+                "Ievadiet tēmu un, ja vēlaties, tekstu blakus tēmai. Teksta joslā ir treknraksts, slīpraksts, virsraksts, saraksts un saite; apakšvirsraksts, pasvītrojums un numurēts saraksts — izvēlnē «…». Blokus var pārkārtot ar bultiņām vai velkot."
             ],
             [
-                "Добавьте изображение JPEG или PNG до 1 МБ или выберите уже загруженное. Укажите короткое описание изображения. Для кнопки укажите понятный текст и адрес. Ссылки начинаются с https:// или с пути страницы магазина, например /lv/catalog.",
-                "Upload a JPEG or PNG up to 1 MB or choose an uploaded image. Add a short image description. Give each button a clear label and destination. Use an https:// link or a shop path such as /lv/catalog.",
-                "Augšupielādējiet JPEG vai PNG līdz 1 MB vai izvēlieties jau augšupielādētu attēlu. Pievienojiet īsu attēla aprakstu. Pogai norādiet skaidru tekstu un adresi. Izmantojiet https:// saiti vai veikala ceļu, piemēram, /lv/catalog."
+                "Перетащите изображение в письмо или вставьте его из буфера (Ctrl+V) — появится новый блок. Можно также нажать «Загрузить» или выбрать «Из загруженных». Подходят JPEG, PNG и WebP до 10 МБ: большие снимки автоматически уменьшаются без потери вида и пропорций. Укажите короткое описание изображения. Для кнопки укажите понятный текст и адрес. Ссылки начинаются с https:// или с пути страницы магазина, например /lv/catalog.",
+                "Drop an image into the letter or paste it (Ctrl+V) — a new block appears. You can also select Upload or From uploaded. JPEG, PNG and WebP up to 10 MB work: large photos are reduced automatically, keeping their look and proportions. Add a short image description. Give each button a clear label and destination. Use an https:// link or a shop path such as /lv/catalog.",
+                "Ievelciet attēlu vēstulē vai ielīmējiet to (Ctrl+V) — parādīsies jauns bloks. Var arī nospiest «Augšupielādēt» vai izvēlēties «No augšupielādētajiem». Der JPEG, PNG un WebP līdz 10 MB: lieli attēli tiek automātiski samazināti, saglabājot izskatu un proporcijas. Pievienojiet īsu attēla aprakstu. Pogai norādiet skaidru tekstu un adresi. Izmantojiet https:// saiti vai veikala ceļu, piemēram, /lv/catalog."
             ],
             [
-                "В теме, строке рядом с темой и тексте работают {first_name}, {last_name} и {email}. Например, «Привет, {first_name}!» станет «Привет, Анна!». В предпросмотре данные вымышленные. Переключите «Компьютер» и «Мобильная ширина», проверьте порядок, текст, ссылки и кнопку.",
-                "Use {first_name}, {last_name} and {email} in the subject, preview line and body. For example, “Hello, {first_name}!” becomes “Hello, Anna!”. The preview uses sample values. Switch between Desktop and Mobile width and check the order, text, links and button.",
-                "Tēmā, tekstā blakus tēmai un vēstules tekstā izmantojiet {first_name}, {last_name} un {email}. Piemēram, «Sveiki, {first_name}!» kļūs par «Sveiki, Anna!». Priekšskatījumā redzamas parauga vērtības. Pārslēdziet «Dators» un «Mobilais platums», pārbaudiet secību, tekstu, saites un pogu."
+                "Нажмите «Предпросмотр». В окне переключайте «Компьютер» и «Телефон», проверьте порядок, текст, ссылки и кнопку. Черновик сохраняется автоматически — рядом с названием видно «Сохранено» и время.",
+                "Select Preview. In the window, switch between Desktop and Mobile and check the order, text, links and button. The draft saves itself — Saved and the time appear next to its name.",
+                "Nospiediet «Priekšskatījums». Logā pārslēdziet «Dators» un «Tālrunis», pārbaudiet secību, tekstu, saites un pogu. Melnraksts saglabājas automātiski — blakus nosaukumam redzams «Saglabāts» un laiks."
             ]
         ]
     ],
@@ -151,9 +151,9 @@ export const guideSections = [
                 "Ja testa adreses vēl nav, sazinieties ar atbildīgo administratoru. Administrators ar pārvaldības tiesībām atver «Testa adreses», izvēlas sūtītāju un pievieno ar īpašnieku saskaņotu precīzu adresi. Izmantojiet sūtītāja pārvaldītu pastkastīti. Lai izņemtu adresi no izvēlnes, nospiediet «Atspējot» un apstipriniet."
             ],
             [
-                "В строке заполненного черновика нажмите «Отправить тестовое письмо», выберите один разрешённый адрес и нажмите «Отправить тест». Проверьте входящие и спам, тему с пометкой «[Тест]», строку рядом с темой, изображение, ссылки и кнопку.",
-                "In the draft bar, select Send a test letter, choose one approved address and select Send the test. Check the inbox and spam folder, the subject marked “[Тест]”, the preview line, image, links and button.",
-                "Melnraksta joslā izvēlieties «Nosūtīt testa vēstuli», atlasiet vienu atļautu adresi un nospiediet «Nosūtīt testu». Pārbaudiet iesūtni un mēstules, tēmu ar atzīmi «[Тест]», tekstu blakus tēmai, attēlu, saites un pogu."
+                "В строке черновика нажмите «Тестовое письмо», выберите разрешённый адрес и нажмите «Отправить тест». В следующий раз последний использованный адрес будет выбран сам, пока он остаётся в вашем списке. Проверьте входящие и спам, тему с пометкой «[Тест]», строку рядом с темой, изображение, ссылки и кнопку.",
+                "In the draft bar, select Test letter, choose an approved address and select Send the test. Next time the last address you used is preselected while it stays on your list. Check the inbox and spam folder, the subject marked “[Тест]”, the preview line, image, links and button.",
+                "Melnraksta joslā izvēlieties «Testa vēstule», atlasiet atļautu adresi un nospiediet «Nosūtīt testu». Nākamreiz pēdējā izmantotā adrese būs atlasīta automātiski, kamēr tā ir jūsu sarakstā. Pārbaudiet iesūtni un mēstules, tēmu ar atzīmi «[Тест]», tekstu blakus tēmai, attēlu, saites un pogu."
             ],
             [
                 "В тесте используются вымышленные данные. Карточка кабинета и вложения остаются вне теста. Проверяйте карточку в предпросмотре. Итог теста ищите в «Ваши последние тесты» в этом же окне. При неизвестном результате сначала проверьте ящик и недавние тесты.",
@@ -172,9 +172,9 @@ export const guideSections = [
         "drafts",
         [
             [
-                "Назовите черновик. Дождитесь отметки «Сохранено» или нажмите «Сохранить черновик». Позже откройте нужную запись в «Черновиках». При конфликте откройте сохранённую версию либо сохраните свои правки как отдельную копию.",
-                "Name the draft. Wait for Saved or select Save draft. Open it later from Drafts. If someone saved changes first, open the saved version or keep your edits in a separate copy.",
-                "Nosauciet melnrakstu. Sagaidiet atzīmi «Saglabāts» vai nospiediet «Saglabāt melnrakstu». Vēlāk atveriet to sadaļā «Melnraksti». Konflikta gadījumā atveriet saglabāto versiju vai saglabājiet savas izmaiņas atsevišķā kopijā."
+                "Назовите черновик. Он сохраняется сам через несколько секунд после правки — появится «Сохранено». При ошибке нажмите «Повторить». Позже откройте нужную запись в «Черновиках». При конфликте откройте сохранённую версию либо сохраните свои правки как отдельную копию.",
+                "Name the draft. It saves itself a few seconds after each edit and shows Saved. If saving fails, select Retry. Open it later from Drafts. If someone saved changes first, open the saved version or keep your edits in a separate copy.",
+                "Nosauciet melnrakstu. Tas saglabājas pats dažas sekundes pēc labojuma — parādās «Saglabāts». Kļūdas gadījumā nospiediet «Mēģināt vēlreiz». Vēlāk atveriet to sadaļā «Melnraksti». Konflikta gadījumā atveriet saglabāto versiju vai saglabājiet savas izmaiņas atsevišķā kopijā."
             ],
             [
                 "Создайте заготовку во вкладке «Шаблоны» или нажмите «Сохранить как шаблон» в черновике. «Создать рассылку» из шаблона открывает самостоятельную копию. Выберите получателей и при необходимости добавьте вложения заново.",
@@ -182,9 +182,9 @@ export const guideSections = [
                 "Izveidojiet sagatavi sadaļā «Veidnes» vai melnrakstā nospiediet «Saglabāt kā veidni». «Izveidot izsūtni» no veidnes atver neatkarīgu kopiju. Atlasiet saņēmējus un vajadzības gadījumā atkārtoti pievienojiet pielikumus."
             ],
             [
-                "Для копии прошедшей рассылки откройте «История → Детали → Создать черновик». В ней получателей выбирают заново. При «Дублировать» из «Черновиков» аудитория может перенестись. Прочитайте сообщение о переносе и сверьте аудиторию и каналы перед отправкой.",
-                "To copy a past mailing, open History → Details → Create a draft. Choose recipients again. Duplicate in Drafts may carry the audience over. Read the notice and check the audience and channels before sending.",
-                "Lai kopētu iepriekšēju izsūtni, atveriet «Vēsture → Detaļas → Izveidot melnrakstu». Atlasiet saņēmējus no jauna. Izvēloties «Dublēt» sadaļā «Melnraksti», auditorija var tikt pārnesta. Izlasiet paziņojumu un pārbaudiet auditoriju un kanālus pirms sūtīšanas."
+                "Для копии прошедшей рассылки откройте «История → Открыть → Создать черновик». В ней получателей выбирают заново. При «Дублировать» из «Черновиков» аудитория может перенестись. Прочитайте сообщение о переносе и сверьте аудиторию и каналы перед отправкой.",
+                "To copy a past mailing, open History → Open → Create a draft. Choose recipients again. Duplicate in Drafts may carry the audience over. Read the notice and check the audience and channels before sending.",
+                "Lai kopētu iepriekšēju izsūtni, atveriet «Vēsture → Atvērt → Izveidot melnrakstu». Atlasiet saņēmējus no jauna. Izvēloties «Dublēt» sadaļā «Melnraksti», auditorija var tikt pārnesta. Izlasiet paziņojumu un pārbaudiet auditoriju un kanālus pirms sūtīšanas."
             ]
         ]
     ],
@@ -198,9 +198,9 @@ export const guideSections = [
         "history",
         [
             [
-                "Откройте «История». Найдите рассылку по теме, автору или дате и нажмите «Детали». Там видны счётчики по каналам и сохранённый вид письма. Для старых отправок есть архив с доступными счётчиками.",
-                "Open History. Search by subject, author or date and select Details. Review the channel counts and saved view of the letter. For older sends, the archive shows the counts that are available.",
-                "Atveriet «Vēsture». Meklējiet pēc tēmas, autora vai datuma un nospiediet «Detaļas». Pārbaudiet kanālu skaitītājus un saglabāto vēstules skatu. Vecākām izsūtnēm arhīvā ir pieejamie skaitītāji."
+                "Откройте «История». В списке у каждой рассылки видно, сколько доставлено, сколько ошибок и неизвестных результатов. «Открыть» показывает сохранённое письмо, а «Подробнее» — технические детали: разбивку по каналам, причинам и получателям. Для старых отправок есть архив с доступными счётчиками.",
+                "Open History. Each mailing in the list shows how many were delivered, failed or have an unknown outcome. Open shows the saved letter; More details shows the technical breakdown by channel, reason and recipient. For older sends, the archive shows the counts that are available.",
+                "Atveriet «Vēsture». Sarakstā katrai izsūtnei redzams, cik piegādāts, cik kļūdu un nezināmu iznākumu. «Atvērt» parāda saglabāto vēstuli, bet «Sīkāk» — tehnisko sadalījumu pa kanāliem, iemesliem un saņēmējiem. Vecākām izsūtnēm arhīvā ir pieejamie skaitītāji."
             ],
             [
                 "При успехе «Принято почтовой службой» означает, что письма приняты для доставки. Получение и прочтение остаются неизвестными. «Размещено в личном кабинете» означает, что карточка появилась в аккаунте.",
@@ -225,9 +225,9 @@ export const guideSections = [
         "scheduled",
         [
             [
-                "Если расписание доступно, выберите «Запланировать» в редакторе рекламы или служебного уведомления. Проверьте аудиторию и каналы, задайте дату и время по Риге и подтвердите. Если осенью время встречается дважды, выберите первое или второе с указанным смещением UTC. Весной выберите время вне пропущенного часа.",
-                "When scheduling is available, choose Schedule in the marketing or service editor. Check the audience and channels, set the Riga date and time, and confirm. When a time occurs twice in autumn, select the first or second occurrence by its UTC offset. In spring, choose a time outside the skipped hour.",
-                "Ja plānošana ir pieejama, reklāmas vai servisa paziņojuma redaktorā izvēlieties «Ieplānot». Pārbaudiet auditoriju un kanālus, norādiet Rīgas datumu un laiku un apstipriniet. Ja rudenī laiks atkārtojas, pēc UTC nobīdes izvēlieties pirmo vai otro reizi. Pavasarī izvēlieties laiku ārpus izlaistās stundas."
+                "Если расписание доступно, в «Когда отправить» выберите «Запланировать» — появятся дата и время. Проверьте аудиторию и каналы, задайте дату и время по Риге и подтвердите. Если осенью время встречается дважды, выберите первое или второе с указанным смещением UTC. Весной выберите время вне пропущенного часа.",
+                "When scheduling is available, choose Schedule under When to send — the date and time fields appear. Check the audience and channels, set the Riga date and time, and confirm. When a time occurs twice in autumn, select the first or second occurrence by its UTC offset. In spring, choose a time outside the skipped hour.",
+                "Ja plānošana ir pieejama, sadaļā «Kad sūtīt» izvēlieties «Ieplānot» — parādīsies datums un laiks. Pārbaudiet auditoriju un kanālus, norādiet Rīgas datumu un laiku un apstipriniet. Ja rudenī laiks atkārtojas, pēc UTC nobīdes izvēlieties pirmo vai otro reizi. Pavasarī izvēlieties laiku ārpus izlaistās stundas."
             ],
             [
                 "Счётчики предварительные. К моменту запуска сервер заново определяет состав всей аудитории или сегмента и проверяет согласия, отписки и каналы. Ручной список сохраняет выбранные аккаунты и подписки.",
@@ -250,9 +250,9 @@ export const guideSections = [
 
 const captions = {
     "marketing": [
-        "1. Вид рассылки. 2. Выбор аудитории.",
-        "1. Mailing type. 2. Audience selection.",
-        "1. Izsūtnes veids. 2. Auditorijas izvēle."
+        "1. Вид рассылки. 2. Получатели: все подписчики и их число.",
+        "1. Mailing type. 2. Recipients: all subscribers and their count.",
+        "1. Izsūtnes veids. 2. Saņēmēji: visi abonenti un viņu skaits."
     ],
     "service": [
         "1. Тип уведомления. 2. Канал доставки. 3. Выбор клиентов.",
@@ -260,9 +260,9 @@ const captions = {
         "1. Paziņojuma veids. 2. Kanāls. 3. Klientu atlase."
     ],
     "editor": [
-        "1. Пример подстановки. 2. Переключатель ширины. 3. Письмо в предпросмотре.",
-        "1. Example values. 2. Width switch. 3. Letter preview.",
-        "1. Parauga vērtības. 2. Platuma pārslēgs. 3. Vēstules priekšskatījums."
+        "1. Кнопка «Предпросмотр». 2. Переключатель «Компьютер / Телефон». 3. Письмо в предпросмотре.",
+        "1. Preview button. 2. Desktop / Mobile switch. 3. Letter preview.",
+        "1. Poga «Priekšskatījums». 2. Pārslēgs «Dators / Tālrunis». 3. Vēstules priekšskatījums."
     ],
     "test": [
         "1. Разрешённый адрес. 2. Кнопка отправки теста.",
@@ -275,9 +275,9 @@ const captions = {
         "1. «Melnraksti» un «Veidnes». 2. Atvērt melnrakstu."
     ],
     "history": [
-        "1. Итоги по каналам. 2. Сохранённое письмо.",
-        "1. Results by channel. 2. Saved letter.",
-        "1. Rezultāti pa kanāliem. 2. Saglabātā vēstule."
+        "1. Основной итог. 2. Сохранённое письмо. 3. Технические подробности — по кнопке «Подробнее».",
+        "1. Main result. 2. Saved letter. 3. More details button.",
+        "1. Galvenais iznākums. 2. Saglabātā vēstule. 3. Tehniskās detaļas — ar pogu «Sīkāk»."
     ],
     "scheduled": [
         "Время по Риге, оценка аудитории и действия до запуска.",
@@ -357,14 +357,14 @@ const memo = [
         ],
         [
             [
-                "Сверьте тему, строку рядом с темой, текст, переменные, изображение, ссылки и кнопку. Посмотрите компьютерную и мобильную версии. Отдельно проверьте карточку кабинета.",
-                "Review the subject, preview line, text, variables, image, links and button. Check both desktop and mobile widths. Review the account card separately.",
-                "Pārbaudiet tēmu, tekstu blakus tēmai, vēstuli, mainīgos, attēlu, saites un pogu. Apskatiet datora un mobilā tālruņa platumu. Atsevišķi pārbaudiet konta kartīti."
+                "Сверьте тему, строку рядом с темой, текст, изображение, ссылки и кнопку. В «Предпросмотре» посмотрите вид на компьютере и телефоне. Отдельно проверьте карточку кабинета.",
+                "Review the subject, preview line, text, image, links and button. In Preview, check the desktop and mobile view. Review the account card separately.",
+                "Pārbaudiet tēmu, tekstu blakus tēmai, vēstuli, attēlu, saites un pogu. «Priekšskatījumā» apskatiet skatu datorā un tālrunī. Atsevišķi pārbaudiet konta kartīti."
             ],
             [
-                "Дождитесь сохранения черновика. Отправьте тест на разрешённый адрес и проверьте ящик. Если адреса нет, обратитесь к ответственному администратору.",
-                "Wait for the draft to save. Send a test to an approved address and check the mailbox. If no address is assigned, ask the administrator responsible for mailings.",
-                "Sagaidiet melnraksta saglabāšanu. Nosūtiet testu uz atļautu adresi un pārbaudiet pastkastīti. Ja adreses nav, sazinieties ar atbildīgo administratoru."
+                "Черновик сохраняется сам. Отправьте «Тестовое письмо» на разрешённый адрес и проверьте ящик. Если адреса нет, обратитесь к ответственному администратору.",
+                "The draft saves itself. Send a Test letter to an approved address and check the mailbox. If no address is assigned, ask the administrator responsible for mailings.",
+                "Melnraksts saglabājas pats. Nosūtiet «Testa vēstule» uz atļautu adresi un pārbaudiet pastkastīti. Ja adreses nav, sazinieties ar atbildīgo administratoru."
             ]
         ]
     ],
@@ -376,14 +376,14 @@ const memo = [
         ],
         [
             [
-                "Сверьте число писем и карточек. Подтвердите отправку один раз. В «Истории» проверьте итог по каналам. Принятое почтовой службой письмо ещё не означает, что клиент его получил или прочёл.",
-                "Check the email and card counts. Confirm once. Review results by channel in History. Acceptance by the mail service leaves receipt and reading unconfirmed.",
-                "Pārbaudiet vēstuļu un kartīšu skaitu. Apstipriniet vienreiz. Sadaļā «Vēsture» pārbaudiet rezultātu pa kanāliem. Pasta pakalpojuma pieņemta vēstule vēl neapstiprina saņemšanu vai izlasīšanu."
+                "Сверьте число получателей, писем и карточек. Подтвердите отправку один раз. В «Истории» проверьте итог по каналам. Принятое почтовой службой письмо ещё не означает, что клиент его получил или прочёл.",
+                "Check the recipient, email and card counts. Confirm once. Review results by channel in History. Acceptance by the mail service leaves receipt and reading unconfirmed.",
+                "Pārbaudiet saņēmēju, vēstuļu un kartīšu skaitu. Apstipriniet vienreiz. Sadaļā «Vēsture» pārbaudiet rezultātu pa kanāliem. Pasta pakalpojuma pieņemta vēstule vēl neapstiprina saņemšanu vai izlasīšanu."
             ],
             [
-                "Для отправки позже задайте время по Риге. До запуска изменения доступны во вкладке «Запланированные». При статусе «Пропущена» проверьте расписание перед новым решением.",
-                "For later delivery, set the time in Riga. Change the mailing under Scheduled before execution. If marked Missed, check the schedule before deciding what to do.",
-                "Vēlākai sūtīšanai norādiet Rīgas laiku. Pirms izpildes veiciet izmaiņas cilnē «Ieplānotās». Ja izsūtne nokavēta, pārbaudiet grafiku pirms lēmuma."
+                "Для отправки позже выберите «Запланировать» и задайте время по Риге. До запуска изменения доступны во вкладке «Запланированные». При статусе «Пропущена» проверьте расписание перед новым решением.",
+                "For later delivery, choose Schedule and set the time in Riga. Change the mailing under Scheduled before execution. If marked Missed, check the schedule before deciding what to do.",
+                "Vēlākai sūtīšanai izvēlieties «Ieplānot» un norādiet Rīgas laiku. Pirms izpildes veiciet izmaiņas cilnē «Ieplānotās». Ja izsūtne nokavēta, pārbaudiet grafiku pirms lēmuma."
             ]
         ]
     ],

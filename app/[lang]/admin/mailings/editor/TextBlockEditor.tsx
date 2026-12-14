@@ -3,32 +3,37 @@
 import { useEffect, useRef, useState } from 'react';
 import { EditorContent, useEditor, useEditorState, type JSONContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { Bold, Heading2, Heading3, Italic, Link2, List, ListOrdered, Pilcrow, Underline, Unlink } from 'lucide-react';
+import { Bold, Heading2, Heading3, Italic, Link2, List, ListOrdered, MoreHorizontal, Pilcrow, Underline, Unlink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import { MAIL_LIMITS, isMailLink, type MailTextNode } from '@/lib/mailings/document';
-import { MAIL_VARIABLES, textNodesLength, textNodesToTiptap, tiptapToTextNodes } from './mail-editor-model';
+import { textNodesLength, textNodesToTiptap, tiptapToTextNodes } from './mail-editor-model';
+import { firstImageFile } from './optimize-image';
 
 /**
  * Formatted text of one block. Tiptap is only the editing surface: only the nodes and marks the
  * MailDocument knows are enabled (paragraph, heading 2/3, lists, bold, italic, underline, link),
  * and every change is converted to MailDocument text nodes. Pasted HTML is reduced to that schema;
- * Tiptap's HTML output is never used.
+ * Tiptap's HTML output is never used. An image pasted or dropped here goes to `onImageFile`
+ * (a new image block), never into the text.
  */
-export default function TextBlockEditor({ value, onChange, disabled, labelId }: {
+export default function TextBlockEditor({ value, onChange, disabled, labelId, onImageFile }: {
     value: MailTextNode[];
     onChange: (value: MailTextNode[]) => void;
     disabled?: boolean;
     labelId: string;
+    /** Takes a pasted or dropped image; false when it cannot (the image limit is reached). */
+    onImageFile?: (file: File) => boolean;
 }): React.ReactElement {
     const { l } = useAdminLocale();
     const [linkOpen, setLinkOpen] = useState(false);
     const [linkValue, setLinkValue] = useState('');
     const [linkInvalid, setLinkInvalid] = useState(false);
     const onChangeRef = useRef(onChange);
-    useEffect(() => { onChangeRef.current = onChange; }, [onChange]);
+    const onImageRef = useRef(onImageFile);
+    useEffect(() => { onChangeRef.current = onChange; onImageRef.current = onImageFile; }, [onChange, onImageFile]);
     const linkInput = useRef<HTMLInputElement>(null);
     useEffect(() => { if (linkOpen) linkInput.current?.focus(); }, [linkOpen]);
 
@@ -55,6 +60,14 @@ export default function TextBlockEditor({ value, onChange, disabled, labelId }: 
                 'aria-labelledby': labelId,
                 'aria-multiline': 'true',
                 role: 'textbox',
+            },
+            handlePaste: (_view, event) => {
+                const file = firstImageFile(event.clipboardData?.files);
+                return !!file && !!onImageRef.current?.(file);
+            },
+            handleDrop: (_view, event, _slice, moved) => {
+                const file = moved ? null : firstImageFile(event.dataTransfer?.files);
+                return !!file && !!onImageRef.current?.(file);
             },
         },
         onUpdate: ({ editor: current }) => onChangeRef.current(tiptapToTextNodes(current.getJSON())),
@@ -101,34 +114,38 @@ export default function TextBlockEditor({ value, onChange, disabled, labelId }: 
         </Button>
     );
 
+    const more = (label: string, pressed: boolean | undefined, run: () => void, Icon: typeof Bold) => (
+        <DropdownMenuItem onSelect={run} className={pressed ? 'font-medium' : undefined}>
+            <Icon className="mr-2 h-4 w-4" aria-hidden />{label}{pressed ? ' ✓' : ''}
+        </DropdownMenuItem>
+    );
+
     return (
         <div className="mail-editor__text-block">
             <div role="toolbar" aria-label={l('Форматирование текста', 'Text formatting', 'Teksta formatēšana')}
                 className="flex flex-wrap items-center gap-1 rounded-t-md border border-input bg-muted/40 px-1 py-1">
-                {tool(l('Обычный текст', 'Normal text', 'Parasts teksts'), !active?.h2 && !active?.h3 && !active?.bullet && !active?.ordered, () => editor?.chain().focus().setParagraph().run(), Pilcrow)}
-                {tool(l('Заголовок', 'Heading', 'Virsraksts'), active?.h2, () => editor?.chain().focus().toggleHeading({ level: 2 }).run(), Heading2)}
-                {tool(l('Подзаголовок', 'Subheading', 'Apakšvirsraksts'), active?.h3, () => editor?.chain().focus().toggleHeading({ level: 3 }).run(), Heading3)}
-                <span className="mx-1 h-5 w-px bg-border" aria-hidden />
                 {tool(l('Жирный', 'Bold', 'Treknraksts'), active?.bold, () => editor?.chain().focus().toggleBold().run(), Bold)}
                 {tool(l('Курсив', 'Italic', 'Slīpraksts'), active?.italic, () => editor?.chain().focus().toggleItalic().run(), Italic)}
-                {tool(l('Подчёркнутый', 'Underline', 'Pasvītrots'), active?.underline, () => editor?.chain().focus().toggleUnderline().run(), Underline)}
-                <span className="mx-1 h-5 w-px bg-border" aria-hidden />
-                {tool(l('Маркированный список', 'Bulleted list', 'Aizzīmju saraksts'), active?.bullet, () => editor?.chain().focus().toggleBulletList().run(), List)}
-                {tool(l('Нумерованный список', 'Numbered list', 'Numurēts saraksts'), active?.ordered, () => editor?.chain().focus().toggleOrderedList().run(), ListOrdered)}
-                <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+                {tool(l('Заголовок', 'Heading', 'Virsraksts'), active?.h2, () => editor?.chain().focus().toggleHeading({ level: 2 }).run(), Heading2)}
+                {tool(l('Список', 'List', 'Saraksts'), active?.bullet, () => editor?.chain().focus().toggleBulletList().run(), List)}
                 {tool(l('Ссылка', 'Link', 'Saite'), active?.link, openLink, Link2)}
-                {active?.link && tool(l('Убрать ссылку', 'Remove link', 'Noņemt saiti'), false, () => editor?.chain().focus().extendMarkRange('link').unsetLink().run(), Unlink)}
-                <div className="ml-auto w-44">
-                    <Select value="" disabled={disabled || !editor} onValueChange={(variable) => editor?.chain().insertContent(variable).run()}>
-                        <SelectTrigger className="h-8 text-xs" aria-label={l('Вставить переменную', 'Insert a variable', 'Ievietot mainīgo')}>
-                            <SelectValue placeholder={l('Вставить переменную', 'Insert a variable', 'Ievietot mainīgo')} />
-                        </SelectTrigger>
-                        {/* Back to the text after choosing, so typing continues where the variable went. */}
-                        <SelectContent onCloseAutoFocus={(event) => { event.preventDefault(); editor?.commands.focus(); }}>
-                            {MAIL_VARIABLES.map((variable) => <SelectItem key={variable} value={variable}>{variable}</SelectItem>)}
-                        </SelectContent>
-                    </Select>
-                </div>
+                {/* Rarely used tools stay one click away. */}
+                <DropdownMenu modal={false}>
+                    <DropdownMenuTrigger asChild>
+                        <Button type="button" size="icon" variant={active?.h3 || active?.underline || active?.ordered ? 'secondary' : 'ghost'} className="h-8 w-8"
+                            aria-label={l('Ещё форматирование', 'More formatting', 'Vairāk formatēšanas')} title={l('Ещё', 'More', 'Vairāk')}
+                            disabled={disabled || !editor} onMouseDown={(event) => event.preventDefault()}>
+                            <MoreHorizontal className="h-4 w-4" />
+                        </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" onCloseAutoFocus={(event) => { event.preventDefault(); editor?.commands.focus(); }}>
+                        {more(l('Подзаголовок', 'Subheading', 'Apakšvirsraksts'), active?.h3, () => editor?.chain().focus().toggleHeading({ level: 3 }).run(), Heading3)}
+                        {more(l('Обычный текст', 'Normal text', 'Parasts teksts'), false, () => editor?.chain().focus().setParagraph().run(), Pilcrow)}
+                        {more(l('Подчёркнутый', 'Underline', 'Pasvītrots'), active?.underline, () => editor?.chain().focus().toggleUnderline().run(), Underline)}
+                        {more(l('Нумерованный список', 'Numbered list', 'Numurēts saraksts'), active?.ordered, () => editor?.chain().focus().toggleOrderedList().run(), ListOrdered)}
+                        {active?.link && more(l('Убрать ссылку', 'Remove link', 'Noņemt saiti'), false, () => editor?.chain().focus().extendMarkRange('link').unsetLink().run(), Unlink)}
+                    </DropdownMenuContent>
+                </DropdownMenu>
             </div>
             {linkOpen && (
                 <div className="flex flex-wrap items-start gap-2 border-x border-input bg-muted/20 px-2 py-2">

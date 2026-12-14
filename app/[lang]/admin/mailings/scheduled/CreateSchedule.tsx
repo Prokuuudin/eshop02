@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import LocalizedLink from '@/components/LocalizedLink'
 import { useAdminLocale } from '@/lib/use-admin-locale'
 import { scheduledSnapshot } from '@/lib/mailings/scheduled-content'
@@ -22,18 +23,23 @@ export function ScheduleNotice({ text }: { text: string }): React.ReactElement {
   </p>
 }
 
-export function ScheduleMode({ planned, setPlanned, disabled }: {
-  planned: boolean; setPlanned: (planned: boolean) => void; disabled: boolean
+/** «Когда отправить»: now (the send button) or on a schedule (the date and time fields). */
+export function ScheduleMode({ planned, setPlanned, disabled, idPrefix = 'mailing' }: {
+  planned: boolean; setPlanned: (planned: boolean) => void; disabled: boolean; idPrefix?: string
 }): React.ReactElement {
   const { l } = useAdminLocale()
-  return <div className="flex flex-wrap gap-2">
-    <Button type="button" disabled={disabled} variant={planned ? 'outline' : 'default'} aria-pressed={!planned} onClick={() => setPlanned(false)}>
-      {l('Отправить сейчас', 'Send now', 'Sūtīt tagad')}
-    </Button>
-    <Button type="button" disabled={disabled} variant={planned ? 'default' : 'outline'} aria-pressed={planned} onClick={() => setPlanned(true)}>
-      {l('Запланировать', 'Schedule', 'Ieplānot')}
-    </Button>
-  </div>
+  const option = (value: 'now' | 'later', label: string) => (
+    <label htmlFor={`${idPrefix}-when-${value}`} className="flex cursor-pointer items-center gap-2 text-sm">
+      <RadioGroupItem id={`${idPrefix}-when-${value}`} value={value} />{label}
+    </label>
+  )
+  return <fieldset className="mailing-when">
+    <legend className="mb-1 text-sm font-medium">{l('Когда отправить', 'When to send', 'Kad sūtīt')}</legend>
+    <RadioGroup value={planned ? 'later' : 'now'} disabled={disabled} onValueChange={(value) => setPlanned(value === 'later')} className="flex flex-wrap gap-x-6 gap-y-2">
+      {option('now', l('Сейчас', 'Now', 'Tagad'))}
+      {option('later', l('Запланировать', 'Schedule', 'Ieplānot'))}
+    </RadioGroup>
+  </fieldset>
 }
 
 export function EstimateSummary({ estimate }: { estimate: Estimate }): React.ReactElement {
@@ -114,12 +120,12 @@ export function CreateSchedule({ draft, disabled, setBusy }: {
     </div> : <>
       <ScheduleAudienceFields audience={audience} onChange={setAudience} disabled={blocked || preview.estimating} />
       <p className="text-sm">{l('Каналы', 'Channels', 'Kanāli')} · {channelLabel(scheduledSnapshot(draft.content, audience).channel, l)}</p>
-      <p className="text-xs text-muted-foreground">{l(
-        'Файлы из общей библиотеки доступны по публичным ссылкам. Изображения для публикации только при запуске добавляйте через «Редактировать» во вкладке «Запланированные».',
-        'Shared library images have public URLs. To keep a new image private until execution, add it with Edit in the Scheduled tab.',
-        'Kopīgās bibliotēkas attēliem ir publiskas saites. Lai jauns attēls paliktu privāts līdz izpildei, pievienojiet to ar «Rediģēt» cilnē «Ieplānotās».'
-      )}</p>
       <ScheduleTimeFields value={date} disabled={blocked} />
+      <p className="text-xs text-muted-foreground">{l(
+        'Изображения из библиотеки доступны по ссылке и до отправки.',
+        'Library images are reachable by link even before sending.',
+        'Bibliotēkas attēli ir pieejami pēc saites arī pirms nosūtīšanas.'
+      )}</p>
       <Button type="button" variant="outline" disabled={blocked || preview.estimating || !preview.valid} onClick={() => void preview.estimate()}>
         {l('Проверить аудиторию', 'Check audience', 'Pārbaudīt auditoriju')}
       </Button>

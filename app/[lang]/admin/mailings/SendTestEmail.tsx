@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -15,6 +16,11 @@ import type { DraftPersistence } from './useDraftPersistence';
 type Address = { id: string; address: string; label: string };
 type RecentTest = { id: string; createdAt: string; subject: string; delivery: { status: string; reason: string | null; emailMask: string | null } | null };
 type Notice = { tone: TestTone; text: string };
+
+/** The last address a test went to (its id only), offered first while it stays allowed. */
+const LAST_TEST_ADDRESS_KEY = 'eshop_mailings_last_test_address';
+const lastTestAddress = (): string => { try { return localStorage.getItem(LAST_TEST_ADDRESS_KEY) ?? ''; } catch { return ''; } };
+const rememberTestAddress = (id: string) => { try { localStorage.setItem(LAST_TEST_ADDRESS_KEY, id); } catch { /* storage unavailable */ } };
 
 const toneClass = (tone: TestTone) => tone === 'ok' ? 'text-green-700 dark:text-green-400' : tone === 'warn' ? 'text-amber-700 dark:text-amber-300' : 'text-destructive';
 
@@ -55,7 +61,10 @@ export function SendTestEmail({ draft }: { draft: DraftPersistence }): React.Rea
         const list = Array.isArray(data?.addresses) ? data.addresses : [];
         setAddresses(list);
         setCanManage(data?.canManage === true);
-        setChosen((current) => list.some((entry) => entry.id === current) ? current : list.length === 1 ? list[0].id : '');
+        // Only an address still on the caller's allowlist is preselected; the server checks again.
+        const last = lastTestAddress();
+        setChosen((current) => list.some((entry) => entry.id === current) ? current
+            : list.some((entry) => entry.id === last) ? last : list.length === 1 ? list[0].id : '');
         if (!Array.isArray(data?.addresses)) setNotice({ tone: 'error', text: testAddressLoadError(res?.status, l) });
         void loadRecent();
     };
@@ -83,6 +92,7 @@ export function SendTestEmail({ draft }: { draft: DraftPersistence }): React.Rea
             }
             setKey(null);
             if (res.ok) {
+                rememberTestAddress(chosen);
                 setNeedsConfirm(false);
                 setConfirmed(false);
                 setNotice(testResultMessage(typeof data.status === 'string' ? data.status : null, typeof data.reason === 'string' ? data.reason : null, l));
@@ -101,7 +111,7 @@ export function SendTestEmail({ draft }: { draft: DraftPersistence }): React.Rea
     return (
         <>
             <Button type="button" size="sm" variant="ghost" onClick={() => void start()}>
-                {l('Отправить тестовое письмо', 'Send a test letter', 'Nosūtīt testa vēstuli')}
+                <Send className="mr-1 h-4 w-4" aria-hidden />{l('Тестовое письмо', 'Test letter', 'Testa vēstule')}
             </Button>
             <Dialog open={open} onOpenChange={(value) => { if (!busy) setOpen(value); }}>
                 <DialogContent className="mailing-test sm:max-w-lg">
@@ -109,9 +119,9 @@ export function SendTestEmail({ draft }: { draft: DraftPersistence }): React.Rea
                         <DialogTitle>{l('Тестовое письмо', 'Test letter', 'Testa vēstule')}</DialogTitle>
                         <DialogDescription>
                             {l(
-                                'Письмо из формы в текущем виде — одно письмо на выбранный адрес из вашего списка. В теме — «[Тест]», вместо данных клиента — пример (Anna Test). Ссылка отписки в подвале ведёт на информационную страницу, а не на отписку клиента. Карточка кабинета и вложения не отправляются. Черновик, история рассылок и согласия не меняются.',
-                                'The letter of the form as it is now — one letter to the chosen address from your list. The subject starts with «[Тест]», a sample (Anna Test) replaces the client data. The unsubscribe link in the footer opens an information page, not a client unsubscribe. The account card and attachments are not sent. The draft, the mailing history and consents do not change.',
-                                'Formas vēstule pašreizējā veidā — viena vēstule uz izvēlēto adresi no jūsu saraksta. Tēmā — «[Тест]», klienta datu vietā — paraugs (Anna Test). Atrakstīšanās saite kājenē atver informatīvu lapu, nevis klienta atrakstīšanos. Konta kartīte un pielikumi netiek sūtīti. Melnraksts, izsūtņu vēsture un piekrišanas nemainās.'
+                                'Одно письмо в текущем виде с пометкой «[Тест]». Карточка кабинета и вложения не отправляются.',
+                                'One letter as it is now, marked «[Тест]». The account card and attachments are not sent.',
+                                'Viena vēstule pašreizējā veidā ar atzīmi «[Тест]». Konta kartīte un pielikumi netiek sūtīti.'
                             )}
                         </DialogDescription>
                     </DialogHeader>

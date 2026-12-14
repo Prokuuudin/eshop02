@@ -54,6 +54,7 @@ git rev-parse HEAD                      # rollback SHA
 git fetch origin main
 git merge-base --is-ancestor <TARGET_SHA> FETCH_HEAD && echo target-in-main
 git diff --stat HEAD <TARGET_SHA> -- package.json package-lock.json prisma/
+umask 022                               # nginx читает public/ напрямую: файл 0600 отдаёт 403
 git checkout --detach <TARGET_SHA>
 export PATH=/opt/plesk/node/24/bin:$PATH NEXT_TELEMETRY_DISABLED=1
 ```
@@ -114,6 +115,55 @@ touch tmp/restart.txt
 -   **Ошибка после перезапуска:** тот же порядок шагов с rollback SHA. Откат миграций в этот
     порядок не входит: релиз с миграцией откатывается по своему плану.
 -   Откат занимает столько же, сколько сборка (≈ 8 минут), с тем же окном деградации.
+
+## 2a) Сборка вне production и переключение релиза
+
+Действует после первого перехода на каталоги релизов. До него применяется раздел 2. Порядок
+первого перехода, критерии GO/NO-GO и его откат — в
+[`tasks/safe-deployment.md`](./tasks/safe-deployment.md#первый-production-переход). На
+production-сервере и на staging Plesk (та же машина) сборку не запускать.
+
+**Сборочный стенд.** Docker Desktop оператора, образ из `scripts/plesk/worker/Dockerfile`:
+Ubuntu 24.04 (зафиксированный digest) и Node.js той же версии, что на Plesk (сверка SHA-256
+дистрибутива). Контейнер одноразовый, постоянно ничего не работает. При смене Node.js на
+сервере обновить `NODE_VERSION`/`NODE_SHA256` в Dockerfile и тег в `build-worker.mjs`.
+
+**Сборочный env** — приватный файл вне репозитория: `DATABASE_URL` роли `hairshop_build_ro`
+(прямой endpoint без `-pooler`, `options=-c%20default_transaction_read_only%3Don`) и все
+`NEXT_PUBLIC_*` с теми же значениями, что в production env. Других секретов в нём нет. Роль
+читает только таблицы и столбцы, нужные prerender (перечень и SQL — в
+[рабочем документе](./tasks/safe-deployment.md#read-only-роль-сборки)).
+
+1.  Целевой SHA — merge-коммит в `main` с зелёным CI, rollback = активный релиз
+    (`release.sh <APP_ROOT> cwd`). Миграции и env — по разделу 2 «Перед деплоем», до сборки.
+2.  На машине оператора, из клона репозитория:
+
+    ```sh
+    node scripts/plesk/build-worker.mjs <FULL_SHA> <PRIVATE_BUILD_ENV> <OUTPUT_DIR>
+    ```
+
+    Печатает `ARTIFACT <RELEASE_ID> <SHA256>`. В `<OUTPUT_DIR>`: `<RELEASE_ID>.tar.gz`,
+    `<RELEASE_ID>.operator.tar.gz` (операторские скрипты того же SHA) и `<RELEASE_ID>.sha256`.
+    Prerender идёт в два воркера (`HAIRSHOP_BUILD_WORKERS`, 1–4): каждый держит свой пул
+    соединений с production-БД. Сборка останавливается, если в `.next` попал URL или пароль
+    сборочной БД.
+3.  Передать оба архива по SSH в приватный входящий каталог `<APP_ROOT>-deploy/incoming`
+    (mode `0700`) под именем `*.part`, сверить `sha256sum` с файлом `.sha256`, затем
+    `chmod 0400` и `mv -T` на окончательное имя. Операторские скрипты распаковать в
+    `<APP_ROOT>-deploy/bin`.
+4.  На сервере (`setsid nohup`, журнал в приватном каталоге):
+
+    ```sh
+    bash <APP_ROOT>-deploy/bin/release.sh <APP_ROOT> import-artifact <ARCHIVE> <FULL_SHA> <SHA256>
+    bash <APP_ROOT>-deploy/bin/release.sh <APP_ROOT> activate https://<DOMAIN> <RELEASE_ID>
+    ```
+
+    Импорт не трогает обслуживающий релиз. `activate` ждёт фоновые задачи, переключает
+    `current`, перезапускает приложение и проверяет health, ID релиза, витрину и JS/CSS
+    обеих версий. При провале сам откатывает. После обрыва — `release.sh <APP_ROOT> recover
+    https://<DOMAIN>`.
+5.  Целевая приёмка — skill `production-check`. Ручной откат: `activate` с ID предыдущего
+    релиза, без сборки.
 
 ## 3) Переменные окружения
 

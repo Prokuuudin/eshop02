@@ -12,7 +12,7 @@ import { isBroadcastBannerName } from '@/lib/broadcast-banner';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import { MailingsHelp } from '../MailingsHelp';
 import { MailingsTabs } from '../MailingsTabs';
-import { attemptLabelKey } from './history-labels';
+import { attemptLabelKey, historyOutcome } from './history-labels';
 
 const API = '/api/admin/mailings/history';
 type Translate = ReturnType<typeof useAdminLocale>['l'];
@@ -105,6 +105,18 @@ function title(row: Row): string {
     return row.subject && row.subject !== name ? `${name} · ${row.subject}` : name;
 }
 
+/** The main result: delivered always, the other outcomes only when there are any. */
+function outcomeText(groups: Group[], l: Translate): string {
+    const outcome = historyOutcome(groups);
+    return [
+        `${l('Доставлено', 'Delivered', 'Piegādāts')}: ${outcome.delivered}`,
+        outcome.failed ? `${l('Ошибки', 'Failed', 'Kļūdas')}: ${outcome.failed}` : '',
+        outcome.unknown ? `${l('Результат неизвестен', 'Outcome unknown', 'Iznākums nav zināms')}: ${outcome.unknown}` : '',
+        outcome.waiting ? `${l('Ожидают', 'Waiting', 'Gaida')}: ${outcome.waiting}` : '',
+        outcome.skipped ? `${l('Исключено', 'Excluded', 'Izslēgti')}: ${outcome.skipped}` : '',
+    ].filter(Boolean).join(' · ');
+}
+
 function groupList(row: Row): Group[] {
     return row.totals && 'groups' in row.totals && Array.isArray(row.totals.groups) ? row.totals.groups : [];
 }
@@ -137,6 +149,7 @@ export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft, init
     const [error, setError] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const [mobile, setMobile] = useState(false);
+    const [techOpen, setTechOpen] = useState(false);
     const [busy, setBusy] = useState(false);
     const [subjectMode, setSubjectMode] = useState(false);
     const [subjectKey, setSubjectKey] = useState('accountId');
@@ -177,7 +190,7 @@ export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft, init
     }, [selected, canReadDeliveries, deliveryCursor, version]);
 
     function open(id: string | null) {
-        setSelected(id); setDetail(null); setDeliveries(emptyPage); setDeliveryCursor(null);
+        setSelected(id); setDetail(null); setDeliveries(emptyPage); setDeliveryCursor(null); setTechOpen(false);
         setPending(null); setError(null); setNotice(null);
     }
 
@@ -289,9 +302,9 @@ export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft, init
                                 const names = LEGACY_LABELS[key];
                                 return `${names ? l(...names) : key}: ${value}`;
                             }).join(' · ') || l('Нет данных', 'No data', 'Datu nav')}</p>}
-                            {!archive && <p className="text-sm">{groupList(row).map(group => `${channelName(group.channel, l)}: ${label(group.status, l)} ${group.count}`).join(' · ')}</p>}
+                            {!archive && groupList(row).length > 0 && <p className="text-sm">{outcomeText(groupList(row), l)}</p>}
                         </div>
-                        {!archive && <Button size="sm" variant="outline" type="button" onClick={() => open(row.id)}>{l('Детали', 'Details', 'Detaļas')}</Button>}
+                        {!archive && <Button size="sm" variant="outline" type="button" onClick={() => open(row.id)}>{l('Открыть', 'Open', 'Atvērt')}</Button>}
                     </li>
                 ))}
             </ul>}
@@ -308,27 +321,7 @@ export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft, init
                     <p>{detail.execution === 'active' ? l('Выполняется', 'Executing', 'Notiek izpilde')
                         : detail.execution === 'unconfirmed' ? l('Завершение отправки не подтверждено', 'Sending has not been confirmed complete', 'Sūtīšanas pabeigšana nav apstiprināta')
                             : label(detail.status, l)}</p>
-                    {detail.totals && 'planned' in detail.totals && Array.isArray(detail.totals.planned) && (
-                        <ul>{detail.totals.planned.map(row => {
-                            const processed = totals.filter(group => group.channel === row.channel
-                                && ['smtp_accepted', 'smtp_unknown', 'app_created', 'failed_confirmed'].includes(group.status))
-                                .reduce((sum, group) => sum + group.count, 0);
-                            return <li key={row.channel}>{channelName(row.channel, l)} · {l('Запланировано / исключено при подборе / обработано',
-                                'Planned / excluded at selection / processed', 'Plānots / atlasē izslēgts / apstrādāts')}: {row.planned} / {row.excluded} / {processed}</li>;
-                        })}</ul>
-                    )}
-                    {detail.totals && 'response' in detail.totals && typeof detail.totals.response === 'object'
-                        && typeof detail.totals.response?.excludedAtSelection === 'number' && <p>{
-                            l('Исключено при подборе всей аудитории', 'Excluded during full audience selection', 'Izslēgti visas auditorijas atlasē')
-                        }: {detail.totals.response.excludedAtSelection}</p>}
-                    <ul>{totals.map(group => <li key={`${group.channel}-${group.status}-${group.reason}`}>
-                        {channelName(group.channel, l)} · {label(group.status, l)}: {group.count}{group.reason ? ` (${reasonLabel(group.reason, l)})` : ''}
-                    </li>)}</ul>
-                    {totals.some(group => group.status === 'smtp_accepted') && <p className="text-sm text-muted-foreground">{l(
-                        'Почтовая служба приняла письма. Получение и прочтение не подтверждены.',
-                        'The mail service accepted the emails. Receipt and reading are unconfirmed.',
-                        'Pasta pakalpojums pieņēma vēstules. Saņemšana un izlasīšana nav apstiprināta.',
-                    )}</p>}
+                    {totals.length > 0 && <p className="text-base font-medium">{outcomeText(totals, l)}</p>}
                     {detail.snapshot?.content?.document?.preheader && <p>{detail.snapshot.content.document.preheader}</p>}
                     {detail.snapshot?.preview?.html && (
                         <div className="space-y-2">
@@ -354,17 +347,6 @@ export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft, init
                         {detail.assets.map(asset => <li key={asset.assetName}><a className="underline" download
                             href={`${API}/${encodeURIComponent(detail.id)}/asset?name=${encodeURIComponent(asset.assetName)}`}>{asset.fileName}</a></li>)}
                     </ul>}
-                    {canReadDeliveries && <div>
-                        <h3 className="font-semibold">{l('Результаты по получателям', 'Recipient results', 'Saņēmēju rezultāti')}</h3>
-                        {deliveries.individualDetailExpired && <p>{l('Срок хранения детализации истёк.', 'Recipient detail retention has expired.', 'Saņēmēju detalizācijas termiņš ir beidzies.')}</p>}
-                        <ul>{deliveries.rows.map(row => <li key={row.id}>
-                            {row.emailMask ?? row.accountId ?? '—'} · {channelName(row.channel, l)} · {label(row.status, l)}
-                            {row.reason ? ` (${reasonLabel(row.reason, l)})` : ''}
-                            {row.attempts.map(attempt => <span key={attempt.number}> · #{attempt.number} {dateTime(attempt.startedAt)}{attemptLabelKey(attempt) ? ` ${label(attemptLabelKey(attempt) as string, l)}` : ''}</span>)}
-                        </li>)}</ul>
-                        {deliveryCursor && <Button variant="outline" onClick={() => setDeliveryCursor(null)}>{l('Сначала', 'First', 'Sākums')}</Button>}
-                        {deliveries.next && <Button variant="outline" onClick={() => setDeliveryCursor(deliveries.next)}>{l('Ещё получатели', 'More recipients', 'Vairāk saņēmēju')}</Button>}
-                    </div>}
                     <div className="flex flex-wrap gap-2">
                         <Button size="sm" disabled={busy} onClick={async () => {
                             const result = await mutate(`${API}/${encodeURIComponent(detail.id)}/draft`, {});
@@ -380,6 +362,42 @@ export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft, init
                             onConfirm={() => void mutate(`${API}/${encodeURIComponent(detail.id)}/reconcile`, {}).then(result => { if (result) setVersion(v => v + 1); })}
                             trigger={<Button variant="outline" disabled={busy || detail.execution === 'active'}>{l('Сверить исполнение', 'Reconcile execution', 'Saskaņot izpildi')}</Button>} />}
                     </div>
+                    <Button type="button" size="sm" variant="ghost" aria-expanded={techOpen} onClick={() => setTechOpen(open => !open)}>
+                        {techOpen ? l('Скрыть подробности', 'Hide details', 'Slēpt detaļas') : l('Подробнее', 'More details', 'Sīkāk')}
+                    </Button>
+                    {techOpen && <div className="mailing-history__technical space-y-4 border-t border-border pt-4 text-sm">
+                    {detail.totals && 'planned' in detail.totals && Array.isArray(detail.totals.planned) && (
+                        <ul>{detail.totals.planned.map(row => {
+                            const processed = totals.filter(group => group.channel === row.channel
+                                && ['smtp_accepted', 'smtp_unknown', 'app_created', 'failed_confirmed'].includes(group.status))
+                                .reduce((sum, group) => sum + group.count, 0);
+                            return <li key={row.channel}>{channelName(row.channel, l)} · {l('Запланировано / исключено при подборе / обработано',
+                                'Planned / excluded at selection / processed', 'Plānots / atlasē izslēgts / apstrādāts')}: {row.planned} / {row.excluded} / {processed}</li>;
+                        })}</ul>
+                    )}
+                    {detail.totals && 'response' in detail.totals && typeof detail.totals.response === 'object'
+                        && typeof detail.totals.response?.excludedAtSelection === 'number' && <p>{
+                            l('Исключено при подборе всей аудитории', 'Excluded during full audience selection', 'Izslēgti visas auditorijas atlasē')
+                        }: {detail.totals.response.excludedAtSelection}</p>}
+                    <ul>{totals.map(group => <li key={`${group.channel}-${group.status}-${group.reason}`}>
+                        {channelName(group.channel, l)} · {label(group.status, l)}: {group.count}{group.reason ? ` (${reasonLabel(group.reason, l)})` : ''}
+                    </li>)}</ul>
+                    {totals.some(group => group.status === 'smtp_accepted') && <p className="text-sm text-muted-foreground">{l(
+                        'Почтовая служба приняла письма. Получение и прочтение не подтверждены.',
+                        'The mail service accepted the emails. Receipt and reading are unconfirmed.',
+                        'Pasta pakalpojums pieņēma vēstules. Saņemšana un izlasīšana nav apstiprināta.',
+                    )}</p>}
+                    {canReadDeliveries && <div>
+                        <h3 className="font-semibold">{l('Результаты по получателям', 'Recipient results', 'Saņēmēju rezultāti')}</h3>
+                        {deliveries.individualDetailExpired && <p>{l('Срок хранения детализации истёк.', 'Recipient detail retention has expired.', 'Saņēmēju detalizācijas termiņš ir beidzies.')}</p>}
+                        <ul>{deliveries.rows.map(row => <li key={row.id}>
+                            {row.emailMask ?? row.accountId ?? '—'} · {channelName(row.channel, l)} · {label(row.status, l)}
+                            {row.reason ? ` (${reasonLabel(row.reason, l)})` : ''}
+                            {row.attempts.map(attempt => <span key={attempt.number}> · #{attempt.number} {dateTime(attempt.startedAt)}{attemptLabelKey(attempt) ? ` ${label(attemptLabelKey(attempt) as string, l)}` : ''}</span>)}
+                        </li>)}</ul>
+                        {deliveryCursor && <Button variant="outline" onClick={() => setDeliveryCursor(null)}>{l('Сначала', 'First', 'Sākums')}</Button>}
+                        {deliveries.next && <Button variant="outline" onClick={() => setDeliveryCursor(deliveries.next)}>{l('Ещё получатели', 'More recipients', 'Vairāk saņēmēju')}</Button>}
+                    </div>}
                     {canAnonymize && detail.status !== 'running' && (
                         <form className="mailing-history__anonymize space-y-3 rounded-lg border border-border p-4" onSubmit={beginAnonymization}>
                             <h3 className="font-semibold">{l('Ручное обезличивание', 'Manual anonymization', 'Manuāla anonimizācija')}</h3>
@@ -417,6 +435,7 @@ export function MailHistory({ canReadDeliveries, canAnonymize, legacyDraft, init
                             </div>}
                         </form>
                     )}
+                    </div>}
                 </section>
             )}
         </main>

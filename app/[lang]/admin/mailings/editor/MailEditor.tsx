@@ -2,16 +2,18 @@
 
 import { useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowDown, ArrowUp, Copy, GripVertical, ImageIcon, Minus, MousePointerClick, Trash2, Type } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, GripVertical, ImageIcon, ImagePlus, Minus, MousePointerClick, Trash2, Type } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useAdminLocale } from '@/lib/use-admin-locale';
-import { BROADCAST_BANNER_ACCEPT } from '@/lib/broadcast-banner';
 import { MAIL_LIMITS, isMailLink, type MailBlock, type MailDocument } from '@/lib/mailings/document';
-import { blockAllowance, createBlockDrag, documentTextLength, duplicateBlock, insertBlock, moveBlock, removeBlock, type MailBlockType, type MailDocumentUpdate } from './mail-editor-model';
+import { blockAllowance, createBlockDrag, documentTextLength, duplicateBlock, insertBlock, moveBlock, newBlockId, removeBlock, type MailBlockType, type MailDocumentUpdate } from './mail-editor-model';
+import { MAIL_IMAGE_PICK_ACCEPT, firstImageFile, hasFiles } from './optimize-image';
 import type { MailImages } from './useMailImages';
+
+type ImageUploadState = 'uploading' | 'size' | 'format' | 'upload';
 
 // Tiptap runs only in the browser and only on this page.
 const TextBlockEditor = dynamic(() => import('./TextBlockEditor'), {
@@ -34,70 +36,87 @@ const LINK_HINT = (l: Translate) => l(
     'Saitei jāsākas ar https:// vai jābūt veikala lapas ceļam (/lv/…).'
 );
 
-function ImageBlockEditor({ block, onChange, images, disabled }: {
+function ImageBlockEditor({ block, onChange, images, disabled, upload, onUpload }: {
     block: Extract<MailBlock, { type: 'image' }>;
     onChange: (block: MailBlock) => void;
     images: MailImages;
     disabled?: boolean;
+    /** This block's upload: in progress or the reason it failed (kept by MailEditor). */
+    upload?: ImageUploadState;
+    onUpload: (file: File) => void;
 }): React.ReactElement {
     const { l, locale } = useAdminLocale();
     const input = useRef<HTMLInputElement>(null);
-    const [uploading, setUploading] = useState(false);
-    const [error, setError] = useState<'size' | 'format' | 'upload' | null>(null);
     const [pickerOpen, setPickerOpen] = useState(false);
+    const [dropping, setDropping] = useState(false);
+    const uploading = upload === 'uploading';
+    const error = upload && upload !== 'uploading' ? upload : null;
     const linkInvalid = !!block.link && !isMailLink(block.link);
+    const blocked = disabled || uploading;
 
-    const upload = async (file: File) => {
-        setError(null);
-        setUploading(true);
-        const result = await images.upload(file);
-        setUploading(false);
-        if ('error' in result) setError(result.error);
-        else onChange({ ...block, asset: result.name });
-    };
     const openPicker = () => {
         setPickerOpen(true);
         void images.loadLibrary();
     };
+    const take = (file: File | null) => { if (file && !blocked) onUpload(file); };
 
     return (
         <div className="mail-editor__image grid gap-3 sm:grid-cols-[10rem_1fr]">
-            <div className="flex min-h-24 items-center justify-center rounded-md border border-dashed border-input bg-muted/20 p-1">
-                {block.asset
+            <div role="button" tabIndex={blocked ? -1 : 0} aria-disabled={blocked}
+                aria-label={l('Загрузить изображение: нажмите, перетащите файл или вставьте из буфера', 'Upload an image: click, drop a file or paste', 'Augšupielādēt attēlu: noklikšķiniet, ievelciet failu vai ielīmējiet')}
+                onClick={() => { if (!blocked) input.current?.click(); }}
+                onKeyDown={(event) => { if (!blocked && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); input.current?.click(); } }}
+                onPaste={(event) => { const file = firstImageFile(event.clipboardData?.files); if (file) { event.preventDefault(); take(file); } }}
+                onDragOver={(event) => { if (hasFiles(event.dataTransfer)) { event.preventDefault(); setDropping(true); } }}
+                onDragLeave={() => setDropping(false)}
+                onDrop={(event) => {
+                    if (!hasFiles(event.dataTransfer)) return;
+                    event.preventDefault();
+                    setDropping(false);
+                    take(firstImageFile(event.dataTransfer.files));
+                }}
+                className={`mail-editor__dropzone flex min-h-24 cursor-pointer items-center justify-center rounded-md border border-dashed p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${dropping ? 'border-primary bg-primary/10' : 'border-input bg-muted/20'}`}>
+                {uploading
+                    ? <span role="status" className="px-2 text-center text-xs text-muted-foreground">{l('Оптимизация и загрузка…', 'Optimizing and uploading…', 'Optimizē un augšupielādē…')}</span>
+                    : block.asset
                     // eslint-disable-next-line @next/next/no-img-element -- the original media, as in the email
                     ? <img src={images.src?.(block.asset) ?? `/api/media/${block.asset}`} alt={block.alt} className="max-h-32 w-full object-contain" />
-                    : <span className="px-2 text-center text-xs text-muted-foreground">{l('Изображение не выбрано', 'No image chosen', 'Attēls nav izvēlēts')}</span>}
+                    : <span className="flex flex-col items-center gap-1 px-2 text-center text-xs text-muted-foreground">
+                        <ImagePlus className="h-5 w-5" aria-hidden />
+                        {l('Перетащите или вставьте изображение', 'Drop or paste an image', 'Ievelciet vai ielīmējiet attēlu')}
+                    </span>}
             </div>
             <div className="space-y-2">
-                <input ref={input} type="file" accept={BROADCAST_BANNER_ACCEPT} hidden
+                <input ref={input} type="file" accept={MAIL_IMAGE_PICK_ACCEPT} hidden
                     onChange={(event) => {
-                        const file = event.currentTarget.files?.[0];
+                        const file = event.currentTarget.files?.[0] ?? null;
                         event.currentTarget.value = '';
-                        if (file) void upload(file);
+                        take(file);
                     }} />
-                <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant="outline" disabled={disabled || uploading} onClick={() => input.current?.click()}>
-                        {uploading ? l('Загрузка…', 'Uploading…', 'Augšupielādē…') : l('Загрузить JPEG/PNG до 1 МБ', 'Upload JPEG/PNG up to 1 MB', 'Augšupielādēt JPEG/PNG līdz 1 MB')}
+                <div className="flex flex-wrap items-center gap-2">
+                    <Button type="button" size="sm" variant="outline" disabled={blocked} onClick={() => input.current?.click()}>
+                        {uploading ? l('Загрузка…', 'Uploading…', 'Augšupielādē…') : block.asset ? l('Заменить', 'Replace', 'Aizstāt') : l('Загрузить', 'Upload', 'Augšupielādēt')}
                     </Button>
-                    <Button type="button" size="sm" variant="outline" disabled={disabled || uploading} onClick={openPicker}>
-                        {l('Выбрать из загруженных', 'Choose an uploaded image', 'Izvēlēties augšupielādētu')}
+                    <Button type="button" size="sm" variant="ghost" disabled={blocked} onClick={openPicker}>
+                        {l('Из загруженных', 'From uploaded', 'No augšupielādētajiem')}
                     </Button>
+                    <span className="text-[11px] text-muted-foreground">{l('JPEG, PNG, WebP до 10 МБ', 'JPEG, PNG, WebP up to 10 MB', 'JPEG, PNG, WebP līdz 10 MB')}</span>
                 </div>
                 {error && (
                     <p role="alert" className="text-xs text-destructive">
-                        {error === 'size' ? l('Размер файла превышает 1 МБ.', 'The file exceeds 1 MB.', 'Faila lielums pārsniedz 1 MB.')
-                            : error === 'format' ? l('Выберите корректный файл JPEG или PNG.', 'Choose a valid JPEG or PNG file.', 'Izvēlieties derīgu JPEG vai PNG failu.')
+                        {error === 'size' ? l('Файл больше 10 МБ или слишком велик даже после сжатия.', 'The file is over 10 MB or too large even after compression.', 'Fails pārsniedz 10 MB vai ir pārāk liels arī pēc saspiešanas.')
+                            : error === 'format' ? l('Выберите изображение JPEG, PNG или WebP.', 'Choose a JPEG, PNG or WebP image.', 'Izvēlieties JPEG, PNG vai WebP attēlu.')
                                 : l('Загрузка не удалась. Попробуйте ещё раз.', 'Upload failed. Try again.', 'Augšupielāde neizdevās. Mēģiniet vēlreiz.')}
                     </p>
                 )}
                 <label className="block space-y-1 text-sm">
-                    <span>{l('Описание изображения (обязательно)', 'Image description (required)', 'Attēla apraksts (obligāts)')}</span>
+                    <span>{l('Описание изображения', 'Image description', 'Attēla apraksts')}</span>
                     <Input value={block.alt} maxLength={MAIL_LIMITS.alt} disabled={disabled} aria-invalid={!!block.asset && !block.alt.trim()}
                         onChange={(event) => onChange({ ...block, alt: event.target.value })}
-                        placeholder={l('Что изображено — увидят, если картинки отключены', 'What it shows — seen when images are off', 'Kas attēlots — redzams, ja attēli ir izslēgti')} />
+                        placeholder={l('Что изображено', 'What it shows', 'Kas attēlots')} />
                 </label>
                 <label className="block space-y-1 text-sm">
-                    <span>{l('Ссылка при нажатии (необязательно)', 'Link on click (optional)', 'Saite, uzklikšķinot (pēc izvēles)')}</span>
+                    <span>{l('Ссылка при нажатии', 'Link on click', 'Saite, uzklikšķinot')} <span className="text-muted-foreground">{l('(необязательно)', '(optional)', '(pēc izvēles)')}</span></span>
                     <Input value={block.link ?? ''} maxLength={MAIL_LIMITS.link} disabled={disabled} aria-invalid={linkInvalid}
                         placeholder="https://…"
                         onChange={(event) => {
@@ -202,13 +221,40 @@ export function MailEditor({ doc, onChange, images, disabled, errorBlock }: {
     const allowance = blockAllowance(doc.blocks);
     const total = documentTextLength(doc);
     const images_ = doc.blocks.filter((b) => b.type === 'image').length;
+    const [uploads, setUploads] = useState<Record<string, ImageUploadState>>({});
+    // Uploads into a block by id: the block may move while the image is optimized and sent.
+    const uploadInto = async (id: string, file: File) => {
+        setUploads((current) => ({ ...current, [id]: 'uploading' }));
+        const result = await images.upload(file);
+        setUploads((current) => {
+            const { [id]: _done, ...rest } = current;
+            return 'error' in result ? { ...rest, [id]: result.error } : rest;
+        });
+        if (!('error' in result)) setBlocks((blocks) => blocks.map((b) => (b.id === id && b.type === 'image' ? { ...b, asset: result.name } : b)));
+    };
+    /** A dropped or pasted image becomes a new image block after `index` (the end when null). */
+    const addImageFile = (file: File, index: number | null): boolean => {
+        if (disabled || !allowance.image) return false;
+        const id = newBlockId();
+        setBlocks((blocks) => insertBlock(blocks, 'image', index === null ? blocks.length : Math.min(index + 1, blocks.length), id));
+        void uploadInto(id, file);
+        return true;
+    };
     const buttons = doc.blocks.filter((b) => b.type === 'button').length;
     const ADD: { type: MailBlockType; Icon: typeof Type }[] = [
         { type: 'text', Icon: Type }, { type: 'image', Icon: ImageIcon }, { type: 'button', Icon: MousePointerClick }, { type: 'divider', Icon: Minus },
     ];
 
     return (
-        <div className="mail-editor space-y-3">
+        <div className="mail-editor space-y-3"
+            onDragOver={(event) => { if (!disabled && hasFiles(event.dataTransfer)) event.preventDefault(); }}
+            onDrop={(event) => {
+                // Images dropped onto a text or image block are handled there.
+                if (event.defaultPrevented || !hasFiles(event.dataTransfer)) return;
+                event.preventDefault();
+                const file = firstImageFile(event.dataTransfer.files);
+                if (file) addImageFile(file, null);
+            }}>
             <ol className="space-y-3" aria-label={l('Блоки письма', 'Letter blocks', 'Vēstules bloki')}>
                 {doc.blocks.map((block, index) => {
                     const titleId = `mail-block-${block.id}-title`;
@@ -253,9 +299,11 @@ export function MailEditor({ doc, onChange, images, disabled, errorBlock }: {
                             </div>
                             {block.type === 'text' && (
                                 <TextBlockEditor value={block.content} disabled={disabled} labelId={titleId}
+                                    onImageFile={(file) => addImageFile(file, index)}
                                     onChange={(content) => setBlocks((blocks) => blocks.map((b) => (b.id === block.id && b.type === 'text' ? { ...b, content } : b)))} />
                             )}
-                            {block.type === 'image' && <ImageBlockEditor block={block} images={images} disabled={disabled} onChange={updateBlock} />}
+                            {block.type === 'image' && <ImageBlockEditor block={block} images={images} disabled={disabled} onChange={updateBlock}
+                                upload={uploads[block.id]} onUpload={(file) => void uploadInto(block.id, file)} />}
                             {block.type === 'button' && <ButtonBlockEditor block={block} disabled={disabled} onChange={updateBlock} />}
                             {block.type === 'divider' && <hr className="my-2 border-border" aria-hidden />}
                         </li>

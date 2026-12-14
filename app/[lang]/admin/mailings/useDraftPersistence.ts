@@ -24,7 +24,7 @@ export type DraftPersistence = {
     name: string
     setName: (name: string) => void
     readonly: boolean
-    /** «Сохранить черновик» / «Повторить». */
+    /** «Повторить» после ошибки. */
     save: () => Promise<FlushResult>
     saveAsCopy: () => Promise<FlushResult>
     /** Reloads the saved version (the caller confirmed losing local changes). */

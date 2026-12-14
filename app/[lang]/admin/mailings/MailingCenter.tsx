@@ -57,9 +57,11 @@ function MarketingScenario({ start, canMarketingEmail, canNotify, opened, seed, 
     return (
         <div className="space-y-5">
             <DraftStatusBar draft={persistence} idPrefix="mailing-marketing" canTest={canMarketingEmail} />
-            {canSchedule && !persistence.readonly && <ScheduleMode planned={planned} setPlanned={setPlanned} disabled={state.busy || scheduling} />}
             <MarketingEmailComposer state={state} canMarketingEmail={canMarketingEmail} canNotify={canNotify}
-                locked={state.busy || persistence.readonly || scheduling} planned={canSchedule && planned} />
+                locked={state.busy || persistence.readonly || scheduling} planned={canSchedule && planned}
+                when={canSchedule && !persistence.readonly
+                    ? <ScheduleMode planned={planned} setPlanned={setPlanned} disabled={state.busy || scheduling} idPrefix="mailing-marketing" />
+                    : undefined} />
             {canSchedule && planned && <CreateSchedule key={content.audience?.kind ?? 'none'} draft={persistence} disabled={state.busy}
                 setBusy={setScheduling} />}
         </div>
@@ -98,18 +100,18 @@ export default function MailingCenter({ canMarketingEmail, canNotify, start, ope
             value: 'marketing' as const,
             title: l('Рекламная рассылка', 'Marketing mailing', 'Reklāmas izsūtne'),
             hint: l(
-                'Акции, новинки, предложения. Только тем, кто согласился получать рекламу: подписчикам, в том числе без аккаунта (email), или клиентам с аккаунтом (email и/или личный кабинет).',
-                'Promotions, new products, offers. Only to those who agreed to receive advertising: subscribers, including those without an account (email), or clients with an account (email and/or the personal account).',
-                'Akcijas, jaunumi, piedāvājumi. Tikai tiem, kas piekrituši saņemt reklāmu: abonentiem, arī bez konta (e-pasts), vai klientiem ar kontu (e-pasts un/vai personīgais konts).'
+                'Акции и новинки — тем, кто согласился на рекламу.',
+                'Promotions and news — to those who agreed to advertising.',
+                'Akcijas un jaunumi — tiem, kas piekrituši reklāmai.'
             ),
         }] : []),
         ...(canNotify ? [{
             value: 'notification' as const,
             title: l('Служебное уведомление', 'Service notification', 'Servisa paziņojums'),
             hint: l(
-                'Сообщения о заказах, аккаунте, работе магазина — клиентам с аккаунтом по их настройкам уведомлений: email и/или личный кабинет. Не для рекламы.',
-                'Messages about orders, the account, how the shop works — to clients with an account by their notification settings: email and/or the personal account. Not for advertising.',
-                'Ziņas par pasūtījumiem, kontu, veikala darbu — klientiem ar kontu pēc viņu paziņojumu iestatījumiem: e-pasts un/vai personīgais konts. Ne reklāmai.'
+                'Заказы, аккаунт, работа магазина. Не реклама.',
+                'Orders, the account, the shop. Not advertising.',
+                'Pasūtījumi, konts, veikala darbs. Ne reklāma.'
             ),
         }] : []),
     ];
@@ -120,13 +122,6 @@ export default function MailingCenter({ canMarketingEmail, canNotify, start, ope
                 <h1 className="text-3xl font-bold">{l('Рассылки', 'Mailings', 'Izsūtnes')}</h1>
                 <MailingsTabs current="create" />
                 <MailingsHelp />
-                <p className="mt-2 text-sm text-muted-foreground">
-                    {l(
-                        'Создание рассылки. Проверьте получателей, содержимое и предпросмотр — отменить отправленное сообщение нельзя.',
-                        'Create a mailing. Review recipients, content and the preview — a sent message cannot be recalled.',
-                        'Izsūtnes izveide. Pārbaudiet saņēmējus, saturu un priekšskatījumu — nosūtītu ziņu atsaukt nevar.'
-                    )}
-                </p>
             </div>
 
             {copied && opened && (
@@ -147,9 +142,9 @@ export default function MailingCenter({ canMarketingEmail, canNotify, start, ope
             {seed && (
                 <p role="status" className="rounded-md border border-border bg-muted/40 p-3 text-sm">
                     {l(
-                        `Новая рассылка из шаблона «${seed.name || 'Без названия'}». Это независимая копия: изменения или удаление шаблона её не затронут. Выберите получателей; черновик сохранится автоматически.`,
-                        `A new mailing from the template «${seed.name || 'Untitled'}». It is an independent copy: changing or deleting the template does not affect it. Choose the recipients; the draft is saved automatically.`,
-                        `Jauna izsūtne no veidnes «${seed.name || 'Bez nosaukuma'}». Tā ir neatkarīga kopija: veidnes maiņa vai dzēšana to neietekmē. Izvēlieties saņēmējus; melnraksts tiks saglabāts automātiski.`
+                        `Новая рассылка из шаблона «${seed.name || 'Без названия'}». Выберите получателей.`,
+                        `A new mailing from the template «${seed.name || 'Untitled'}». Choose the recipients.`,
+                        `Jauna izsūtne no veidnes «${seed.name || 'Bez nosaukuma'}». Izvēlieties saņēmējus.`
                     )}
                 </p>
             )}
@@ -178,7 +173,7 @@ export default function MailingCenter({ canMarketingEmail, canNotify, start, ope
                     </fieldset>
                     {draftScenario !== null && (
                         <p className="-mt-4 text-xs text-muted-foreground">
-                            {l('Вид сохранённого черновика не меняется. Для другого вида начните «Новую рассылку».', 'A saved draft keeps its kind. For another kind start a «New mailing».', 'Saglabāta melnraksta veids nemainās. Citam veidam sāciet «Jaunu izsūtni».')}
+                            {l('Вид черновика не меняется — для другого начните новую рассылку.', 'A draft keeps its kind — start a new mailing for another.', 'Melnraksta veids nemainās — citam sāciet jaunu izsūtni.')}
                         </p>
                     )}
 

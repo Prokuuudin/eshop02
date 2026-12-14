@@ -193,9 +193,9 @@ export default function TemplateEditor({ opened, kind, editable, canSend }: {
 
                 <p className="text-xs text-muted-foreground">
                     {l(
-                        'Шаблон хранит тему, текст рядом с темой, письмо, тип сообщения и карточку кабинета. Получателей, канала и вложений в шаблоне нет — их выбирают в каждой рассылке. Сохранение шаблона ничего не отправляет.',
-                        'A template keeps the subject, the preview text, the letter, the message type and the account card. It has no recipients, channel or attachments — they are chosen in each mailing. Saving a template sends nothing.',
-                        'Veidne glabā tēmu, tekstu blakus tēmai, vēstuli, ziņas tipu un konta kartīti. Tajā nav saņēmēju, kanāla un pielikumu — tos izvēlas katrā izsūtnē. Veidnes saglabāšana neko nesūta.'
+                        'Получателей и вложений в шаблоне нет. Сохранение ничего не отправляет.',
+                        'A template has no recipients or attachments. Saving sends nothing.',
+                        'Veidnē nav saņēmēju un pielikumu. Saglabāšana neko nesūta.'
                     )}
                 </p>
 

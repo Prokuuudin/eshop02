@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import ConfirmActionDialog from '@/components/ConfirmActionDialog';
@@ -36,7 +37,7 @@ export async function duplicateDraft(id: string, name: string): Promise<{ id: st
 
 /**
  * The draft line of the mailing form: name, save state («Не сохранено», «Сохранение…», «Сохранено
- * в 12:03», «Ошибка сохранения — Повторить»), «Сохранить черновик», and the choices after a
+ * в 12:03», «Ошибка сохранения — Повторить»), and the choices after a
  * conflict, a deleted draft or a send.
  */
 export function DraftStatusBar({ draft, idPrefix, canTest = false }: {
@@ -56,17 +57,17 @@ export function DraftStatusBar({ draft, idPrefix, canTest = false }: {
 
     const indicator = (() => {
         switch (state.phase) {
-            case 'empty': return { tone: 'muted', text: l('Черновик сохранится автоматически после первого ввода', 'The draft is saved automatically after the first input', 'Melnraksts tiks saglabāts automātiski pēc pirmās ievades') };
-            case 'unsaved': return { tone: 'muted', text: l('Не сохранено', 'Not saved', 'Nav saglabāts') };
+            case 'empty': return { tone: 'muted', text: l('Автосохранение', 'Autosave', 'Automātiska saglabāšana') };
+            case 'unsaved': return { tone: 'muted', text: l('Изменения…', 'Editing…', 'Izmaiņas…') };
             case 'saving': return { tone: 'muted', text: l('Сохранение…', 'Saving…', 'Saglabā…') };
-            case 'saved': return { tone: 'ok', text: l(`Сохранено в ${time(state.savedAt)}`, `Saved at ${time(state.savedAt)}`, `Saglabāts ${time(state.savedAt)}`) };
+            case 'saved': return { tone: 'ok', text: l(`Сохранено ${time(state.savedAt)}`, `Saved ${time(state.savedAt)}`, `Saglabāts ${time(state.savedAt)}`) };
             case 'error': return { tone: 'error', text: l('Ошибка сохранения', 'Saving failed', 'Saglabāšana neizdevās') };
             case 'conflict': return { tone: 'error', text: l('Конфликт', 'Conflict', 'Konflikts') };
             case 'missing': return { tone: 'error', text: l('Черновик удалён', 'The draft was deleted', 'Melnraksts ir dzēsts') };
             default: return null;
         }
     })();
-    const toneClass = indicator?.tone === 'ok' ? 'text-green-700 dark:text-green-400' : indicator?.tone === 'error' ? 'text-destructive' : 'text-muted-foreground';
+    const toneClass = indicator?.tone === 'error' ? 'text-destructive' : 'text-muted-foreground';
 
     const copy = async () => {
         setCopying(true);
@@ -130,17 +131,22 @@ export function DraftStatusBar({ draft, idPrefix, canTest = false }: {
                 <Input id={`${idPrefix}-draft-name`} value={draft.name} maxLength={SAVED_MAIL_LIMITS.name}
                     placeholder={l('Без названия', 'Untitled', 'Bez nosaukuma')} onChange={(e) => draft.setName(e.target.value)}
                     className="h-8 w-full max-w-xs" />
-                {indicator && <span aria-live="polite" className={`text-xs ${toneClass}`}>{indicator.text}</span>}
-                <Button type="button" size="sm" variant="outline"
-                    disabled={state.phase === 'saving' || state.phase === 'empty' || state.phase === 'conflict' || state.phase === 'missing' || (state.phase === 'saved' && !state.dirty)}
-                    onClick={() => void draft.save()}>
-                    {state.phase === 'error' ? l('Повторить', 'Retry', 'Mēģināt vēlreiz') : l('Сохранить черновик', 'Save draft', 'Saglabāt melnrakstu')}
-                </Button>
-                {state.id && (
-                    <Button asChild size="sm" variant="ghost"><LocalizedLink href={MAILINGS_PATH}>{l('Новая рассылка', 'New mailing', 'Jauna izsūtne')}</LocalizedLink></Button>
+                {/* Autosave runs on its own; the indicator stays quiet unless saving failed. */}
+                {indicator && (
+                    <span aria-live="polite" className={`inline-flex items-center gap-1 text-xs ${toneClass}`}>
+                        {indicator.tone === 'ok' && <Check className="h-3.5 w-3.5" aria-hidden />}{indicator.text}
+                    </span>
                 )}
-                {state.phase !== 'empty' && <SaveAsTemplate draft={draft} />}
-                {canTest && state.phase !== 'empty' && <SendTestEmail draft={draft} />}
+                {state.phase === 'error' && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => void draft.save()}>{l('Повторить', 'Retry', 'Mēģināt vēlreiz')}</Button>
+                )}
+                <div className="flex flex-wrap items-center gap-1 sm:ml-auto">
+                    {canTest && state.phase !== 'empty' && <SendTestEmail draft={draft} />}
+                    {state.phase !== 'empty' && <SaveAsTemplate draft={draft} />}
+                    {state.id && (
+                        <Button asChild size="sm" variant="ghost"><LocalizedLink href={MAILINGS_PATH}>{l('Новая рассылка', 'New mailing', 'Jauna izsūtne')}</LocalizedLink></Button>
+                    )}
+                </div>
             </div>
             {state.phase === 'error' && state.error && (
                 <p role="alert" className="text-xs text-destructive">
@@ -184,11 +190,6 @@ export function DraftStatusBar({ draft, idPrefix, canTest = false }: {
             )}
             {copyError && <p role="alert" className="text-xs text-destructive">{copyError}</p>}
             {copyNotice !== null && <p role="status" className="text-xs">{copyAudienceHint(copyNotice, l)}</p>}
-            {state.id && state.phase !== 'conflict' && state.phase !== 'missing' && (
-                <p className="text-[11px] text-muted-foreground">
-                    {l('Продолжить позже можно из вкладки «Черновики» или по адресу этой страницы.', 'Continue later from the «Drafts» tab or by this page’s address.', 'Turpināt vēlāk var no cilnes «Melnraksti» vai ar šīs lapas adresi.')}
-                </p>
-            )}
         </div>
     );
 }

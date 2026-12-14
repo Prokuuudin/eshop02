@@ -2,16 +2,16 @@ type HelpLanguage = 'ru' | 'en' | 'lv';
 
 const hints = {
     ru: [
-        'Перед отправкой проверьте число писем и уведомлений в кабинете. Пробное письмо отправляйте через «Отправить тестовое письмо».',
-        'Дождитесь отметки «Сохранено» перед закрытием черновика. При неизвестном результате сначала проверьте историю.',
+        'Перед отправкой сверьте число получателей. Проверить письмо — кнопка «Тестовое письмо».',
+        'Черновик сохраняется сам. Если результат отправки неизвестен, сначала проверьте историю.',
     ],
     en: [
-        'Check the email and account notification counts before sending. Use Send a test letter to check the email.',
-        'Wait for Saved before closing a draft. If the outcome is unknown, check history first.',
+        'Check the recipient count before sending. To check the letter, use Test letter.',
+        'Drafts save themselves. If a send outcome is unknown, check history first.',
     ],
     lv: [
-        'Pirms sūtīšanas pārbaudiet vēstuļu un konta paziņojumu skaitu. Pārbaudei izvēlieties «Nosūtīt testa vēstuli».',
-        'Pirms melnraksta aizvēršanas sagaidiet atzīmi «Saglabāts». Ja iznākums nav zināms, vispirms pārbaudiet vēsturi.',
+        'Pirms sūtīšanas pārbaudiet saņēmēju skaitu. Vēstuli pārbaudiet ar pogu «Testa vēstule».',
+        'Melnraksts saglabājas pats. Ja nosūtīšanas iznākums nav zināms, vispirms pārbaudiet vēsturi.',
     ],
 } satisfies Record<HelpLanguage, string[]>;
 

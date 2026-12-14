@@ -88,12 +88,11 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
     return (
         <div className="mailing-service space-y-5">
             <DraftStatusBar draft={persistence} idPrefix={ID} canTest />
-            {canSchedule && !persistence.readonly && <ScheduleMode planned={planned} setPlanned={setPlanned} disabled={s.sending || scheduling} />}
             <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
                 {l(
-                    'Только служебные сообщения: о заказах, аккаунте, работе магазина. Рекламу, акции и скидки отправляйте через «Рекламную рассылку» — она учитывает согласия на рекламу и отписки.',
-                    'Service messages only: about orders, the account, how the shop works. Send advertising, promotions and discounts through «Marketing mailing» — it respects marketing consents and opt-outs.',
-                    'Tikai servisa ziņas: par pasūtījumiem, kontu, veikala darbu. Reklāmu, akcijas un atlaides sūtiet ar «Reklāmas izsūtni» — tā ievēro piekrišanas reklāmai un atteikumus.'
+                    'Только о заказах, аккаунте и работе магазина. Рекламу — через «Рекламную рассылку».',
+                    'Only about orders, the account and the shop. Advertising goes through «Marketing mailing».',
+                    'Tikai par pasūtījumiem, kontu un veikala darbu. Reklāmu sūtiet ar «Reklāmas izsūtni».'
                 )}
             </p>
 
@@ -110,9 +109,9 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
                         <p className="text-xs text-muted-foreground">{l('Определяет цвет письма и значок карточки.', 'Sets the letter colour and the card icon.', 'Nosaka vēstules krāsu un kartītes ikonu.')}</p>
                     </div>
                     <AccountChannelField state={s} idPrefix={ID} disabled={locked} hint={l(
-                        'Клиент получит уведомление только по каналам из своих настроек уведомлений; выбор канала только сужает доставку.',
-                        'A client gets the notification only through channels in their notification settings; the channel choice only narrows delivery.',
-                        'Klients saņem paziņojumu tikai pa kanāliem no saviem paziņojumu iestatījumiem; kanāla izvēle tikai sašaurina piegādi.'
+                        'Учитываются настройки уведомлений клиента.',
+                        'The client’s notification settings apply.',
+                        'Tiek ievēroti klienta paziņojumu iestatījumi.'
                     )} />
                 </div>
                 <AccountRecipientPicker state={s} filters={SERVICE_FILTERS} idPrefix={ID} disabled={locked} />
@@ -133,6 +132,7 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
                 <span>{l('Это служебное сообщение, а не реклама', 'This is a service message, not advertising', 'Šī ir servisa ziņa, nevis reklāma')}</span>
             </label>
 
+            {canSchedule && !persistence.readonly && <ScheduleMode planned={planned} setPlanned={setPlanned} disabled={s.sending || scheduling} idPrefix={ID} />}
             {canSchedule && planned ? <CreateSchedule draft={persistence} disabled={s.sending || !confirmedService} setBusy={setScheduling} /> : <div className="flex flex-wrap items-center gap-3">
                 {!needsHistoryCheck(s.sendError?.error) && <ConfirmActionDialog
                     title={l('Подтвердите отправку', 'Confirm sending', 'Apstipriniet nosūtīšanu')}

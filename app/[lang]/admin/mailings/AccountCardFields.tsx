@@ -55,9 +55,9 @@ export function AccountCardFields({ state, draft, idPrefix, disabled }: {
                     <h3 id={`${idPrefix}-card-title`} className="text-sm font-medium">{l('В личном кабинете', 'In the personal account', 'Personīgajā kontā')}</h3>
                     <p className="text-xs text-muted-foreground">
                         {l(
-                            'Карточка в разделе «Уведомления» личного кабинета. Обычный текст без переменных — он одинаков для всех.',
-                            'A card under «Notifications» in the personal account. Plain text without variables — it is the same for everyone.',
-                            'Kartīte personīgā konta sadaļā «Paziņojumi». Vienkāršs teksts bez mainīgajiem — tas visiem ir vienāds.'
+                            'Карточка в разделе «Уведомления» — одинаковая для всех.',
+                            'A card under «Notifications» — the same for everyone.',
+                            'Kartīte sadaļā «Paziņojumi» — visiem vienāda.'
                         )}
                     </p>
                 </div>
@@ -160,9 +160,9 @@ export function AttachmentsField({ state, disabled }: { state: AccountSendState;
                 <p className="text-sm font-medium">{l('Вложения', 'Attachments', 'Pielikumi')} ({state.attachments.length}/{MAX_ATTACHMENTS})</p>
                 <p className="text-xs text-muted-foreground">
                     {l(
-                        'PDF или изображения · до 10 МБ каждый, до 20 МБ вместе. Прикладываются к письму и показываются в карточке кабинета.',
-                        'PDF or images · up to 10 MB each, 20 MB together. Attached to the letter and shown on the account card.',
-                        'PDF vai attēli · līdz 10 MB katram, kopā līdz 20 MB. Pievienoti vēstulei un parādīti konta kartītē.'
+                        'PDF или изображения · до 10 МБ каждый, до 20 МБ вместе.',
+                        'PDF or images · up to 10 MB each, 20 MB together.',
+                        'PDF vai attēli · līdz 10 MB katram, kopā līdz 20 MB.'
                     )}
                 </p>
             </div>

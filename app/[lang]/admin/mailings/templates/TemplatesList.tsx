@@ -172,9 +172,9 @@ export default function TemplatesList({ editableKinds, sendableKinds }: {
             </div>
             <p className="text-xs text-muted-foreground">
                 {l(
-                    'Шаблон — готовое письмо для повторного использования: тема, текст, изображения, тип и карточка кабинета, без получателей и вложений. «Создать рассылку» открывает новую рассылку с копией шаблона: последующие изменения или удаление шаблона её не затронут. Операции с шаблонами ничего не отправляют.',
-                    'A template is a ready letter to reuse: subject, text, images, type and the account card, without recipients or attachments. «Create a mailing» opens a new mailing with a copy of the template: later changes to the template or its deletion do not affect it. Template operations send nothing.',
-                    'Veidne ir gatava vēstule atkārtotai izmantošanai: tēma, teksts, attēli, tips un konta kartīte, bez saņēmējiem un pielikumiem. «Izveidot izsūtni» atver jaunu izsūtni ar veidnes kopiju: vēlākas veidnes izmaiņas vai dzēšana to neietekmē. Darbības ar veidnēm neko nesūta.'
+                    'Готовые письма без получателей. «Создать рассылку» открывает копию шаблона.',
+                    'Ready letters without recipients. «Create a mailing» opens a copy of the template.',
+                    'Gatavas vēstules bez saņēmējiem. «Izveidot izsūtni» atver veidnes kopiju.'
                 )}
             </p>
 

@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useState } from 'react';
-import { BROADCAST_BANNER_MAX_BYTES, broadcastBannerMime, isBroadcastBannerName } from '@/lib/broadcast-banner';
+import { isBroadcastBannerName } from '@/lib/broadcast-banner';
+import { optimizeMailImage } from './optimize-image';
 
 export type MailImageLibrary = { status: 'loading' | 'error' } | { status: 'ready'; files: { name: string; createdAt: string }[] };
 export type MailImageUpload = { name: string } | { error: 'size' | 'format' | 'upload' };
@@ -9,7 +10,8 @@ export type MailImageUpload = { name: string } | { error: 'size' | 'format' | 'u
 /**
  * Mailing images through the existing MediaAsset endpoints (PR #109): upload with
  * `purpose=broadcast-banner` (JPEG/PNG ≤ 1 MB, bytes checked on the server, file protected from
- * deletion and replacement) and the list of uploaded ones for reuse. Nothing new on the server.
+ * deletion and replacement) and the list of uploaded ones for reuse. Nothing new on the server:
+ * a picked image up to 10 MB is optimized in the browser first (optimize-image.ts).
  */
 export type MailImages = {
     library: MailImageLibrary | null;
@@ -34,11 +36,11 @@ export function useMailImages(): MailImages {
     }, []);
 
     const upload = useCallback(async (file: File): Promise<MailImageUpload> => {
-        if (file.size > BROADCAST_BANNER_MAX_BYTES) return { error: 'size' };
-        if (!broadcastBannerMime(file.type) || !file.size) return { error: 'format' };
+        const optimized = await optimizeMailImage(file);
+        if ('error' in optimized) return optimized;
         try {
             const form = new FormData();
-            form.append('file', file);
+            form.append('file', optimized.file);
             form.append('purpose', 'broadcast-banner');
             const response = await fetch('/api/admin/content/upload', { method: 'POST', body: form });
             const uploaded = await response.json() as { name?: unknown; error?: unknown };

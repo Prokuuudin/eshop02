@@ -20,10 +20,10 @@ describe('historyOutcome', () => {
       { status: 'failed_confirmed', count: 1 }, { status: 'not_started', count: 1 },
       { status: 'smtp_unknown', count: 3 }, { status: 'pending', count: 1 }, { status: 'started', count: 1 },
       { status: 'skipped', count: 4 },
-    ])).toEqual({ delivered: 7, failed: 2, unknown: 3, waiting: 2, skipped: 4 })
+    ])).toEqual({ accepted: 5, posted: 2, failed: 2, unknown: 3, waiting: 2, skipped: 4 })
   })
 
   it('is all zero without groups', () => {
-    expect(historyOutcome([])).toEqual({ delivered: 0, failed: 0, unknown: 0, waiting: 0, skipped: 0 })
+    expect(historyOutcome([])).toEqual({ accepted: 0, posted: 0, failed: 0, unknown: 0, waiting: 0, skipped: 0 })
   })
 })

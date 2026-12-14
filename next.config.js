@@ -3,12 +3,19 @@ const path = require('path');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+    ...(process.env.HAIRSHOP_RELEASE_BUILD_ID && {
+        generateBuildId: async () => process.env.HAIRSHOP_RELEASE_BUILD_ID,
+    }),
     reactStrictMode: true,
     // ws нельзя бандлить: webpack ломает его optional-нативы (bufferutil) → TypeError bufferUtil.mask
     serverExternalPackages: ['ws', '@neondatabase/serverless'],
     experimental: {
         // Allow 50 MB video uploads plus the multipart form overhead through proxy.
         proxyClientMaxBodySize: '51mb',
+        // Release builds cap prerender workers: each one opens its own database pool.
+        ...(process.env.HAIRSHOP_BUILD_WORKERS && {
+            cpus: Number(process.env.HAIRSHOP_BUILD_WORKERS),
+        }),
     },
     images: {
         qualities: [75, 90],

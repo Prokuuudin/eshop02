@@ -16,7 +16,8 @@ const roots = [
   'prisma.config.ts', 'tsconfig.json', 'proxy.ts',
 ]
 const excluded = [
-  '.env*', '.npmrc', '*.log', '*.key', '*.pem', '.cache', 'logs',
+  // Unanchored: each pattern matches a path component anywhere, so never list app route names.
+  '.env*', '.npmrc', '*.log', '*.key', '*.pem', '.cache',
   '.next/cache', '.next/diagnostics', '.next/dev', '.next/trace*',
 ]
 const contains = (file, root) => file === root || file.startsWith(root + '/')
@@ -77,6 +78,15 @@ export async function packArtifact(dir, archive, manifest) {
     tar(['-czf', temporary, '--hard-dereference',
       ...excluded.map(pattern => `--exclude=${pattern}`),
       '-C', dir, '--', ...roots])
+    // Exclusions must never drop Next.js output, e.g. a route whose name matches a pattern.
+    const packed = new Set(tar(['-tzf', temporary, '--quoting-style=literal']).split('\n').map(name => name.replace(/\/$/, '')))
+    for (const entry of fs.readdirSync(path.join(dir, '.next'), { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue
+      const name = path.relative(dir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/')
+      if (!/^\.next\/(?:cache|diagnostics|dev|trace)/.test(name) && !packed.has(name)) {
+        throw new Error(`Artifact is missing build output: ${name}`)
+      }
+    }
     const sha256 = await digest(temporary)
     // Linking the finished archive refuses to overwrite an existing destination.
     fs.linkSync(temporary, destination)

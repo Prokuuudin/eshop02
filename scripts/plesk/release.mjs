@@ -330,9 +330,19 @@ async function activate(paths, command, site, requested, healthSeconds) {
 
   const previous = activeRelease(paths)
   const next = release(paths, requested)
-  if (previous.id === next.id) throw new Error('Target is already active')
-  // A rollback must not depend on the health or static files of the release it replaces.
-  if (command !== 'rollback') await verify(url, previous, previous, deadlineMs)
+  if (previous.id === next.id) {
+    // Lets the operator keep the release an interrupted transition stopped on.
+    if (command !== 'rollback' || !pending) throw new Error('Target is already active')
+    await verify(url, next, next, deadlineMs)
+    fs.unlinkSync(paths.pending)
+    console.log(`CONFIRMED ${next.id}`)
+    return
+  }
+  // A rollback must not depend on the health or static files of the release it
+  // replaces, but returns to it on failure only if it was healthy.
+  const previousHealthy = command === 'rollback'
+    ? await verify(url, previous, previous, Math.min(deadlineMs, 10000)).then(() => true, () => false)
+    : await verify(url, previous, previous, deadlineMs).then(() => true)
   atomicFile(paths.pending, JSON.stringify({ previous: previous.id, next: next.id, mode: command }))
   const start = performance.now()
   try {
@@ -344,11 +354,10 @@ async function activate(paths, command, site, requested, healthSeconds) {
   } catch (error) {
     console.error(error.message)
     process.exitCode = 1
-    if (command === 'rollback') {
-      // Returning to the release the operator is escaping would not help.
-      // current stays on the target and jobs stay deferred until recover or
-      // another rollback succeeds.
-      console.error(`Rollback target not verified; current stays at ${next.id}`)
+    if (!previousHealthy) {
+      // Returning to a release that already failed would not help: jobs stay
+      // deferred until recover or another rollback succeeds.
+      console.error(`Rollback target not verified; current is ${activeRelease(paths).id}`)
       return
     }
     await restore(paths, url, previous, deadlineMs)
@@ -359,8 +368,8 @@ async function restore(paths, url, target, deadlineMs) {
   const start = performance.now()
   switchTo(paths, target)
   await restart(paths)
-  // A candidate with broken static output must not keep jobs paused after
-  // the previous release has been restored.
+  // Only the restored release's own static files are required, so a broken
+  // candidate cannot keep jobs paused after it is gone.
   await verify(url, target, target, deadlineMs)
   fs.unlinkSync(paths.pending)
   console.log(`ROLLED BACK ${target.id} ${Math.round(performance.now() - start)}ms`)

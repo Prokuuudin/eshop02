@@ -4,6 +4,12 @@ Project rules for every agent live in [`CLAUDE.md`](./CLAUDE.md): read it in ful
 any work. It covers production, deployment, database, ERP sync, security, verification
 and reporting. Below: its access section (repeated) and the handoff rules for every agent.
 
+Production deploys (every agent): since 2026-12-14 only the release-directory procedure in
+[`docs/deploy-plesk.md` §2a](./docs/deploy-plesk.md#2a-сборка-вне-production-и-переключение-релиза)
+applies, with the owner's explicit approval for each release: off-host Docker build,
+SSH delivery, `import-artifact`, `activate` with automatic rollback. Never build on the
+production server or the staging Plesk.
+
 ## Access and owner involvement
 
 * If the current authorized session (Plesk, browser, SSH, GitHub or any other service) is unavailable, ask the owner to sign in at once.

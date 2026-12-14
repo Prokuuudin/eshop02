@@ -15,8 +15,11 @@ Passenger и client IP описаны в [`linux-plesk-migration.md`](./linux-pl
 -   **Рантайм:** Node.js 24 LTS из Plesk Node.js extension (`/opt/plesk/node/24`),
     Application mode `production`, startup file `server.js`. Сокетом управляет Passenger,
     `HOST`/`PORT` не задаются.
--   **Код:** `<APP_ROOT>` — git-клон GitHub-репозитория в detached HEAD на развёрнутом SHA.
-    Интеграция Plesk Git не настроена; код обновляется только через `git` по SSH.
+-   **Код (с 2026-12-14):** startup `<APP_ROOT>/server.js` — постоянный загрузчик
+    (`passenger-start.cjs`), он запускает релиз, на который указывает
+    `<APP_ROOT>-deploy/current` (`<APP_ROOT>-deploy/releases/<RELEASE_ID>`). Сам `<APP_ROOT>` —
+    прежний git-клон: его `.env.local` общий для релизов, его checkout хранится для отката
+    первого перехода. Интеграция Plesk Git не настроена.
 -   **Не использовать** Plesk Node.js → Deployment → Redeploy: он выполняет `npm ci` и
     `npm run build` без `git fetch`/`checkout`, то есть пересобирает старый код и
     переустанавливает `node_modules`.
@@ -27,7 +30,8 @@ Passenger и client IP описаны в [`linux-plesk-migration.md`](./linux-pl
 
 ## 2) Деплой релиза
 
-Порядок проверен на первом рабочем релизе 2026-12-11 (PR #107, итоги — в
+**С 2026-12-14 не применяется:** production работает из каталога релизов, деплой — только по
+разделу 2a. Раздел сохранён для истории и для пункта «Перед деплоем» (миграции, env). Порядок проверен на первом рабочем релизе 2026-12-11 (PR #107, итоги — в
 [`linux-plesk-production-cutover.md`](./linux-plesk-production-cutover.md#первый-рабочий-релиз-2026-12-11)).
 
 ### Перед деплоем
@@ -118,10 +122,10 @@ touch tmp/restart.txt
 
 ## 2a) Сборка вне production и переключение релиза
 
-Действует после первого перехода на каталоги релизов. До него применяется раздел 2. Порядок
-первого перехода, критерии GO/NO-GO и его откат — в
-[`tasks/safe-deployment.md`](./tasks/safe-deployment.md#первый-production-переход). На
-production-сервере и на staging Plesk (та же машина) сборку не запускать.
+**Действующий порядок с 2026-12-14** (первый переход на каталоги релизов выполнен, итоги — в
+[`tasks/safe-deployment.md`](./tasks/safe-deployment.md#первый-production-переход)). Раздел 2
+больше не применяется. На production-сервере и на staging Plesk (та же машина) сборку не
+запускать.
 
 **Сборочный стенд.** Docker Desktop оператора, образ из `scripts/plesk/worker/Dockerfile`:
 Ubuntu 24.04 (зафиксированный digest) и Node.js той же версии, что на Plesk (сверка SHA-256
@@ -135,7 +139,7 @@ Ubuntu 24.04 (зафиксированный digest) и Node.js той же ве
 [рабочем документе](./tasks/safe-deployment.md#read-only-роль-сборки)).
 
 1.  Целевой SHA — merge-коммит в `main` с зелёным CI, rollback = активный релиз
-    (`release.sh <APP_ROOT> cwd`). Миграции и env — по разделу 2 «Перед деплоем», до сборки.
+    (`node <APP_ROOT>-deploy/bin/release.mjs <APP_ROOT> cwd`; `release.sh` команду `cwd` не принимает). Миграции и env — по разделу 2 «Перед деплоем», до сборки.
     Время активации — вне запусков stocks (`:20`) и импорта клиентов (20:25–21:05 по Риге),
     без запланированных рассылок в пределах ±30 минут: `activate` ждёт задачи не дольше
     60 секунд и при занятом lock завершается без переключения.

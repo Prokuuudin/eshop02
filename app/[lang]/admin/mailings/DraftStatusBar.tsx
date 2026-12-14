@@ -101,7 +101,7 @@ export function DraftStatusBar({ draft, idPrefix, canTest = false }: {
                 <p className="text-xs">{draftStatusHint(state.status ?? 'sending', l, stale)}</p>
                 <div className="flex flex-wrap gap-2">
                     {state.status === 'scheduled' && canSchedule
-                        ? <Button asChild size="sm" variant="outline"><LocalizedLink href={MAILINGS_PATH + '/scheduled'}>{l('???????????????', 'Scheduled', 'Iepl?not?s')}</LocalizedLink></Button>
+                        ? <Button asChild size="sm" variant="outline"><LocalizedLink href={MAILINGS_PATH + '/scheduled'}>{l('Запланированные', 'Scheduled', 'Ieplānotās')}</LocalizedLink></Button>
                         : <MailingHistoryLink check={state.status !== 'sent'} />}
                     {state.status !== 'sending' || stale ? (
                         <Button type="button" size="sm" variant="outline" disabled={copying} onClick={() => void duplicateAndOpen()}>

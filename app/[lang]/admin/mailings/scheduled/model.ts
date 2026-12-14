@@ -63,6 +63,38 @@ export function scheduleErrorText(code: string, l: Translate): string {
     default: return mailErrorMessage({ error: code }, l)
   }
 }
+export type ScheduleAction = 'created' | 'reschedule' | 'cancel' | 'send_now'
+/** How often an open Scheduled tab rechecks a mailing the worker is about to run or is running. */
+export const SCHEDULE_POLL_MS = 15_000
+
+/** Confirmation shown after the operator's action succeeds; the worker sends later, outside this page. */
+export function scheduleActionNotice(action: ScheduleAction, localTime: string, l: Translate): string {
+  const time = localTime.replace('T', ' ')
+  switch (action) {
+    case 'created': return l(
+      `Рассылка запланирована на ${time} по Риге. Отправка начнётся автоматически, эту страницу можно закрыть. Итог появится во вкладке «Запланированные» и в «Истории».`,
+      `The mailing is scheduled for ${time} Riga time. Sending starts automatically, you can close this page. The outcome will appear in the Scheduled tab and in History.`,
+      `Izsūtne ieplānota ${time} pēc Rīgas laika. Sūtīšana sāksies automātiski, šo lapu var aizvērt. Rezultāts parādīsies cilnē «Ieplānotās» un «Vēsturē».`)
+    case 'send_now': return l(
+      'Рассылка поставлена в очередь. Отправка начнётся в течение нескольких минут. Результат появится здесь, страница обновляется сама.',
+      'The mailing is queued. Sending starts within a few minutes. The outcome will appear here, the page refreshes itself.',
+      'Izsūtne ievietota rindā. Sūtīšana sāksies dažu minūšu laikā. Rezultāts parādīsies šeit, lapa atjaunojas pati.')
+    case 'reschedule': return l(
+      `Новое время отправки: ${time} по Риге.`,
+      `New sending time: ${time} Riga time.`,
+      `Jaunais sūtīšanas laiks: ${time} pēc Rīgas laika.`)
+    case 'cancel': return l(
+      'Рассылка отменена и не будет отправлена. Исходный черновик снова доступен для редактирования.',
+      'The mailing is cancelled and will not be sent. The original draft is editable again.',
+      'Izsūtne atcelta un netiks nosūtīta. Sākotnējo melnrakstu atkal var rediģēt.')
+  }
+}
+
+/** True while the worker is due to pick the task up or is running it, so the open page keeps checking. */
+export function awaitingWorker(task: { status: string; dueAt: string }, queuedNow: boolean, now: number): boolean {
+  return task.status === 'running' || (task.status === 'scheduled' && (queuedNow || Date.parse(task.dueAt) <= now))
+}
+
 export function scheduleStatus(status: string, l: Translate): string {
   switch (status) {
     case 'scheduled': return l('Запланирована', 'Scheduled', 'Ieplānota')

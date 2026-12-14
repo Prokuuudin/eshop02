@@ -98,3 +98,16 @@ describe('copyDraftName', () => {
         expect(copyDraftName('x'.repeat(200), l)).toHaveLength(120);
     });
 });
+
+describe('scheduled and finished draft labels', () => {
+    it('keep readable text in every locale', () => {
+        for (const index of [0, 1, 2]) {
+            const pick = (...labels: string[]) => labels[index];
+            for (const status of ['scheduled', 'finished']) {
+                expect(draftStatusLabel(status, pick)).not.toContain('?');
+                expect(draftStatusHint(status, pick)).not.toMatch(/\?/u);
+            }
+        }
+        expect(draftStatusLabel('scheduled', (ru: string) => ru)).toBe('Запланирована');
+    });
+});

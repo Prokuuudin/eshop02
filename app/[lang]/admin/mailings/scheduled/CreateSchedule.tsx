@@ -12,7 +12,15 @@ import { MAILINGS_PATH } from '../mailing-model'
 import type { DraftPersistence } from '../useDraftPersistence'
 import { ScheduleAudienceFields } from './ScheduleAudienceFields'
 import { ScheduleTimeFields, useScheduleTime } from './ScheduleTimeFields'
-import { defaultAudience, jsonBody, ScheduleApiError, scheduleErrorText, scheduleRequest, type Estimate, type Schedule } from './model'
+import {
+  defaultAudience, jsonBody, scheduleActionNotice, ScheduleApiError, scheduleErrorText, scheduleRequest, type Estimate, type Schedule,
+} from './model'
+
+export function ScheduleNotice({ text }: { text: string }): React.ReactElement {
+  return <p role="status" className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm font-medium dark:border-green-800 dark:bg-green-900/20">
+    {text}
+  </p>
+}
 
 export function ScheduleMode({ planned, setPlanned, disabled }: {
   planned: boolean; setPlanned: (planned: boolean) => void; disabled: boolean
@@ -96,11 +104,14 @@ export function CreateSchedule({ draft, disabled, setBusy }: {
     } finally { setBusy(false); setSubmitting(false) }
   }
   return <section className="space-y-4 rounded-lg border p-3 sm:p-4">
-    {result || draft.readonly ? <p role="status">
-      <LocalizedLink className="underline" href={MAILINGS_PATH + '/scheduled' + (result ? '?task=' + result.taskId : '')}>
-        {l('Открыть запланированные рассылки', 'Open scheduled mailings', 'Atvērt ieplānotās izsūtnes')}
-      </LocalizedLink>
-    </p> : <>
+    {result || draft.readonly ? <div className="space-y-2">
+      {result && <ScheduleNotice text={scheduleActionNotice('created', result.localTime, l)} />}
+      <p role={result ? undefined : 'status'}>
+        <LocalizedLink className="underline" href={MAILINGS_PATH + '/scheduled' + (result ? '?task=' + result.taskId : '')}>
+          {l('Открыть запланированные рассылки', 'Open scheduled mailings', 'Atvērt ieplānotās izsūtnes')}
+        </LocalizedLink>
+      </p>
+    </div> : <>
       <ScheduleAudienceFields audience={audience} onChange={setAudience} disabled={blocked || preview.estimating} />
       <p className="text-sm">{l('Каналы', 'Channels', 'Kanāli')} · {channelLabel(scheduledSnapshot(draft.content, audience).channel, l)}</p>
       <p className="text-xs text-muted-foreground">{l(

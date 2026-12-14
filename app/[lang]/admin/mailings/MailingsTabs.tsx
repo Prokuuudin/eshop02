@@ -25,7 +25,7 @@ export function MailingsTabs({ current }: { current: Section }): React.ReactElem
         { id: 'templates', label: l('Шаблоны', 'Templates', 'Veidnes') },
         { id: 'history', label: l('История', 'History', 'Vēsture') },
     ];
-    if (useMailingScheduling()) sections.splice(3, 0, { id: 'scheduled', label: l('???????????????', 'Scheduled', 'Iepl?not?s') });
+    if (useMailingScheduling()) sections.splice(3, 0, { id: 'scheduled', label: l('Запланированные', 'Scheduled', 'Ieplānotās') });
     if (canManageAddresses) {
         sections.push({ id: 'test-addresses', label: l('Тестовые адреса', 'Test addresses', 'Testa adreses') });
     }

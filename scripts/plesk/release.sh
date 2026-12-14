@@ -50,7 +50,10 @@ case "$command" in
       exec node "$scripts/release.mjs" "$app" "$command" "$@"
     fi
     exec 8>"$home/jobs.lock"
-    flock -x -w "${HAIRSHOP_JOB_DRAIN_SECONDS:-60}" 8
+    if ! flock -x -w "${HAIRSHOP_JOB_DRAIN_SECONDS:-60}" 8; then
+      printf '%s background job still running; %s not started (HAIRSHOP_JOB_DRAIN_SECONDS)\n' "$(date -Is)" "$command" >&2
+      exit 1
+    fi
     exec node "$scripts/release.mjs" "$app" "$command" "$@"
     ;;
   *) exit 2 ;;

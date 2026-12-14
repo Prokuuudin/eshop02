@@ -292,12 +292,18 @@ function deadline(seconds) {
   return deadlineMs
 }
 
-// Read-only verification of the serving release, e.g. after the first cutover.
-// Legacy static files imported before the first switch serve as the second version.
+function journal(paths) {
+  return fs.existsSync(paths.pending) ? JSON.parse(fs.readFileSync(paths.pending, 'utf8')) : null
+}
+
+// Read-only verification of the serving release. During the first cutover the
+// static files imported from the legacy checkout serve as the second version.
 async function check(paths, site, seconds) {
   const target = activeRelease(paths)
   const legacy = path.join(paths.home, 'legacy-static.json')
-  const other = fs.existsSync(legacy) ? { inventory: JSON.parse(fs.readFileSync(legacy, 'utf8')) } : target
+  const other = journal(paths)?.firstCutover && fs.existsSync(legacy)
+    ? { inventory: JSON.parse(fs.readFileSync(legacy, 'utf8')) }
+    : target
   await verify(siteUrl(site), target, other, deadline(seconds))
   console.log(`VERIFIED ${target.id}`)
 }
@@ -305,48 +311,59 @@ async function check(paths, site, seconds) {
 async function activate(paths, command, site, requested, healthSeconds) {
   const url = siteUrl(site)
   const deadlineMs = deadline(command === 'recover' ? requested : healthSeconds)
-  const pending = fs.existsSync(paths.pending)
+  const pending = journal(paths)
+  if (pending?.firstCutover) throw new Error('Finish or revert the first cutover first')
   if (command === 'recover') {
     if (!pending) throw new Error('No interrupted release to recover')
-    const journal = JSON.parse(fs.readFileSync(paths.pending, 'utf8'))
-    const previous = release(paths, journal.previous)
-    const next = release(paths, journal.next)
+    const previous = release(paths, pending.previous)
+    const next = release(paths, pending.next)
     const current = activeRelease(paths)
     if (current.id !== previous.id && current.id !== next.id) throw new Error('Current disagrees with recovery journal')
-    await rollback(paths, url, previous, next, deadlineMs)
+    // An interrupted activation returns to the release it replaced; an
+    // interrupted rollback continues to its target, never to the broken release.
+    await restore(paths, url, pending.mode === 'rollback' ? next : previous, deadlineMs)
     return
   }
-  if (pending) throw new Error('Recover the pending release first')
+  // An operator rollback is the way out of a failed transition, so it may
+  // replace an unfinished journal; activation may not.
+  if (pending && command !== 'rollback') throw new Error('Recover the pending release first')
 
   const previous = activeRelease(paths)
   const next = release(paths, requested)
   if (previous.id === next.id) throw new Error('Target is already active')
-  // A rollback must not depend on the health of the release it replaces.
+  // A rollback must not depend on the health or static files of the release it replaces.
   if (command !== 'rollback') await verify(url, previous, previous, deadlineMs)
-  atomicFile(paths.pending, JSON.stringify({ previous: previous.id, next: next.id }))
+  atomicFile(paths.pending, JSON.stringify({ previous: previous.id, next: next.id, mode: command }))
   const start = performance.now()
   try {
     switchTo(paths, next)
     await restart(paths)
-    await verify(url, next, previous, deadlineMs)
+    await verify(url, next, command === 'rollback' ? next : previous, deadlineMs)
     fs.unlinkSync(paths.pending)
     console.log(`ACTIVE ${next.id} ${Math.round(performance.now() - start)}ms`)
   } catch (error) {
     console.error(error.message)
-    await rollback(paths, url, previous, next, deadlineMs)
     process.exitCode = 1
+    if (command === 'rollback') {
+      // Returning to the release the operator is escaping would not help.
+      // current stays on the target and jobs stay deferred until recover or
+      // another rollback succeeds.
+      console.error(`Rollback target not verified; current stays at ${next.id}`)
+      return
+    }
+    await restore(paths, url, previous, deadlineMs)
   }
 }
 
-async function rollback(paths, url, previous, next, deadlineMs) {
+async function restore(paths, url, target, deadlineMs) {
   const start = performance.now()
-  switchTo(paths, previous)
+  switchTo(paths, target)
   await restart(paths)
   // A candidate with broken static output must not keep jobs paused after
   // the previous release has been restored.
-  await verify(url, previous, previous, deadlineMs)
+  await verify(url, target, target, deadlineMs)
   fs.unlinkSync(paths.pending)
-  console.log(`ROLLED BACK ${previous.id} ${Math.round(performance.now() - start)}ms`)
+  console.log(`ROLLED BACK ${target.id} ${Math.round(performance.now() - start)}ms`)
 }
 
 try {

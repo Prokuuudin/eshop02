@@ -5,7 +5,7 @@
 - **14.12.2026 · этап 4 — подготовка первого перехода.** Ветка `feat/safe-deployment`, [черновой PR #152](https://github.com/Prokuuudin/eshop02/pull/152) готов к финальному ревью. Приняты этапы 2 (переключение, откат, блокировки) и 3 (сборка вне production, доставка по SSH, импорт). [Этап 4](#этап-4-сборочный-стенд-роль-и-plesk-14122026): Docker-стенд Ubuntu 24.04 + Node.js 24.24.0, перечень прав read-only роли сборки, ограничение prerender workers, отрицательный тест пароля, проверка Plesk.
 - **Решения владельца 14.12.2026:** сборка только вне production на Docker Desktop. Отдельная read-only роль production Neon. Стенд staging Plesk на той же машине для сборки не используется.
 - **Этап 5 (14.12.2026):** исправлен дефект 403 у 18 изображений `public/mailings-guide` (`chmod 0644` по разрешению владельца, все 18 отдают 200 с верным хешем). Проверки production-БД перед созданием роли нашли персональные данные в других ключах `KeyValueSetting`, поэтому [окончательный SQL](#read-only-роль-сборки) ограничивает роль политикой RLS. Добавлены [цель, время и критерии возврата](#цель-время-и-длительность) первого перехода.
-- **Независимое ревью Claude (14.12.2026, отдельный агент без контекста задачи):** блокирующих замечаний нет. Четыре существенных исправлены: `release.sh rollback` переключает на предыдущий релиз без проверки исправности текущего; `release.sh check` проверяет обслуживающий релиз только на чтение и используется на шаге 11; файлы `data/` проверяются перед окном и описаны в [§2a регламента](../deploy-plesk.md#2a-сборка-вне-production-и-переключение-релиза); время активации исключает stocks и импорт клиентов, отложенный импорт запускается вручную. Из необязательных приняты: перенос файлов `public/` после перезапуска, единый путь `<DEP>/bin/release.sh`, политика RLS для всех ролей с исключением только роли сборки, перечень принятых рисков роли. Остальные необязательные (без `DATABASE_URL` в `npm ci`, проверка пароля вне `.next`, проверка SHA в истории `main`, `fsync`, раздельные таймауты запросов) — кандидаты на отдельные задачи.
+- **Независимое ревью Claude (14.12.2026, отдельный агент без контекста задачи):** блокирующих замечаний нет. Четыре существенных исправлены: `release.sh rollback` переключает на предыдущий релиз без проверки исправности текущего; `release.sh check` проверяет обслуживающий релиз только на чтение и используется на шаге 11; файлы `data/` проверяются перед окном и описаны в [§2a регламента](../deploy-plesk.md#2a-сборка-вне-production-и-переключение-релиза); время активации исключает stocks и импорт клиентов, отложенный импорт запускается вручную. Из необязательных приняты: перенос файлов `public/` после перезапуска, единый путь `<DEP>/bin/release.sh`, политика RLS для всех ролей с исключением только роли сборки, перечень принятых рисков роли. Остальные необязательные (без `DATABASE_URL` в `npm ci`, проверка пароля вне `.next`, проверка SHA в истории `main`, `fsync`, раздельные таймауты запросов) — кандидаты на отдельные задачи. Повторное ревью исправлений нашло одно существенное: прерванный или неудачный `rollback` при `recover` возвращал заведомо сломанный релиз. Исправлено: журнал хранит режим, `recover` доводит `rollback` до цели, неудачный `rollback` остаётся на цели, `rollback` разрешён при незавершённом журнале и не требует статики заменяемого релиза. Попутно: `check` берёт исходную статику только при ограде первого перехода, отказ по блокировке задач пишет причину, RLS — пара политик с привязкой к роли.
 - **Ждут владельца:** выполнение SQL роли и генерация пароля в консоли Neon, вход в Plesk для проверки лимита диска тарифа, ревью ChatGPT в GitHub и merge PR #152, окно и отдельные согласования изменений production. [Предусловия](#предусловия)
 - Production на `f307a1f4` (по SSH 14.12.2026). Кроме разрешённого `chmod` 18 изображений, production, production-БД, Plesk, DNS, cron и env в рамках задачи не менялись. Сборки шли на синтетических локальных БД. Ошибка `migrate deploy` на пустой БД вынесена в [#156](https://github.com/Prokuuudin/eshop02/issues/156).
 - **Первый production-переход: NO-GO** до выполнения [предусловий](#предусловия). Последовательность, критерии GO/NO-GO и возврат — [«Первый production-переход»](#первый-production-переход).
@@ -59,7 +59,7 @@
 
 - **Сбой до активации.** Завершить операцию с ошибкой. Указатель остаётся на последнем рабочем релизе.
 - **Сбой после switch.** Под теми же блокировками атомарно вернуть предыдущий указатель, обновить `tmp/restart.txt` и опросить публичный health с прежним ID, витрину и обе группы чанков. Сохранить манифест кандидата и статику на окно поддержки вкладок, зафиксировать причину. При успехе открыть запуск задач и уведомить оператора. Сборка, установка пакетов и миграции при стандартном откате отсутствуют.
-- **Rollback health тоже падает.** Прекратить автоматические переключения, оставить указатель на последнем рабочем релизе и паузу запуска задач через постоянный флаг до решения оператора. Сообщить владельцу SHA, этап и результаты, проверить причину по журналу Passenger и доступности БД. Для сбоев за пределами автоматического окна оператор запускает тот же rollback по согласованному регламенту.
+- **Rollback health тоже падает.** Прекратить автоматические переключения, оставить указатель на последнем рабочем релизе и паузу запуска задач через постоянный флаг до решения оператора. Сообщить владельцу SHA, этап и результаты, проверить причину по журналу Passenger и доступности БД. Для сбоев за пределами автоматического окна оператор запускает `release.sh rollback` с ID рабочего релиза по согласованному регламенту.
 
 ## Критерии приёмки этапа 2
 
@@ -71,18 +71,20 @@
 
 ## Операторские команды реализации
 
-Подготовить приватный каталог `<APP_ROOT>-deploy` с mode `0700` у пользователя подписки. Его путь должен быть физическим, на той же ФС, что и каталоги релизов и общей статики. Разместить там `release.sh`, `release.mjs`, `release-layout.cjs` из проверенного SHA. Установить копию `passenger-start.cjs` под постоянным именем startup `server.js` и `release-layout.cjs` рядом с ним только в согласованном окне первого перехода. Passenger должен запускаться от пользователя подписки. Сохранить исходный startup, checkout, env, рабочую сборку и текущий crontab для возврата первого перехода.
+Подготовить приватный каталог `<APP_ROOT>-deploy` с mode `0700` у пользователя подписки. Его путь должен быть физическим, на той же ФС, что и каталоги релизов и общей статики. Операторские скрипты проверенного SHA (`release.sh`, `release.mjs`, `release-layout.cjs` и остальные из `scripts/plesk`) лежат в `<APP_ROOT>-deploy/bin`. Установить копию `passenger-start.cjs` под постоянным именем startup `server.js` и `release-layout.cjs` рядом с ним только в согласованном окне первого перехода. Passenger должен запускаться от пользователя подписки. Сохранить исходный startup, checkout, env, рабочую сборку и текущий crontab для возврата первого перехода.
 
 Сборка получает переменные `NEXT_PUBLIC_*` и read-only `DATABASE_URL` из отдельного приватного файла. Проверка соединения выполняется драйвером соответствующего типа до `next build`. После сборки и публикации статики скрипт печатает `READY <RELEASE_ID>`. Перед активацией оператор выполняет smoke кандидата в изолированной среде. На production использовать заранее проверенный SHA из `main`, CI и согласованные пороги ресурсов. По умолчанию timeout сборки 25 минут (`HAIRSHOP_BUILD_TIMEOUT`), ожидание занятой фоновой задачи 60 секунд (`HAIRSHOP_JOB_DRAIN_SECONDS`).
 
 ```sh
-bash <APP_ROOT>-deploy/release.sh <APP_ROOT> build <SOURCE_REPO> <FULL_SHA> <PRIVATE_BUILD_ENV>
-bash <APP_ROOT>-deploy/release.sh <APP_ROOT> import-legacy-static
-bash <APP_ROOT>-deploy/release.sh <APP_ROOT> activate <HTTPS_ORIGIN> <RELEASE_ID>
-bash <APP_ROOT>-deploy/release.sh <APP_ROOT> recover <HTTPS_ORIGIN>
+bash <APP_ROOT>-deploy/bin/release.sh <APP_ROOT> import-legacy-static
+bash <APP_ROOT>-deploy/bin/release.sh <APP_ROOT> import-artifact <ARCHIVE> <FULL_SHA> <SHA256>
+bash <APP_ROOT>-deploy/bin/release.sh <APP_ROOT> activate <HTTPS_ORIGIN> <RELEASE_ID>
+bash <APP_ROOT>-deploy/bin/release.sh <APP_ROOT> rollback <HTTPS_ORIGIN> <RELEASE_ID>
+bash <APP_ROOT>-deploy/bin/release.sh <APP_ROOT> recover <HTTPS_ORIGIN> [SECONDS]
+bash <APP_ROOT>-deploy/bin/release.sh <APP_ROOT> check <HTTPS_ORIGIN> [SECONDS]
 ```
 
-Для ручного возврата с рабочего релиза использовать `activate` с предыдущим ID. Если активация прервана, `recover` возвращает предыдущий релиз из журнала. Пока существует `pending.json`, задачи откладываются, включая случай неудавшейся проверки отката. Выполнять build и activation из сессии, которая переживает обрыв SSH.
+Ручной возврат — `rollback` с ID нужного релиза: он не проверяет заменяемый релиз и разрешён при незавершённом журнале. Если цель не прошла проверку, `current` остаётся на ней, а не возвращается на заведомо сломанный релиз. `recover` после прерванной активации возвращает предыдущий релиз, после прерванного или неудавшегося `rollback` доводит переход до его цели. Срок проверки (по умолчанию 45 секунд) можно увеличить до 120. Пока существует `pending.json`, задачи откладываются. При ограде первого перехода `activate`, `rollback` и `recover` отказывают. Выполнять build и activation из сессии, которая переживает обрыв SSH.
 
 Внешние обёртки вызывают `bash <APP_ROOT>-deploy/bin/release.sh <APP_ROOT> job stocks|clients|outbox|mailings` внутри действующих ограничений расписания, timeout и логирования. Существующий per-job lock оставлять вокруг нового вызова на переходном этапе. Новый общий lock удерживается на весь проход `npm run`. Код 75 означает отложенный проход. Build и switch сериализуются между собой, при этом во время build фоновые задачи используют прежний релиз.
 
@@ -206,7 +208,7 @@ bash "$OPERATOR_DIR/release.sh" "$APP_ROOT" import-artifact "$PRIVATE_INBOX/$ARC
 | Персональные данные в `Order.items` | 8 705 заказов, `items` — всегда массив объектов. Поля: `id`, `title`, `price`, `quantity`, `sku`, `brand`, `category`, `image`, `lineKey`, `rating`, `stock`. Строк, похожих на email, нет, вложенных объектов нет. 556 совпадений с шаблоном телефона — числовые артикулы в `sku`. | Персональных данных нет, право `SELECT (items)` остаётся. |
 | Права `PUBLIC` | Грантов `PUBLIC` на таблицы, представления, столбцы и последовательности в несистемных схемах нет. Схема `public`: только `USAGE`, без `CREATE`. База: `CONNECT` и `TEMPORARY` (по умолчанию). 38 функций `pg_trgm` доступны `PUBLIC`, функций `SECURITY DEFINER` нет. Default privileges выдают новые таблицы только `neon_superuser`, в который роль из SQL не входит. Больших объектов нет, расширения — `pg_trgm` и `plpgsql`. | Избыточных прав чтения нет. Через `TEMPORARY` роль может создать временную таблицу в своей сессии, если сама отключит read-only. Отозвать это только у неё нельзя: `REVOKE ... FROM PUBLIC` меняет умолчание для всех ролей, поэтому оставлено как принятый риск в пределах `statement_timeout`. Так же приняты advisory locks в своей сессии и чтение `Product.price`, которое нужно витрине. Писать в таблицы роль не может: у неё только `SELECT`. |
 
-**Политика RLS.** Владелец таблицы — `neondb_owner` (им подключаются приложение и задачи), у него и `neon_service` есть `BYPASSRLS`, других ролей с входом нет, политик в базе нет. Единственная политика (`FOR ALL`) действует для всех ролей и всех команд и ограничивает строки только для `hairshop_build_ro`. Поэтому включение RLS не меняет доступ действующих ролей и любой будущей роли без `BYPASSRLS`, например новой роли приложения. Подменить `current_user` роль сборки не может: она ни в какие роли не входит. Политика проверена на одноразовой PostgreSQL 17: владелец и другая роль без `BYPASSRLS` видят все строки, другая роль с правами записи вставляет, меняет и удаляет строки, роль сборки видит только разрешённые ключи, запрос к ключам подписчиков возвращает 0, запись отклонена. Prisma Migrate не управляет RLS: изменение живёт вне миграций и записано здесь. Если код сборки начнёт читать новый ключ, роль получит пустой результат без ошибки. Поэтому список ключей нужно сверять при ревью релизов, а шаг 7 подготовки сверяет пререндер с витриной.
+**Политика RLS.** Владелец таблицы — `neondb_owner` (им подключаются приложение и задачи), у него и `neon_service` есть `BYPASSRLS`, других ролей с входом нет, политик в базе нет. Две политики: разрешающая для всех ролей и всех команд и ограничивающая (`RESTRICTIVE`) только для чтения ролью `hairshop_build_ro`. Поэтому включение RLS не меняет доступ действующих ролей и любой будущей роли без `BYPASSRLS`, например новой роли приложения. Ограничение привязано к роли, а не к имени в выражении: оно действует и для ролей, которым позже выдадут членство в `hairshop_build_ro`. Политики проверены на одноразовой PostgreSQL 17: владелец и другая роль без `BYPASSRLS` читают все строки, вставляют, меняют и удаляют их; роль сборки и роль, входящая в неё, видят только разрешённые ключи; запрос к ключам подписчиков возвращает 0; запись ролью сборки отклонена. Prisma Migrate не управляет RLS: изменение живёт вне миграций и записано здесь. Если код сборки начнёт читать новый ключ, роль получит пустой результат без ошибки. Поэтому список ключей нужно сверять при ревью релизов, а шаг 7 подготовки сверяет пререндер с витриной.
 
 **Окончательный SQL.** Neon принимает только пароль в открытом виде, а `\password` в psql передаёт хеш, поэтому не подходит. Роль создаётся без входа со временным паролем, настоящий пароль генерирует консоль Neon. Выполнять в production-ветке, база `neondb`, под `neondb_owner` (SQL Editor Neon или `psql`). Временный пароль — любой, не короче 12 символов, разных типов. Он перестаёт действовать на шаге 2.
 
@@ -222,11 +224,12 @@ GRANT USAGE ON SCHEMA public TO hairshop_build_ro;
 GRANT SELECT ON TABLE public."Banner", public."BlogPost", public."Product" TO hairshop_build_ro;
 GRANT SELECT (id, "platformRole") ON TABLE public."User" TO hairshop_build_ro;
 GRANT SELECT (items) ON TABLE public."Order" TO hairshop_build_ro;
+CREATE POLICY hairshop_kv_all_roles ON public."KeyValueSetting"
+  FOR ALL TO PUBLIC USING (true);
 CREATE POLICY hairshop_build_ro_storefront_keys ON public."KeyValueSetting"
-  FOR ALL TO PUBLIC
-  USING (current_user <> 'hairshop_build_ro' OR key IN ('brands-config', 'categories-config', 'locale-config', 'site-content',
-                 'product-overrides', 'banner-groups', 'banner-group-assignments',
-                 'bonusProgram'));
+  AS RESTRICTIVE FOR SELECT TO hairshop_build_ro
+  USING (key IN ('brands-config', 'categories-config', 'locale-config', 'site-content',
+                 'product-overrides', 'banner-groups', 'banner-group-assignments', 'bonusProgram'));
 ALTER TABLE public."KeyValueSetting" ENABLE ROW LEVEL SECURITY;
 GRANT SELECT ON TABLE public."KeyValueSetting" TO hairshop_build_ro;
 ```
@@ -244,11 +247,12 @@ SELECT table_name, privilege_type FROM information_schema.role_table_grants WHER
 SELECT table_name, column_name FROM information_schema.column_privileges WHERE grantee = 'hairshop_build_ro';
 SELECT count(*) FROM pg_auth_members WHERE member = 'hairshop_build_ro'::regrole;  -- 0
 SELECT relrowsecurity FROM pg_class WHERE oid = 'public."KeyValueSetting"'::regclass;  -- t
+SELECT policyname, permissive, roles, cmd FROM pg_policies WHERE tablename = 'KeyValueSetting';  -- 2 строки
 ```
 
 Затем агент один раз подключается ролью через сборочный env и проверяет: `SHOW transaction_read_only` = `on`, `SELECT count(*) FROM "KeyValueSetting"` ≤ 8, `SELECT email FROM "User" LIMIT 1` отклонён. Перед каждой сборкой сверить `SHOW max_connections` и число активных сессий: свободно больше 25.
 
-**Отмена:** `ALTER TABLE public."KeyValueSetting" DISABLE ROW LEVEL SECURITY; DROP POLICY hairshop_build_ro_storefront_keys ON public."KeyValueSetting"; DROP OWNED BY hairshop_build_ro; DROP ROLE hairshop_build_ro;`
+**Отмена:** `ALTER TABLE public."KeyValueSetting" DISABLE ROW LEVEL SECURITY; DROP POLICY hairshop_build_ro_storefront_keys ON public."KeyValueSetting"; DROP POLICY hairshop_kv_all_roles ON public."KeyValueSetting"; DROP OWNED BY hairshop_build_ro; DROP ROLE hairshop_build_ro;`
 
 ### Проверка Plesk только на чтение
 
@@ -324,7 +328,7 @@ SELECT relrowsecurity FROM pg_class WHERE oid = 'public."KeyValueSetting"'::regc
 Выполняется сразу при NO-GO на шаге 11 или при отказе после него, без сборки, ориентир 2–3 минуты.
 
 1. Оставить или восстановить `<DEP>/pending.json`: задачи по-прежнему откладываются.
-2. `cp -p <FC>/server.js.orig <APP>/server.js.rollback && mv -T <APP>/server.js.rollback <APP>/server.js`. Вернуть файлы из `<FC>/public` в Document Root (`mv`), сверить `sha256sum -c`.
+2. `cp -p <FC>/server.js.orig <APP>/server.js.rollback && mv -T <APP>/server.js.rollback <APP>/server.js`. Если файлы `public/` уже перенесены, вернуть их из `<FC>/public` в Document Root (`mv`), сверить `sha256sum -c`.
 3. Обновить `<APP>/tmp/restart.txt`. **Проверка:** `/api/health` 200 без заголовков релиза, `/lv` 200, исходный JS-чанк с верным хешем, `/hero.jpg` снова от nginx, `git -C <APP> rev-parse HEAD` = `legacy.sha`.
 4. Восстановить обёртки из `<FC>` и crontab: `crontab <FC>/crontab.orig`, затем `crontab -l | diff - <FC>/crontab.orig` пусто. Удалить `pending.json`. Сверить следующий штатный проход задач по старым командам.
 5. `<DEP>` с релизом и статикой оставить для разбора. Сообщить владельцу этап, ID, SHA и причину.

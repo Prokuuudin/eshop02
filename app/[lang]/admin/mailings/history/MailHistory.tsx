@@ -105,11 +105,12 @@ function title(row: Row): string {
     return row.subject && row.subject !== name ? `${name} · ${row.subject}` : name;
 }
 
-/** The main result: delivered always, the other outcomes only when there are any. */
+/** The main result: accepted by SMTP unless only account notices went out, the other outcomes only when there are any. */
 function outcomeText(groups: Group[], l: Translate): string {
     const outcome = historyOutcome(groups);
     return [
-        `${l('Доставлено', 'Delivered', 'Piegādāts')}: ${outcome.delivered}`,
+        outcome.accepted || !outcome.posted ? `${l('Принято SMTP', 'Accepted by SMTP', 'Pieņēma SMTP')}: ${outcome.accepted}` : '',
+        outcome.posted ? `${l('В кабинет', 'To accounts', 'Uz kontiem')}: ${outcome.posted}` : '',
         outcome.failed ? `${l('Ошибки', 'Failed', 'Kļūdas')}: ${outcome.failed}` : '',
         outcome.unknown ? `${l('Результат неизвестен', 'Outcome unknown', 'Iznākums nav zināms')}: ${outcome.unknown}` : '',
         outcome.waiting ? `${l('Ожидают', 'Waiting', 'Gaida')}: ${outcome.waiting}` : '',

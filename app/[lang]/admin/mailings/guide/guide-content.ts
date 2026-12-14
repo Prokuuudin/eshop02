@@ -198,9 +198,9 @@ export const guideSections = [
         "history",
         [
             [
-                "Откройте «История». В списке у каждой рассылки видно, сколько доставлено, сколько ошибок и неизвестных результатов. «Открыть» показывает сохранённое письмо, а «Подробнее» — технические детали: разбивку по каналам, причинам и получателям. Для старых отправок есть архив с доступными счётчиками.",
-                "Open History. Each mailing in the list shows how many were delivered, failed or have an unknown outcome. Open shows the saved letter; More details shows the technical breakdown by channel, reason and recipient. For older sends, the archive shows the counts that are available.",
-                "Atveriet «Vēsture». Sarakstā katrai izsūtnei redzams, cik piegādāts, cik kļūdu un nezināmu iznākumu. «Atvērt» parāda saglabāto vēstuli, bet «Sīkāk» — tehnisko sadalījumu pa kanāliem, iemesliem un saņēmējiem. Vecākām izsūtnēm arhīvā ir pieejamie skaitītāji."
+                "Откройте «История». В списке у каждой рассылки видно, сколько писем принято SMTP-сервером (это ещё не подтверждение доставки), сколько ошибок и неизвестных результатов. «Открыть» показывает сохранённое письмо, а «Подробнее» — технические детали: разбивку по каналам, причинам и получателям. Для старых отправок есть архив с доступными счётчиками.",
+                "Open History. Each mailing in the list shows how many emails were accepted by the SMTP server (not yet a confirmed delivery), failed or have an unknown outcome. Open shows the saved letter; More details shows the technical breakdown by channel, reason and recipient. For older sends, the archive shows the counts that are available.",
+                "Atveriet «Vēsture». Sarakstā katrai izsūtnei redzams, cik vēstuļu pieņēma SMTP serveris (tas vēl nav piegādes apstiprinājums), cik kļūdu un nezināmu iznākumu. «Atvērt» parāda saglabāto vēstuli, bet «Sīkāk» — tehnisko sadalījumu pa kanāliem, iemesliem un saņēmējiem. Vecākām izsūtnēm arhīvā ir pieejamie skaitītāji."
             ],
             [
                 "При успехе «Принято почтовой службой» означает, что письма приняты для доставки. Получение и прочтение остаются неизвестными. «Размещено в личном кабинете» означает, что карточка появилась в аккаунте.",

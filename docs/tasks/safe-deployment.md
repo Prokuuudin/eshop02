@@ -4,9 +4,9 @@
 
 - **14.12.2026 · этап 4 — подготовка первого перехода.** Ветка `feat/safe-deployment`, [черновой PR #152](https://github.com/Prokuuudin/eshop02/pull/152) готов к финальному ревью. Приняты этапы 2 (переключение, откат, блокировки) и 3 (сборка вне production, доставка по SSH, импорт). [Этап 4](#этап-4-сборочный-стенд-роль-и-plesk-14122026): Docker-стенд Ubuntu 24.04 + Node.js 24.24.0, перечень прав read-only роли сборки, ограничение prerender workers, отрицательный тест пароля, проверка Plesk.
 - **Решения владельца 14.12.2026:** сборка только вне production на Docker Desktop. Отдельная read-only роль production Neon. Стенд staging Plesk на той же машине для сборки не используется.
-- **Ждут владельца:** согласование SQL роли и её создание, лимит диска тарифа Plesk (нужен вход в панель), ревью и merge PR #152, окно и отдельные согласования изменений production. [Предусловия](#предусловия)
-- **Дефект production вне задачи:** изображения `public/mailings-guide` отдаются с 403 из-за mode `0600`. [Подробности](#проверка-plesk-только-на-чтение)
-- Production на `f307a1f4` (по SSH 14.12.2026). Production, production-БД, Plesk, DNS, cron и env в рамках задачи не менялись. Сборки шли на синтетических локальных БД. Ошибка `migrate deploy` на пустой БД вынесена в [#156](https://github.com/Prokuuudin/eshop02/issues/156).
+- **Этап 5 (14.12.2026):** исправлен дефект 403 у 18 изображений `public/mailings-guide` (`chmod 0644` по разрешению владельца, все 18 отдают 200 с верным хешем). Проверки production-БД перед созданием роли нашли персональные данные в других ключах `KeyValueSetting`, поэтому [окончательный SQL](#read-only-роль-сборки) ограничивает роль политикой RLS. Добавлены [цель, время и критерии возврата](#цель-время-и-длительность) первого перехода.
+- **Ждут владельца:** выполнение SQL роли и генерация пароля в консоли Neon, вход в Plesk для проверки лимита диска тарифа, ревью (независимое Claude и ChatGPT в GitHub) и merge PR #152, окно и отдельные согласования изменений production. [Предусловия](#предусловия)
+- Production на `f307a1f4` (по SSH 14.12.2026). Кроме разрешённого `chmod` 18 изображений, production, production-БД, Plesk, DNS, cron и env в рамках задачи не менялись. Сборки шли на синтетических локальных БД. Ошибка `migrate deploy` на пустой БД вынесена в [#156](https://github.com/Prokuuudin/eshop02/issues/156).
 - **Первый production-переход: NO-GO** до выполнения [предусловий](#предусловия). Последовательность, критерии GO/NO-GO и возврат — [«Первый production-переход»](#первый-production-переход).
 
 ## Решение
@@ -197,33 +197,56 @@ bash "$OPERATOR_DIR/release.sh" "$APP_ROOT" import-artifact "$PRIVATE_INBOX/$ARC
 
 ### Read-only роль сборки
 
-Выполняет владелец проекта Neon в production-ветке и базе приложения через `psql` под владельцем БД. Роль создаётся SQL-командой: роли из консоли Neon получают `neon_superuser`. Пароль вводится через `\password` и не попадает в историю, журналы и репозиторий. Действующие роли, схема, права `PUBLIC` и подключения не меняются.
+Модель роли и лимит 25 соединений согласованы владельцем 14.12.2026. Перед созданием прошли три проверки production-БД. Соединение было под ролью приложения в транзакции `read_only`, конфиденциальные значения не выводились.
+
+| Проверка | Результат | Решение |
+| --- | --- | --- |
+| Секреты в `KeyValueSetting` | Ключи, которые читает сборка, не содержат полей с именами паролей, токенов и ключей, непрозрачных строк от 32 символов, известных префиксов ключей и URL с паролем. В `brands-config` есть контактные email дистрибьюторов (30) и производителей (99), они нужны витрине. **Остальные ключи таблицы содержат персональные и служебные данные**: подписчики и отказы от рассылок с email в имени ключа, записи объединения аккаунтов, состояние и конфликты синхронизации клиентов GrinS, отозванные карты, данные импорта GrinS. | SELECT на всю таблицу не выдавать. Ограничить строки политикой RLS только для роли сборки (ниже). |
+| Персональные данные в `Order.items` | 8 705 заказов, `items` — всегда массив объектов. Поля: `id`, `title`, `price`, `quantity`, `sku`, `brand`, `category`, `image`, `lineKey`, `rating`, `stock`. Строк, похожих на email, нет, вложенных объектов нет. 556 совпадений с шаблоном телефона — числовые артикулы в `sku`. | Персональных данных нет, право `SELECT (items)` остаётся. |
+| Права `PUBLIC` | Грантов `PUBLIC` на таблицы, представления, столбцы и последовательности в несистемных схемах нет. Схема `public`: только `USAGE`, без `CREATE`. База: `CONNECT` и `TEMPORARY` (по умолчанию). 38 функций `pg_trgm` доступны `PUBLIC`, функций `SECURITY DEFINER` нет. Default privileges выдают новые таблицы только `neon_superuser`, в который роль из SQL не входит. Больших объектов нет, расширения — `pg_trgm` и `plpgsql`. | Избыточных прав чтения нет. Через `TEMPORARY` роль может создать временную таблицу в своей сессии, если сама отключит read-only. Отозвать это только у неё нельзя: `REVOKE ... FROM PUBLIC` меняет умолчание для всех ролей, поэтому оставлено как принятый риск в пределах `statement_timeout`. |
+
+**Политика RLS.** Владелец таблицы — `neondb_owner` (им подключаются приложение и задачи), у него и `neon_service` есть `BYPASSRLS`, других ролей с входом нет, политик в базе нет. Включение RLS с единственной политикой для `hairshop_build_ro` не меняет доступ действующих ролей. Политика проверена на одноразовой PostgreSQL 17: владелец видит все строки, роль сборки — только разрешённые ключи, прямой запрос к ключам подписчиков возвращает 0. Prisma Migrate не управляет RLS: изменение живёт вне миграций и записано здесь. Если код сборки начнёт читать новый ключ, роль получит пустой результат без ошибки. Поэтому список ключей нужно сверять при ревью релизов, а шаг 7 подготовки сверяет пререндер с витриной.
+
+**Окончательный SQL.** Neon принимает только пароль в открытом виде, а `\password` в psql передаёт хеш, поэтому не подходит. Роль создаётся без входа со временным паролем, настоящий пароль генерирует консоль Neon. Выполнять в production-ветке, база `neondb`, под `neondb_owner` (SQL Editor Neon или `psql`). Временный пароль — любой, не короче 12 символов, разных типов. Он перестаёт действовать на шаге 2.
 
 ```sql
-CREATE ROLE hairshop_build_ro LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT
-  NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 25;
-\password hairshop_build_ro
+CREATE ROLE hairshop_build_ro NOLOGIN PASSWORD '<ВРЕМЕННЫЙ_ПАРОЛЬ>'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
+  CONNECTION LIMIT 25;
 ALTER ROLE hairshop_build_ro SET default_transaction_read_only = on;
 ALTER ROLE hairshop_build_ro SET statement_timeout = '60s';
 ALTER ROLE hairshop_build_ro SET idle_in_transaction_session_timeout = '60s';
-SELECT format('GRANT CONNECT ON DATABASE %I TO hairshop_build_ro', current_database()) \gexec
+GRANT CONNECT ON DATABASE neondb TO hairshop_build_ro;
 GRANT USAGE ON SCHEMA public TO hairshop_build_ro;
-GRANT SELECT ON TABLE public."KeyValueSetting", public."Banner", public."BlogPost", public."Product"
-  TO hairshop_build_ro;
+GRANT SELECT ON TABLE public."Banner", public."BlogPost", public."Product" TO hairshop_build_ro;
 GRANT SELECT (id, "platformRole") ON TABLE public."User" TO hairshop_build_ro;
 GRANT SELECT (items) ON TABLE public."Order" TO hairshop_build_ro;
+CREATE POLICY hairshop_build_ro_storefront_keys ON public."KeyValueSetting"
+  FOR SELECT TO hairshop_build_ro
+  USING (key IN ('brands-config', 'categories-config', 'locale-config', 'site-content',
+                 'product-overrides', 'banner-groups', 'banner-group-assignments', 'bonusProgram'));
+ALTER TABLE public."KeyValueSetting" ENABLE ROW LEVEL SECURITY;
+GRANT SELECT ON TABLE public."KeyValueSetting" TO hairshop_build_ro;
 ```
 
-| Объект | Право | Зачем при сборке |
-| --- | --- | --- |
-| `KeyValueSetting` | SELECT, все столбцы | Конфигурация витрины: `site-content`, `locale-config`, `brands-config`, `categories-config`, `product-overrides`, баннерные группы, `bonusProgram`. Права по ключам потребовали бы RLS на production-таблице, поэтому выдана вся таблица. В ней есть служебные настройки GrinS, промо и шаблоны писем, учётных данных в коде не найдено. |
-| `Banner`, `BlogPost`, `Product` | SELECT, все столбцы | Баннеры, блог (`generateStaticParams`), списки и фильтры каталога. Prisma читает строки целиком, включая цены. |
-| `User` | SELECT `id`, `platformRole` | Проверка наличия администратора. Email, хеши паролей и прочие столбцы недоступны. |
-| `Order` | SELECT `items` | Хиты продаж: суммирование позиций заказов. Клиенты, адреса и суммы заказов недоступны. |
+**Ввод пароля владельцем.**
 
-Лимит 25 — пик сборки 20 плюс запас. Перед каждой сборкой сверить, что свободных соединений production-compute больше лимита роли: `SHOW max_connections` и текущее число сессий. Проверка после создания: `\du hairshop_build_ro`, `information_schema.role_table_grants` и `column_privileges` по роли, затем `SHOW transaction_read_only` = `on` и отказ `SELECT email FROM "User"` под этой ролью. Удаление: `DROP OWNED BY hairshop_build_ro; DROP ROLE hairshop_build_ro;`.
+1. Выполнить SQL выше одним блоком. Право на `KeyValueSetting` выдаётся последним, после политики и включения RLS. Роль до шага 3 без входа. Если блок прервался, вход не включать, исправить и повторить с места остановки.
+2. Консоль Neon → проект → ветка production → Roles → `hairshop_build_ro` → Reset password. Сгенерированный пароль сразу сохранить в менеджер паролей и в приватный сборочный env на машине оператора, вне репозитория. В чат, заметки и репозиторий не копировать.
+3. В SQL Editor: `ALTER ROLE hairshop_build_ro LOGIN;`
+4. Проверка без вывода секретов:
 
-Если новая версия кода начнёт читать при сборке другую таблицу, сборка остановится на `permission denied`. Новое право выдаётся отдельным согласованием. Загрузчики с запасным значением могут скрыть отказ, поэтому перед активацией приёмка сверяет пререндер с живой витриной (шаг 7 ниже).
+```sql
+SELECT rolcanlogin, rolconnlimit, rolbypassrls, rolsuper, rolinherit FROM pg_roles WHERE rolname = 'hairshop_build_ro';
+SELECT table_name, privilege_type FROM information_schema.role_table_grants WHERE grantee = 'hairshop_build_ro';
+SELECT table_name, column_name FROM information_schema.column_privileges WHERE grantee = 'hairshop_build_ro';
+SELECT count(*) FROM pg_auth_members WHERE member = 'hairshop_build_ro'::regrole;  -- 0
+SELECT relrowsecurity FROM pg_class WHERE oid = 'public."KeyValueSetting"'::regclass;  -- t
+```
+
+Затем агент один раз подключается ролью через сборочный env и проверяет: `SHOW transaction_read_only` = `on`, `SELECT count(*) FROM "KeyValueSetting"` ≤ 8, `SELECT email FROM "User" LIMIT 1` отклонён. Перед каждой сборкой сверить `SHOW max_connections` и число активных сессий: свободно больше 25.
+
+**Отмена:** `ALTER TABLE public."KeyValueSetting" DISABLE ROW LEVEL SECURITY; DROP POLICY hairshop_build_ro_storefront_keys ON public."KeyValueSetting"; DROP OWNED BY hairshop_build_ro; DROP ROLE hairshop_build_ro;`
 
 ### Проверка Plesk только на чтение
 
@@ -231,7 +254,7 @@ GRANT SELECT (items) ON TABLE public."Order" TO hairshop_build_ro;
 | --- | --- | --- |
 | Прямая выдача `public/` | По HTTPS существующие `.jpg`, `.png`, `.svg`, `.gif` отдаёт nginx (`X-Powered-By: PleskLin`, без Passenger). Отсутствующий `.jpg` уходит в Next (200 `text/html`). Файл с mode `0600` nginx отдаёт как **403**, без передачи в Next. В `public/` только эти пять расширений. `robots.txt` и `favicon.ico` — маршруты Next. | Пока релизный файл лежит в Document Root, обслуживаются его байты из старого checkout. Если файла нет, запрос получает Next из `current`. Первый переход переносит файлы `public/` действующего checkout в приватную копию, тогда весь `public/` обслуживает Next. Настройки Plesk не меняются. |
 | Права публичных файлов | Домашний каталог `0710` с группой `psaserv` (nginx/Apache только проходят), приложение и `public/` `0755`, `.env.local` `0600`, приватные рабочие каталоги `0700`. Next читает файлы релиза от пользователя подписки, поэтому `0600` в релизе подходит. | Ослаблять права не нужно: каталоги `<APP_ROOT>-deploy` и релизы остаются `0700`. Document Root и его родитель остаются как есть. |
-| **Дефект production** | 18 изображений `public/mailings-guide/{lv,ru,en}/*.jpg` из релиза рассылок имеют mode `0600` и отдаются с 403 (проверено GET `/mailings-guide/lv/test.jpg`). Причина — checkout при `umask 077`. Остальные 185 файлов `0644`. | В регламент деплоя на месте добавлен `umask 022` перед checkout. Исправление на production — `chmod 0644` этих файлов отдельным согласованием. После первого перехода эти файлы обслуживает Next. |
+| Дефект production (исправлен) | 18 изображений `public/mailings-guide/{lv,ru,en}/*.jpg` из релиза рассылок имели mode `0600` и отдавались с 403. Причина — checkout при `umask 077`. 14.12.2026 по разрешению владельца выполнен `chmod 0644` ровно для этих 18 файлов (три `drafts.jpg` уже были `0644`). Все 18 по HTTPS: 200, `image/jpeg`, SHA-256 совпал с файлом на сервере. Деплоя и перезапуска не было. | В регламент деплоя на месте добавлен `umask 022` перед checkout. |
 | Квота подписки | Команды `quota` нет. Корневая ext4 смонтирована без `usrquota`/`grpquota`, квоты ФС не применяются. Диск 79 ГиБ, свободно 59 ГиБ, inode заняты на 7%. Подписка занимает 6,3 ГиБ. Лимит тарифного плана Plesk на чтение недоступен: сессия панели закончилась, нужен вход владельца. | Бюджет первого перехода: архив 0,33 ГиБ и релиз 1,4 ГиБ. Позже — до трёх релизов (4,2 ГиБ) и 3,4 ГиБ исходного checkout на время окна возврата. Лимит плана в панели сверить до окна. |
 | Входящий каталог | Пользователь подписки может создавать каталоги рядом с корнем приложения. Там уже есть приватные `0700` каталоги операций. | `<APP_ROOT>-deploy/incoming` с mode `0700` создаётся на шаге 2 подготовки. Это вне Document Root, читать его может только пользователь подписки. |
 
@@ -243,12 +266,31 @@ GRANT SELECT (items) ON TABLE public."Order" TO hairshop_build_ro;
 
 | # | Условие | Кто |
 | --- | --- | --- |
-| P1 | PR #152 смержен по отдельному разрешению. Целевой SHA — merge-коммит `main` с зелёным CI, без миграций и env. | владелец |
-| P2 | Роль `hairshop_build_ro` создана по SQL выше, проверки роли пройдены. | владелец |
+| P1 | Независимое ревью Claude и ревью ChatGPT в GitHub закрыты, PR #152 смержен по отдельному разрешению. Целевой SHA — merge-коммит `main` с зелёным CI. | владелец |
+| P2 | Роль `hairshop_build_ro` создана по окончательному SQL с RLS, пароль сгенерирован консолью Neon, проверки роли пройдены. | владелец, проверка — агент |
 | P3 | Приватный сборочный env на машине оператора: роль P2 и все `NEXT_PUBLIC_*` production, имена сверены с production env. | агент + владелец |
 | P4 | Лимит дискового пространства тарифного плана сверен в Plesk, запас ≥ 5 ГиБ. | владелец (вход в панель) |
 | P5 | Окно согласовано: нет плановых рассылок в течение ±30 минут, не 20:30 по Риге (clients), вне `:20` (stocks). | владелец |
 | P6 | Отдельное согласование каждого изменения production в окне: создание `<DEP>`, правка обёрток и строки рассылок в crontab, перенос файлов Document Root, подмена `server.js`, перезапуск. | владелец |
+
+### Цель, время и длительность
+
+- **Целевой релиз** — merge-коммит PR #152 в `main`. На 14.12.2026 `main` совпадает с production `f307a1f4`, PR сливается без конфликтов. Отличия от production в рантайме: `server.js` добавляет к `/api/health` заголовки `X-Release-Id`, `X-Release-Sha` и `Cache-Control: no-store`, `next.config.js` меняет `generateBuildId` и `experimental.cpus` только при заданных переменных сборки. Остальное — скрипты деплоя и документация. Миграций, зависимостей и env нет. Если до merge в `main` попадут другие изменения, целевой SHA и этот разбор обновить.
+- **Возврат** — исходный checkout `f307a1f4` с его `.next` и `node_modules`, без пересборки.
+- **Время** — будний день, 21:35 по Риге: после clients (20:30, лимит 30 минут) и между запусками stocks (21:20 и 22:20). В админке убедиться, что до 22:35 нет запланированных рассылок.
+- **Длительность.** Подготовка, шаги 1–8 — заранее, до 60 минут: сборка 5–10 минут, передача 330 МиБ зависит от канала, импорт меньше минуты. Окно, шаги 9–11 — около 30 минут: ограда и ожидание задач до 15 минут (обычно 1–2), переключение 1 минута, автоматическая проверка до 5 минут, браузерная приёмка около 10 минут. Шаг 12 — наблюдение до прохода stocks в 22:20. В календаре резерв 60 минут. Возврат — 2–3 минуты.
+
+### Критерии возврата
+
+Возврат первого перехода выполняется сразу при любом из условий:
+
+1. Хотя бы один пункт шага 11 не прошёл за 5 минут от T0.
+2. После T0 на витрине или в API появились 5xx либо `/_next/static` вернул 404 или HTML.
+3. Не работает вход в админку, корзина или карточка товара.
+4. В журнале Passenger ошибка старта или загрузки релиза.
+5. В окне наблюдения задача, запущенная через `release.sh job`, завершилась ошибкой загрузки кода или окружения. Код 75 при ограде — не ошибка.
+
+После шага 12 и успешных проходов задач релизы переключаются штатно: `activate` с автооткатом.
 
 ### Подготовка (до окна, трафик не затрагивает)
 

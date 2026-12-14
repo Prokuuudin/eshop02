@@ -131,7 +131,7 @@ Ubuntu 24.04 (зафиксированный digest) и Node.js той же ве
 **Сборочный env** — приватный файл вне репозитория: `DATABASE_URL` роли `hairshop_build_ro`
 (прямой endpoint без `-pooler`, `options=-c%20default_transaction_read_only%3Don`) и все
 `NEXT_PUBLIC_*` с теми же значениями, что в production env. Других секретов в нём нет. Роль
-читает только таблицы и столбцы, нужные prerender (перечень и SQL — в
+читает только таблицы, столбцы и ключи `KeyValueSetting` (RLS), нужные prerender (перечень и SQL — в
 [рабочем документе](./tasks/safe-deployment.md#read-only-роль-сборки)).
 
 1.  Целевой SHA — merge-коммит в `main` с зелёным CI, rollback = активный релиз

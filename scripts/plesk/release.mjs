@@ -360,6 +360,8 @@ async function activate(paths, command, site, requested, healthSeconds) {
       console.error(`Rollback target not verified; current is ${activeRelease(paths).id}`)
       return
     }
+    // From here recover must return to the healthy release, not retry the target.
+    if (command === 'rollback') atomicFile(paths.pending, JSON.stringify({ previous: previous.id, next: next.id, mode: 'activate' }))
     await restore(paths, url, previous, deadlineMs)
   }
 }

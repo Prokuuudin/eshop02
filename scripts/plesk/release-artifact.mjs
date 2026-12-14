@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/explicit-module-boundary-types -- The release CLI runs directly as JavaScript. */
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -51,15 +52,16 @@ function tar(args, options = {}) {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'inherit'],
+    env: { PATH: process.env.PATH, LANG: 'C.UTF-8' },
     ...options,
   })
   if (result.status !== 0) throw new Error(`tar failed (${result.signal ?? result.status ?? result.error?.code})`)
   return result.stdout
 }
 
-async function digest(file) {
+async function digest(file, options) {
   const hash = createHash('sha256')
-  for await (const chunk of fs.createReadStream(file)) hash.update(chunk)
+  for await (const chunk of fs.createReadStream(file, options)) hash.update(chunk)
   return hash.digest('hex')
 }
 
@@ -84,8 +86,8 @@ export async function packArtifact(dir, archive, manifest) {
   }
 }
 
-function validateNames(archive) {
-  const names = tar(['-tzf', archive, '--quoting-style=escape']).trimEnd().split('\n')
+function validateNames(archive, options) {
+  const names = tar(['-tzf', archive, '--quoting-style=escape'], options).trimEnd().split('\n')
   for (const entry of names) {
     const file = entry.replace(/\/$/, '')
     if (file.includes('\\') || file.split('/').some(part => !part || part === '.' || part === '..') ||
@@ -118,13 +120,23 @@ export async function unpackArtifact(dir, archive, sha, expectedDigest) {
   if (!/^[a-f0-9]{40}$/.test(sha) || !/^[a-f0-9]{64}$/.test(expectedDigest)) {
     throw new Error('Import requires a full commit SHA and trusted archive SHA-256')
   }
-  const stat = fs.lstatSync(archive)
-  if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077)) {
-    throw new Error('Incoming archive must be a private regular file owned by the subscription user')
+  const fd = fs.openSync(archive, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+  try {
+    const stat = fs.fstatSync(fd)
+    if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o277)) {
+      throw new Error('Incoming archive must be a private read-only file owned by the subscription user')
+    }
+    if (await digest(archive, { fd, autoClose: false, start: 0 }) !== expectedDigest) {
+      throw new Error('Archive SHA-256 mismatch')
+    }
+    // Both tar passes use the same verified inode even if the inbox path is replaced.
+    const options = { stdio: ['ignore', 'pipe', 'inherit', fd] }
+    const verifiedArchive = '/proc/self/fd/3'
+    validateNames(verifiedArchive, options)
+    tar(['-xzf', verifiedArchive, '-C', dir, '--no-same-owner', '--no-same-permissions', '--keep-old-files'], options)
+  } finally {
+    fs.closeSync(fd)
   }
-  if (await digest(archive) !== expectedDigest) throw new Error('Archive SHA-256 mismatch')
-  validateNames(archive)
-  tar(['-xzf', archive, '-C', dir, '--no-same-owner', '--no-same-permissions', '--keep-old-files'])
   validateExtracted(dir)
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, '.artifact.json'), 'utf8'))
   if (manifest.format !== 1 || manifest.sha !== sha || !validReleaseId(manifest.id) ||

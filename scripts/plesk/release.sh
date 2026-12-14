@@ -35,7 +35,11 @@ case "$command" in
     cd "$release_dir"
     exec npm run "$npm_script"
     ;;
-  build|build-artifact|import-artifact|import-legacy-static|activate|recover)
+  check)
+    # Read-only: verifies the serving release over HTTPS, takes no locks.
+    exec node "$scripts/release.mjs" "$app" check "$@"
+    ;;
+  build|build-artifact|import-artifact|import-legacy-static|activate|rollback|recover)
     exec 7>"$home/deploy.lock"
     flock -n 7
     if [[ "$command" == build || "$command" == build-artifact ]]; then

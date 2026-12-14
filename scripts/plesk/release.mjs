@@ -276,16 +276,35 @@ async function verify(site, target, previous, deadlineMs) {
   throw new Error(`Release verification timed out: ${lastError?.message ?? 'too few successful samples'}`)
 }
 
-async function activate(paths, command, site, requested, healthSeconds) {
+function siteUrl(site) {
   const url = new URL(site)
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === '127.0.0.1')) {
     throw new Error('Use public HTTPS or an isolated loopback rehearsal')
   }
-  const seconds = command === 'recover' ? requested : healthSeconds
+  return url
+}
+
+function deadline(seconds) {
   const deadlineMs = Number(seconds ?? '45') * 1000
   if (!Number.isInteger(deadlineMs) || deadlineMs < 2000 || deadlineMs > 120000) {
     throw new Error('Health deadline must be between 2 and 120 seconds')
   }
+  return deadlineMs
+}
+
+// Read-only verification of the serving release, e.g. after the first cutover.
+// Legacy static files imported before the first switch serve as the second version.
+async function check(paths, site, seconds) {
+  const target = activeRelease(paths)
+  const legacy = path.join(paths.home, 'legacy-static.json')
+  const other = fs.existsSync(legacy) ? { inventory: JSON.parse(fs.readFileSync(legacy, 'utf8')) } : target
+  await verify(siteUrl(site), target, other, deadline(seconds))
+  console.log(`VERIFIED ${target.id}`)
+}
+
+async function activate(paths, command, site, requested, healthSeconds) {
+  const url = siteUrl(site)
+  const deadlineMs = deadline(command === 'recover' ? requested : healthSeconds)
   const pending = fs.existsSync(paths.pending)
   if (command === 'recover') {
     if (!pending) throw new Error('No interrupted release to recover')
@@ -302,7 +321,8 @@ async function activate(paths, command, site, requested, healthSeconds) {
   const previous = activeRelease(paths)
   const next = release(paths, requested)
   if (previous.id === next.id) throw new Error('Target is already active')
-  await verify(url, previous, previous, deadlineMs)
+  // A rollback must not depend on the health of the release it replaces.
+  if (command !== 'rollback') await verify(url, previous, previous, deadlineMs)
   atomicFile(paths.pending, JSON.stringify({ previous: previous.id, next: next.id }))
   const start = performance.now()
   try {
@@ -336,7 +356,8 @@ try {
   else if (command === 'build-artifact' && args.length === 4) await build(paths, ...args)
   else if (command === 'import-artifact' && args.length === 3) await importArtifact(paths, ...args)
   else if (command === 'import-legacy-static') importLegacyStatic(paths)
-  else if (command === 'activate' || command === 'recover') await activate(paths, command, ...args)
+  else if (['activate', 'rollback', 'recover'].includes(command)) await activate(paths, command, ...args)
+  else if (command === 'check') await check(paths, ...args)
   else throw new Error('Unknown deployment command')
 } catch (error) {
   console.error(error.message)

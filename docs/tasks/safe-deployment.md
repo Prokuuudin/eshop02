@@ -6,6 +6,7 @@
 - **Решения владельца 14.12.2026:** сборка только вне production на Docker Desktop. Отдельная read-only роль production Neon. Стенд staging Plesk на той же машине для сборки не используется.
 - **Этап 5 (14.12.2026):** исправлен дефект 403 у 18 изображений `public/mailings-guide` (`chmod 0644` по разрешению владельца, все 18 отдают 200 с верным хешем). Проверки production-БД перед созданием роли нашли персональные данные в других ключах `KeyValueSetting`, поэтому [окончательный SQL](#read-only-роль-сборки) ограничивает роль политикой RLS. Добавлены [цель, время и критерии возврата](#цель-время-и-длительность) первого перехода.
 - **Независимое ревью Claude (14.12.2026, отдельный агент без контекста задачи):** блокирующих замечаний нет. Четыре существенных исправлены: `release.sh rollback` переключает на предыдущий релиз без проверки исправности текущего; `release.sh check` проверяет обслуживающий релиз только на чтение и используется на шаге 11; файлы `data/` проверяются перед окном и описаны в [§2a регламента](../deploy-plesk.md#2a-сборка-вне-production-и-переключение-релиза); время активации исключает stocks и импорт клиентов, отложенный импорт запускается вручную. Из необязательных приняты: перенос файлов `public/` после перезапуска, единый путь `<DEP>/bin/release.sh`, политика RLS для всех ролей с исключением только роли сборки, перечень принятых рисков роли. Остальные необязательные (без `DATABASE_URL` в `npm ci`, проверка пароля вне `.next`, проверка SHA в истории `main`, `fsync`, раздельные таймауты запросов) — кандидаты на отдельные задачи. Повторное ревью исправлений нашло одно существенное: прерванный или неудачный `rollback` при `recover` возвращал заведомо сломанный релиз. Исправлено: журнал хранит режим, `recover` доводит `rollback` до цели, `rollback` разрешён при незавершённом журнале и не требует статики заменяемого релиза. Третий проход нашёл обратный случай: неудачный `rollback` с исправного релиза оставлял сайт на сломанной цели. Исправлено: при неудаче `rollback` возвращает заменяемый релиз, если тот прошёл предварительную проверку, и может подтвердить релиз, на котором остановился прерванный переход. Попутно: `check` берёт исходную статику только при ограде первого перехода, отказ по блокировке задач пишет причину, RLS — пара политик с привязкой к роли.
+- **Ревью SQL роли ChatGPT (14.12.2026):** модель RLS согласована. Добавлены `WITH CHECK (true)` в разрешающую политику, одна транзакция на создание и на отмену, закрытие входа и сессий перед отменой. `FORCE ROW LEVEL SECURITY` не включается. Функций `SECURITY DEFINER` в базе нет. Лимит диска подписки Plesk — Unlimited (P4 выполнено).
 - **Ждут владельца:** выполнение SQL роли и генерация пароля в консоли Neon, ревью ChatGPT в GitHub и merge PR #152, окно и отдельные согласования изменений production. [Предусловия](#предусловия)
 - Production на `f307a1f4` (по SSH 14.12.2026). Кроме разрешённого `chmod` 18 изображений, production, production-БД, Plesk, DNS, cron и env в рамках задачи не менялись. Сборки шли на синтетических локальных БД. Ошибка `migrate deploy` на пустой БД вынесена в [#156](https://github.com/Prokuuudin/eshop02/issues/156).
 - **Первый production-переход: NO-GO** до выполнения [предусловий](#предусловия). Последовательность, критерии GO/NO-GO и возврат — [«Первый production-переход»](#первый-production-переход).
@@ -206,13 +207,17 @@ bash "$OPERATOR_DIR/release.sh" "$APP_ROOT" import-artifact "$PRIVATE_INBOX/$ARC
 | --- | --- | --- |
 | Секреты в `KeyValueSetting` | Ключи, которые читает сборка, не содержат полей с именами паролей, токенов и ключей, непрозрачных строк от 32 символов, известных префиксов ключей и URL с паролем. В `brands-config` есть контактные email дистрибьюторов (30) и производителей (99), они нужны витрине. **Остальные ключи таблицы содержат персональные и служебные данные**: подписчики и отказы от рассылок с email в имени ключа, записи объединения аккаунтов, состояние и конфликты синхронизации клиентов GrinS, отозванные карты, данные импорта GrinS. | SELECT на всю таблицу не выдавать. Ограничить строки политикой RLS только для роли сборки (ниже). |
 | Персональные данные в `Order.items` | 8 705 заказов, `items` — всегда массив объектов. Поля: `id`, `title`, `price`, `quantity`, `sku`, `brand`, `category`, `image`, `lineKey`, `rating`, `stock`. Строк, похожих на email, нет, вложенных объектов нет. 556 совпадений с шаблоном телефона — числовые артикулы в `sku`. | Персональных данных нет, право `SELECT (items)` остаётся. |
-| Права `PUBLIC` | Грантов `PUBLIC` на таблицы, представления, столбцы и последовательности в несистемных схемах нет. Схема `public`: только `USAGE`, без `CREATE`. База: `CONNECT` и `TEMPORARY` (по умолчанию). 38 функций `pg_trgm` доступны `PUBLIC`, функций `SECURITY DEFINER` нет. Default privileges выдают новые таблицы только `neon_superuser`, в который роль из SQL не входит. Больших объектов нет, расширения — `pg_trgm` и `plpgsql`. | Избыточных прав чтения нет. Через `TEMPORARY` роль может создать временную таблицу в своей сессии, если сама отключит read-only. Отозвать это только у неё нельзя: `REVOKE ... FROM PUBLIC` меняет умолчание для всех ролей, поэтому оставлено как принятый риск в пределах `statement_timeout`. Так же приняты advisory locks в своей сессии и чтение `Product.price`, которое нужно витрине. Писать в таблицы роль не может: у неё только `SELECT`. |
+| Права `PUBLIC` | Грантов `PUBLIC` на таблицы, представления, столбцы и последовательности в несистемных схемах нет. Схема `public`: только `USAGE`, без `CREATE`. База: `CONNECT` и `TEMPORARY` (по умолчанию). 38 функций `pg_trgm` доступны `PUBLIC`, функций `SECURITY DEFINER` нет. Default privileges выдают новые таблицы только `neon_superuser`, в который роль из SQL не входит. Больших объектов нет, расширения — `pg_trgm` и `plpgsql`. | Избыточных прав чтения нет. Через `TEMPORARY` роль может создать временную таблицу в своей сессии, если сама отключит read-only. Отозвать это только у неё нельзя: `REVOKE ... FROM PUBLIC` меняет умолчание для всех ролей, поэтому оставлено как принятый риск в пределах `statement_timeout`. Так же приняты advisory locks в своей сессии и чтение `Product.price`, которое нужно витрине. `statement_timeout` не ограничивает время удержания сессионного advisory lock: он держится до `pg_advisory_unlock` или конца сессии, а `idle_in_transaction_session_timeout` действует только внутри транзакции. Сессии сборки живут столько же, сколько одноразовый контейнер; при утечке пароля сессии роли завершаются по процедуре отмены. Писать в таблицы роль не может: у неё только `SELECT`. Функций `SECURITY DEFINER` в базе нет ни в одной схеме, включая системные (проверка 14.12.2026), поэтому обойти права или RLS через них роль не может. Событийных триггеров нет. |
 
 **Политика RLS.** Владелец таблицы — `neondb_owner` (им подключаются приложение и задачи), у него и `neon_service` есть `BYPASSRLS`, других ролей с входом нет, политик в базе нет. Две политики: разрешающая для всех ролей и всех команд и ограничивающая (`RESTRICTIVE`) только для чтения ролью `hairshop_build_ro`. Поэтому включение RLS не меняет доступ действующих ролей и любой будущей роли без `BYPASSRLS`, например новой роли приложения. Ограничение привязано к роли, а не к имени в выражении: оно действует и для ролей, которым позже выдадут членство в `hairshop_build_ro`. Политики проверены на одноразовой PostgreSQL 17: владелец и другая роль без `BYPASSRLS` читают все строки, вставляют, меняют и удаляют их; роль сборки и роль, входящая в неё, видят только разрешённые ключи; запрос к ключам подписчиков возвращает 0; запись ролью сборки отклонена. Prisma Migrate не управляет RLS: изменение живёт вне миграций и записано здесь. Если код сборки начнёт читать новый ключ, роль получит пустой результат без ошибки. Поэтому список ключей нужно сверять при ревью релизов, а шаг 7 подготовки сверяет пререндер с витриной.
 
-**Окончательный SQL.** Neon принимает только пароль в открытом виде, а `\password` в psql передаёт хеш, поэтому не подходит. Роль создаётся без входа со временным паролем, настоящий пароль генерирует консоль Neon. Выполнять в production-ветке, база `neondb`, под `neondb_owner` (SQL Editor Neon или `psql`). Временный пароль — любой, не короче 12 символов, разных типов. Он перестаёт действовать на шаге 2.
+**Окончательный SQL.** Согласован ChatGPT 14.12.2026. Модель RLS, `TEMPORARY` у `PUBLIC`, `NOINHERIT` и `CONNECTION LIMIT 25` оставлены. `FORCE ROW LEVEL SECURITY` не включается: владелец таблицы читает и пишет без политик, как сейчас. Выполнять в production-ветке, база `neondb`, под `neondb_owner`. Всё создание идёт одной транзакцией: при первой ошибке транзакция прерывается, `COMMIT` превращается в откат и в базе не остаётся ни роли, ни политик. `lock_timeout` не даёт `CREATE POLICY` и `ENABLE ROW LEVEL SECURITY` встать в очередь за долгим запросом и задержать приложение: при занятой таблице транзакция откатится через 5 секунд, тогда повторить позже.
+
+Neon принимает только пароль в открытом виде, а `\password` в psql передаёт хеш, поэтому не подходит. Роль создаётся без права входа со временным паролем, настоящий пароль генерирует консоль Neon. Временный пароль останется в истории SQL Editor, но перестаёт действовать на шаге 3, а войти с ним нельзя: вход включается только на шаге 4.
 
 ```sql
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 CREATE ROLE hairshop_build_ro NOLOGIN PASSWORD '<ВРЕМЕННЫЙ_ПАРОЛЬ>'
   NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
   CONNECTION LIMIT 25;
@@ -225,34 +230,59 @@ GRANT SELECT ON TABLE public."Banner", public."BlogPost", public."Product" TO ha
 GRANT SELECT (id, "platformRole") ON TABLE public."User" TO hairshop_build_ro;
 GRANT SELECT (items) ON TABLE public."Order" TO hairshop_build_ro;
 CREATE POLICY hairshop_kv_all_roles ON public."KeyValueSetting"
-  FOR ALL TO PUBLIC USING (true);
+  FOR ALL TO PUBLIC USING (true) WITH CHECK (true);
 CREATE POLICY hairshop_build_ro_storefront_keys ON public."KeyValueSetting"
   AS RESTRICTIVE FOR SELECT TO hairshop_build_ro
   USING (key IN ('brands-config', 'categories-config', 'locale-config', 'site-content',
                  'product-overrides', 'banner-groups', 'banner-group-assignments', 'bonusProgram'));
 ALTER TABLE public."KeyValueSetting" ENABLE ROW LEVEL SECURITY;
 GRANT SELECT ON TABLE public."KeyValueSetting" TO hairshop_build_ro;
+COMMIT;
 ```
 
-**Ввод пароля владельцем.**
+**Создание роли владельцем.**
 
-1. Выполнить SQL выше одним блоком. Право на `KeyValueSetting` выдаётся последним, после политики и включения RLS. Роль до шага 3 без входа. Если блок прервался, вход не включать, исправить и повторить с места остановки.
-2. Консоль Neon → проект → ветка production → Roles → `hairshop_build_ro` → Reset password. Сгенерированный пароль сразу сохранить в менеджер паролей и в приватный сборочный env на машине оператора, вне репозитория. В чат, заметки и репозиторий не копировать.
-3. В SQL Editor: `ALTER ROLE hairshop_build_ro LOGIN;`
-4. Проверка без вывода секретов:
+1. **Подготовить временный пароль.** Сгенерировать в менеджере паролей случайную строку от 16 символов из букв и цифр, без кавычек и обратной косой черты. Вставить её вместо `<ВРЕМЕННЫЙ_ПАРОЛЬ>` прямо в SQL Editor, в файлы и чат не сохранять.
+2. **Выполнить SQL.** Консоль Neon → проект → ветка production → SQL Editor, база `neondb`, роль `neondb_owner`. Вставить блок целиком и выполнить один раз. Если используется `psql`, запускать с `-v ON_ERROR_STOP=1`. Успех — последняя команда `COMMIT` без ошибок выше. При любой ошибке ничего не применено: проверить `SELECT count(*) FROM pg_roles WHERE rolname = 'hairshop_build_ro'` = 0, сообщить текст ошибки агенту и повторять только после исправления.
+3. **Сгенерировать настоящий пароль.** Консоль Neon → ветка production → Roles → `hairshop_build_ro` → Reset password. Сгенерированный пароль сразу сохранить в менеджер паролей и в приватный сборочный env на машине оператора, вне репозитория. В чат, заметки, скриншоты и репозиторий не копировать. Если Reset password для этой роли недоступен, вход не включать и сообщить агенту: роль остаётся без входа и ничем не опасна.
+4. **Включить вход.** В SQL Editor: `ALTER ROLE hairshop_build_ro LOGIN;`
+5. **Проверить без вывода секретов:**
 
 ```sql
 SELECT rolcanlogin, rolconnlimit, rolbypassrls, rolsuper, rolinherit FROM pg_roles WHERE rolname = 'hairshop_build_ro';
 SELECT table_name, privilege_type FROM information_schema.role_table_grants WHERE grantee = 'hairshop_build_ro';
 SELECT table_name, column_name FROM information_schema.column_privileges WHERE grantee = 'hairshop_build_ro';
 SELECT count(*) FROM pg_auth_members WHERE member = 'hairshop_build_ro'::regrole;  -- 0
-SELECT relrowsecurity FROM pg_class WHERE oid = 'public."KeyValueSetting"'::regclass;  -- t
-SELECT policyname, permissive, roles, cmd FROM pg_policies WHERE tablename = 'KeyValueSetting';  -- 2 строки
+SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'public."KeyValueSetting"'::regclass;  -- t, f
+SELECT policyname, permissive, roles, cmd, qual, with_check FROM pg_policies WHERE tablename = 'KeyValueSetting';  -- 2 строки
 ```
 
-Затем агент один раз подключается ролью через сборочный env и проверяет: `SHOW transaction_read_only` = `on`, `SELECT count(*) FROM "KeyValueSetting"` ≤ 8, `SELECT email FROM "User" LIMIT 1` отклонён. Перед каждой сборкой сверить `SHOW max_connections` и число активных сессий: свободно больше 25.
+Ожидается: `rolcanlogin` = `t`, `rolconnlimit` = 25, `rolbypassrls`, `rolsuper` и `rolinherit` = `f`; гранты только на перечисленные таблицы и столбцы; политика `hairshop_kv_all_roles` — `PERMISSIVE`, `{public}`, `ALL`, `true`/`true`; `hairshop_build_ro_storefront_keys` — `RESTRICTIVE`, `{hairshop_build_ro}`, `SELECT`.
 
-**Отмена:** `ALTER TABLE public."KeyValueSetting" DISABLE ROW LEVEL SECURITY; DROP POLICY hairshop_build_ro_storefront_keys ON public."KeyValueSetting"; DROP POLICY hairshop_kv_all_roles ON public."KeyValueSetting"; DROP OWNED BY hairshop_build_ro; DROP ROLE hairshop_build_ro;`
+Затем агент один раз подключается ролью через сборочный env и проверяет: `SHOW transaction_read_only` = `on`, `SELECT count(*) FROM "KeyValueSetting"` ≤ 8, `SELECT email FROM "User" LIMIT 1` отклонён. Перед каждой сборкой сверить `SHOW max_connections` и число активных сессий: свободно больше 25. **При первой реальной сборке** во время prerender контролировать число сессий роли (`SELECT count(*) FROM pg_stat_activity WHERE usename = 'hairshop_build_ro'`, ожидается пик до 20) и нагрузку Neon (Monitoring: CPU, соединения, ожидания). Превышение 25 соединений или заметный рост задержек витрины — остановить сборку и снизить `HAIRSHOP_BUILD_WORKERS` до 1.
+
+**Отмена.** Сначала, вне транзакции, закрыть вход и завершить сессии роли:
+
+```sql
+ALTER ROLE hairshop_build_ro NOLOGIN;
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'hairshop_build_ro';
+SELECT count(*) FROM pg_stat_activity WHERE usename = 'hairshop_build_ro';  -- 0
+```
+
+Если счётчик не 0 (например, `pg_terminate_backend` отказал в правах), дождаться конца сборки: новых входов уже нет, контейнер завершает сессии. Затем одной транзакцией:
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+ALTER TABLE public."KeyValueSetting" DISABLE ROW LEVEL SECURITY;
+DROP POLICY hairshop_build_ro_storefront_keys ON public."KeyValueSetting";
+DROP POLICY hairshop_kv_all_roles ON public."KeyValueSetting";
+DROP OWNED BY hairshop_build_ro;
+DROP ROLE hairshop_build_ro;
+COMMIT;
+```
+
+При ошибке транзакция откатывается целиком: роль остаётся без входа, RLS и политики на месте, доступ приложения не меняется.
 
 ### Проверка Plesk только на чтение
 
@@ -300,7 +330,7 @@ SELECT policyname, permissive, roles, cmd FROM pg_policies WHERE tablename = 'Ke
 
 ### Подготовка (до окна, трафик не затрагивает)
 
-1. **Сборка.** `node scripts/plesk/build-worker.mjs <SHA> <BUILD_ENV> <OUT>`. **GO:** код 0, строка `ARTIFACT`, `sha256sum -c <ID>.sha256` — OK. **NO-GO:** любая ошибка, включая `permission denied` или найденный пароль.
+1. **Сборка.** `node scripts/plesk/build-worker.mjs <SHA> <BUILD_ENV> <OUT>`. Это первая реальная сборка ролью `hairshop_build_ro`: во время prerender контролировать число её сессий и нагрузку Neon ([роль](#read-only-роль-сборки)). **GO:** код 0, строка `ARTIFACT`, `sha256sum -c <ID>.sha256` — OK. **NO-GO:** любая ошибка, включая `permission denied` или найденный пароль.
 2. **Каталоги.** `install -d -m 0700 <DEP> <DEP>/incoming <DEP>/bin <FC>`.
 3. **Передача.** По SSH оба архива с суффиксом `.part`. На сервере `sha256sum` совпадает с `.sha256`, затем `chmod 0400`, `mv -T`. Операторский архив распаковать в `<DEP>/bin`. **GO:** хеши совпали.
 4. **Исходная статика.** `bash <DEP>/bin/release.sh <APP> import-legacy-static`. **GO:** `IMPORTED N`, где N равно числу файлов в `<APP>/.next/static`.

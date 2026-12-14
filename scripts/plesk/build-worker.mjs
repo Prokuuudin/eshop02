@@ -35,7 +35,9 @@ run(['build', '--quiet', '--tag', IMAGE, path.join(here, 'worker')], { stdio: ['
 const extra = []
 // Rehearsals point the worker at an isolated database container; production uses Neon.
 if (process.env.HAIRSHOP_WORKER_NETWORK) extra.push('--network', process.env.HAIRSHOP_WORKER_NETWORK)
-if (process.env.HAIRSHOP_BUILD_TIMEOUT) extra.push('--env', 'HAIRSHOP_BUILD_TIMEOUT')
+for (const name of ['HAIRSHOP_BUILD_TIMEOUT', 'HAIRSHOP_BUILD_WORKERS']) {
+  if (process.env[name]) extra.push('--env', name)
+}
 run([
   'run', '--rm', '--init', ...extra,
   '--volume', `${gitDir}:/source.git:ro`,

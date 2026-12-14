@@ -73,6 +73,14 @@ function importLegacyStatic(paths) {
   console.log(`IMPORTED ${Object.keys(inventory).length} legacy static files`)
 }
 
+// Each Next.js prerender worker holds its own pool on the production database.
+// Two workers match the former on-host build of the 3 vCPU subscription.
+function buildWorkers() {
+  const value = process.env.HAIRSHOP_BUILD_WORKERS ?? '2'
+  if (!/^[1-4]$/.test(value)) throw new Error('HAIRSHOP_BUILD_WORKERS must be 1-4')
+  return value
+}
+
 function buildIn(dir, source, sha, buildFile, id) {
   const credentials = fs.lstatSync(buildFile)
   if (!credentials.isFile() || (credentials.mode & 0o077) || credentials.uid !== process.getuid()) {
@@ -92,6 +100,7 @@ function buildIn(dir, source, sha, buildFile, id) {
     NEXT_TELEMETRY_DISABLED: '1',
     NEXT_DEPLOYMENT_ID: id,
     HAIRSHOP_RELEASE_BUILD_ID: id,
+    HAIRSHOP_BUILD_WORKERS: buildWorkers(),
     DATABASE_URL: supplied.DATABASE_URL,
   }
   for (const [key, value] of Object.entries(supplied)) {

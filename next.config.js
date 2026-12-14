@@ -12,6 +12,10 @@ const nextConfig = {
     experimental: {
         // Allow 50 MB video uploads plus the multipart form overhead through proxy.
         proxyClientMaxBodySize: '51mb',
+        // Release builds cap prerender workers: each one opens its own database pool.
+        ...(process.env.HAIRSHOP_BUILD_WORKERS && {
+            cpus: Number(process.env.HAIRSHOP_BUILD_WORKERS),
+        }),
     },
     images: {
         qualities: [75, 90],

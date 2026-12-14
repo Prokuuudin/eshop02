@@ -261,6 +261,7 @@ const lvCommon: Record<string, string> = {
   'breadcrumb.notifications': 'Paziņojumi',
   'breadcrumb.mailings': 'Izsūtnes',
   'breadcrumb.testAddresses': 'Testa adreses',
+  'breadcrumb.scheduledMailings': 'Ieplānotās',
   'breadcrumb.mailingsGuide': 'Rokasgrāmata',
   'breadcrumb.send': 'Izsūtīšana',
   'breadcrumb.adminLog': 'Administratoru žurnāls',

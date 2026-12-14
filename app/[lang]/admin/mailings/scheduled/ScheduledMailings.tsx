@@ -13,11 +13,12 @@ import { previewMailHtml } from '../editor/mail-editor-model'
 import { channelLabel } from '../AccountRecipientPicker'
 import { MailingsTabs } from '../MailingsTabs'
 import { MAILINGS_PATH } from '../mailing-model'
-import { EstimateSummary, useScheduleEstimate } from './CreateSchedule'
+import { EstimateSummary, ScheduleNotice, useScheduleEstimate } from './CreateSchedule'
 import { EditSchedule } from './EditSchedule'
 import { ScheduleTimeFields, offsetLabel, useScheduleTime } from './ScheduleTimeFields'
 import {
-  jsonBody, scheduleErrorText, ScheduleApiError, scheduleRequest, scheduleStatus, type ScheduleDetail, type Schedule,
+  awaitingWorker, jsonBody, SCHEDULE_POLL_MS, scheduleActionNotice, scheduleErrorText, ScheduleApiError, scheduleRequest, scheduleStatus,
+  type ScheduleAction, type ScheduleDetail, type Schedule,
 } from './model'
 
 function channels(mailing: Schedule): 'both' | 'app' | 'email' {
@@ -95,8 +96,9 @@ function DeliverySummary({ sendId }: { sendId: string }): React.ReactElement {
   </div>
 }
 
-function Details({ item, onChanged, reload, error, setError }: {
-  item: ScheduleDetail; onChanged: (item: ScheduleDetail) => void; reload: () => void; error: string; setError: (error: string) => void
+function Details({ item, onChanged, reload, error, setError, notice }: {
+  item: ScheduleDetail; onChanged: (item: ScheduleDetail, action?: ScheduleAction) => void; reload: () => void
+  error: string; setError: (error: string) => void; notice: string
 }): React.ReactElement {
   const { l, locale } = useAdminLocale()
   const date = useScheduleTime(item.localTime)
@@ -112,7 +114,7 @@ function Details({ item, onChanged, reload, error, setError }: {
         action, expectedRevision: item.revision, ...(action === 'reschedule' ? { time: date.time } : {}),
       }))
       setPanel(null)
-      onChanged(mailing)
+      onChanged(mailing, action)
     } catch (caught) {
       setError(caught instanceof ScheduleApiError ? caught.code : 'internal_error')
       if (caught instanceof ScheduleApiError && [401, 403, 404, 409].includes(caught.status)) {
@@ -133,6 +135,7 @@ function Details({ item, onChanged, reload, error, setError }: {
       )}
     </div>
     {error && <p role="alert" className="text-sm text-destructive">{scheduleErrorText(error, l)}</p>}
+    {notice && <ScheduleNotice text={notice} />}
     {item.mailSendId && <DeliverySummary key={item.mailSendId + item.task.status} sendId={item.mailSendId} />}
     {item.task.status === 'cancelled' && <LocalizedLink href={MAILINGS_PATH + '?draft=' + encodeURIComponent(item.draftId)} className="text-sm underline">
       {l('Открыть черновик', 'Open draft', 'Atvērt melnrakstu')}
@@ -201,6 +204,19 @@ export function ScheduledMailings({ initialTask }: { initialTask: string | null 
     return () => controller.abort()
   }, [selected, version])
 
+  const [notice, setNotice] = useState<{ taskId: string; action: ScheduleAction; text: string } | null>(null)
+  const shown = detail?.taskId === selected ? detail : null
+  const queuedNow = !!shown && notice?.taskId === shown.taskId && notice.action === 'send_now'
+  // The worker sends outside this page: while it is due or running, recheck so the outcome appears here.
+  useEffect(() => {
+    if (!shown || !awaitingWorker(shown.task, queuedNow, Date.now())) return
+    const timer = window.setTimeout(() => setVersion(value => value + 1), SCHEDULE_POLL_MS)
+    return () => window.clearTimeout(timer)
+  }, [shown, queuedNow, version])
+  // "Queued" stops being true once the worker has taken the task out of scheduled/running.
+  const noticeText = shown && notice?.taskId === shown.taskId
+    && !(queuedNow && !['scheduled', 'running'].includes(shown.task.status)) ? notice.text : ''
+
   const reload = () => setVersion(value => value + 1)
   async function loadMore() {
     setLoadingMore(true)
@@ -222,7 +238,7 @@ export function ScheduledMailings({ initialTask }: { initialTask: string | null 
       <div className="space-y-2">
         <ul className="space-y-2">{rows.map(row => <li key={row.taskId}>
           <Button type="button" variant={selected === row.taskId ? 'secondary' : 'outline'} aria-pressed={selected === row.taskId}
-            onClick={() => { setError(''); setSelected(row.taskId) }}
+            onClick={() => { setError(''); setNotice(null); setSelected(row.taskId) }}
             className="h-auto w-full flex-col items-start gap-1 whitespace-normal p-3 text-left">
             <span className="break-words">{row.name || l('Без названия', 'Untitled', 'Bez nosaukuma')}</span>
             <span className="text-xs">{scheduleStatus(row.task.status, l)} · {row.localTime.replace('T', ' ')}</span>
@@ -230,8 +246,13 @@ export function ScheduledMailings({ initialTask }: { initialTask: string | null 
         </li>)}</ul>
         {next && <Button type="button" variant="outline" disabled={loadingMore} onClick={() => void loadMore()}>{l('Ещё', 'Load more', 'Ielādēt vēl')}</Button>}
       </div>
-      {detail?.taskId === selected ? <Details key={detail.taskId + ':' + detail.revision + ':' + detail.task.status} item={detail}
-        onChanged={item => { setError(''); setDetail(item); reload() }} reload={reload} error={error} setError={setError} />
+      {shown ? <Details key={shown.taskId + ':' + shown.revision + ':' + shown.task.status} item={shown}
+        onChanged={(item, action) => {
+          setError('')
+          setNotice(action ? { taskId: item.taskId, action, text: scheduleActionNotice(action, item.localTime, l) } : null)
+          setDetail(item)
+          reload()
+        }} reload={reload} error={error} setError={setError} notice={noticeText} />
         : error ? <p role="alert" className="text-destructive">{scheduleErrorText(error, l)}</p>
           : selected && <p role="status">{l('Загрузка рассылки…', 'Loading mailing…', 'Ielādē izsūtni…')}</p>}
     </div>

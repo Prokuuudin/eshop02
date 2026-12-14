@@ -43,7 +43,7 @@ case "$command" in
         node "$scripts/release.mjs" "$app" "$command" "$@"
     fi
     if [[ "$command" == import-legacy-static || "$command" == import-artifact ]]; then
-      exec node "$scripts/release.mjs" "$app" "$command"
+      exec node "$scripts/release.mjs" "$app" "$command" "$@"
     fi
     exec 8>"$home/jobs.lock"
     flock -x -w "${HAIRSHOP_JOB_DRAIN_SECONDS:-60}" 8

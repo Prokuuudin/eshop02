@@ -110,6 +110,26 @@ function buildIn(dir, source, sha, buildFile, id) {
   run('nice', ['-n', '10', 'npm', 'run', 'build:plesk'], options)
 }
 
+// An artifact leaves the build host, so its Next.js output must not carry the build credential.
+function assertNoBuildCredential(dir, buildFile) {
+  const { DATABASE_URL } = parseEnv(fs.readFileSync(buildFile, 'utf8'))
+  const { password } = new URL(DATABASE_URL)
+  const secrets = [DATABASE_URL, password, decodeURIComponent(password)]
+    .filter(value => value.length >= 8)
+    .map(value => Buffer.from(value))
+  const output = path.join(dir, '.next')
+  for (const entry of fs.readdirSync(output, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue
+    const file = path.join(entry.parentPath, entry.name)
+    const relative = path.relative(output, file)
+    if (relative === 'cache' || relative.startsWith('cache' + path.sep)) continue
+    const bytes = fs.readFileSync(file)
+    if (secrets.some(secret => bytes.includes(secret))) {
+      throw new Error(`Build output contains the build database credential: .next/${relative}`)
+    }
+  }
+}
+
 function inventoryFor(dir) {
   const inventory = staticInventory(path.join(dir, '.next', 'static'))
   if (!['.js', '.css'].every(ext => Object.keys(inventory).some(file => file.endsWith(ext)))) {
@@ -150,7 +170,10 @@ async function build(paths, source, sha, buildFile, archive) {
   try {
     buildIn(dir, source, sha, buildFile, id)
     const manifest = { id, sha, inventory: inventoryFor(dir) }
-    if (archive) await packArtifact(dir, archive, manifest)
+    if (archive) {
+      assertNoBuildCredential(dir, buildFile)
+      await packArtifact(dir, archive, manifest)
+    }
     else seal(paths, dir, manifest)
   } finally {
     if (archive) fs.rmSync(dir, { recursive: true, force: true })

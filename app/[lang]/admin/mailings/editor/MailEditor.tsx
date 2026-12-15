@@ -36,9 +36,11 @@ const LINK_HINT = (l: Translate) => l(
     'Saitei jāsākas ar https:// vai jābūt veikala lapas ceļam (/lv/…).'
 );
 
-function ImageBlockEditor({ block, onChange, images, disabled, upload, onUpload }: {
+function ImageBlockEditor({ block, onChange, onAltEdited, images, disabled, upload, onUpload }: {
     block: Extract<MailBlock, { type: 'image' }>;
     onChange: (block: MailBlock) => void;
+    /** The administrator edited the description: it stops following the subject. */
+    onAltEdited?: (id: string) => void;
     images: MailImages;
     disabled?: boolean;
     /** This block's upload: in progress or the reason it failed (kept by MailEditor). */
@@ -110,12 +112,6 @@ function ImageBlockEditor({ block, onChange, images, disabled, upload, onUpload 
                     </p>
                 )}
                 <label className="block space-y-1 text-sm">
-                    <span>{l('Описание изображения', 'Image description', 'Attēla apraksts')}</span>
-                    <Input value={block.alt} maxLength={MAIL_LIMITS.alt} disabled={disabled} aria-invalid={!!block.asset && !block.alt.trim()}
-                        onChange={(event) => onChange({ ...block, alt: event.target.value })}
-                        placeholder={l('Что изображено', 'What it shows', 'Kas attēlots')} />
-                </label>
-                <label className="block space-y-1 text-sm">
                     <span>{l('Ссылка при нажатии', 'Link on click', 'Saite, uzklikšķinot')} <span className="text-muted-foreground">{l('(необязательно)', '(optional)', '(pēc izvēles)')}</span></span>
                     <Input value={block.link ?? ''} maxLength={MAIL_LIMITS.link} disabled={disabled} aria-invalid={linkInvalid}
                         placeholder="https://…"
@@ -126,6 +122,22 @@ function ImageBlockEditor({ block, onChange, images, disabled, upload, onUpload 
                         }} />
                     {linkInvalid && <span className="block text-xs text-destructive">{LINK_HINT(l)}</span>}
                 </label>
+                <details className="mail-editor__image-more text-sm">
+                    <summary className="cursor-pointer text-xs text-muted-foreground">{l('Дополнительные настройки', 'More settings', 'Papildu iestatījumi')}</summary>
+                    <label className="mt-2 block space-y-1">
+                        <span>{l('Описание изображения', 'Image description', 'Attēla apraksts')} <span className="text-muted-foreground">{l('(необязательно)', '(optional)', '(pēc izvēles)')}</span></span>
+                        <Input value={block.alt} maxLength={MAIL_LIMITS.alt} disabled={disabled}
+                            onChange={(event) => { onAltEdited?.(block.id); onChange({ ...block, alt: event.target.value }); }}
+                            placeholder={l('Пусто — декоративное изображение', 'Empty: a decorative image', 'Tukšs — dekoratīvs attēls')} />
+                        <span className="block text-[11px] text-muted-foreground">
+                            {l(
+                                'Показывается, если изображения в письме отключены. По умолчанию — тема письма, меняется вместе с ней, пока вы не измените описание. Оставьте пустым для декоративного изображения.',
+                                'Shown when images are turned off in the email. By default it is the subject and follows it until you change the description. Leave it empty for a decorative image.',
+                                'Tiek rādīts, ja vēstulē attēli ir izslēgti. Pēc noklusējuma — e-pasta tēma, kas mainās līdz ar to, kamēr nemaināt aprakstu. Dekoratīvam attēlam atstājiet tukšu.'
+                            )}
+                        </span>
+                    </label>
+                </details>
             </div>
             <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
                 <DialogContent className="max-w-2xl">
@@ -202,9 +214,12 @@ function ButtonBlockEditor({ block, onChange, disabled }: {
  * by the handle) text, image, button and divider blocks. Limits are the server's; the add
  * buttons stop at them and the counters show them.
  */
-export function MailEditor({ doc, onChange, images, disabled, errorBlock }: {
+export function MailEditor({ doc, onChange, images, disabled, errorBlock, imageAlt = '', onAltEdited }: {
     doc: MailDocument;
     onChange: (update: MailDocumentUpdate) => void;
+    /** Description of a new image: the subject (see subjectAlt). */
+    imageAlt?: string;
+    onAltEdited?: (id: string) => void;
     images: MailImages;
     disabled?: boolean;
     /** Index of a block the last validation or server error points to. */
@@ -236,7 +251,7 @@ export function MailEditor({ doc, onChange, images, disabled, errorBlock }: {
     const addImageFile = (file: File, index: number | null): boolean => {
         if (disabled || !allowance.image) return false;
         const id = newBlockId();
-        setBlocks((blocks) => insertBlock(blocks, 'image', index === null ? blocks.length : Math.min(index + 1, blocks.length), id));
+        setBlocks((blocks) => insertBlock(blocks, 'image', index === null ? blocks.length : Math.min(index + 1, blocks.length), id, imageAlt));
         void uploadInto(id, file);
         return true;
     };
@@ -302,7 +317,7 @@ export function MailEditor({ doc, onChange, images, disabled, errorBlock }: {
                                     onImageFile={(file) => addImageFile(file, index)}
                                     onChange={(content) => setBlocks((blocks) => blocks.map((b) => (b.id === block.id && b.type === 'text' ? { ...b, content } : b)))} />
                             )}
-                            {block.type === 'image' && <ImageBlockEditor block={block} images={images} disabled={disabled} onChange={updateBlock}
+                            {block.type === 'image' && <ImageBlockEditor block={block} images={images} disabled={disabled} onChange={updateBlock} onAltEdited={onAltEdited}
                                 upload={uploads[block.id]} onUpload={(file) => void uploadInto(block.id, file)} />}
                             {block.type === 'button' && <ButtonBlockEditor block={block} disabled={disabled} onChange={updateBlock} />}
                             {block.type === 'divider' && <hr className="my-2 border-border" aria-hidden />}
@@ -314,7 +329,7 @@ export function MailEditor({ doc, onChange, images, disabled, errorBlock }: {
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-border p-3">
                 <span className="text-sm font-medium">{l('Добавить блок:', 'Add a block:', 'Pievienot bloku:')}</span>
                 {ADD.map(({ type, Icon }) => (
-                    <Button key={type} type="button" size="sm" variant="outline" disabled={disabled || !allowance[type]} onClick={() => setBlocks((blocks) => insertBlock(blocks, type))}>
+                    <Button key={type} type="button" size="sm" variant="outline" disabled={disabled || !allowance[type]} onClick={() => setBlocks((blocks) => insertBlock(blocks, type, blocks.length, undefined, imageAlt))}>
                         <Icon className="mr-1 h-4 w-4" />{blockTitle(type, l)}
                     </Button>
                 ))}

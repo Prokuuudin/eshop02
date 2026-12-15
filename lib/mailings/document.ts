@@ -77,7 +77,8 @@ const block = z.discriminatedUnion('type', [
     id: blockId,
     type: z.literal('image'),
     asset: z.string().refine(isBroadcastBannerName, 'invalid_asset'),
-    alt: plainText(MAIL_LIMITS.alt).refine((value) => value.trim().length > 0, 'required'),
+    // Optional: empty marks a decorative image (the editor fills in the subject by default).
+    alt: plainText(MAIL_LIMITS.alt),
     link: link.optional(),
   }),
   z.strictObject({

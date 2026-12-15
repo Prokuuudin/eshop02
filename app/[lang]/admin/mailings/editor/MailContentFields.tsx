@@ -67,7 +67,8 @@ export function MailContentFields({ draft, idPrefix, disabled, errorBlock, accen
                     <h3 id={titleId} className="text-sm font-medium">{l('Текст письма', 'Letter', 'Vēstule')}</h3>
                     <MailPreviewButton subject={renderVars(draft.subject, sampleVars)} html={previewHtml} />
                 </div>
-                <MailEditor doc={draft.doc} onChange={draft.setDoc} images={draft.images} disabled={disabled} errorBlock={errorBlock} />
+                <MailEditor doc={draft.doc} onChange={draft.setDoc} images={draft.images} disabled={disabled} errorBlock={errorBlock}
+                    imageAlt={draft.imageAlt} onAltEdited={draft.markAltEdited} />
             </section>
         </div>
     );

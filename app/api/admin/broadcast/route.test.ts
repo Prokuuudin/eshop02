@@ -445,8 +445,8 @@ describe('MailDocument content (stage 3a)', () => {
   })
 
   it('reports where the document is wrong', async () => {
-    const res = await send({ recipients: [THREE[2]], subject: 'S', content: { ...content, blocks: [content.blocks[0], { id: 'i', type: 'image', asset: IMAGE, alt: '' }] } })
-    expect(await res.json()).toMatchObject({ error: 'invalid_document', path: 'blocks.1.alt', reason: 'required' })
+    const res = await send({ recipients: [THREE[2]], subject: 'S', content: { ...content, blocks: [content.blocks[0], { id: 'b', type: 'button', label: ' ', link: '/lv/catalog', align: 'left' }] } })
+    expect(await res.json()).toMatchObject({ error: 'invalid_document', path: 'blocks.1.label', reason: 'required' })
   })
 
   it('refuses old and new fields together', async () => {

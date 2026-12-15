@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { MAIL_LIMITS, parseMailDocument, type MailBlock, type MailDocument, type MailTextNode } from '@/lib/mailings/document';
 import { UNSUBSCRIBE_LABELS, renderMailDocument } from '@/lib/mailings/render-document';
 import {
-    blockAllowance, createBlockDrag, draftHasContent, duplicateBlock, emptyMailDocument, errorBlockIndex, insertBlock, mailErrorMessage, moveBlock, newBlock,
-    previewMailHtml, removeBlock, textNodesToTiptap, tiptapToTextNodes, validateForSend, type TiptapNode,
+    blockAllowance, createBlockDrag, draftHasContent, duplicateBlock, emptyMailDocument, errorBlockIndex, followSubjectAlt, insertBlock, mailErrorMessage, moveBlock, newBlock,
+    previewMailHtml, removeBlock, subjectAlt, textNodesToTiptap, tiptapToTextNodes, validateForSend, type TiptapNode,
 } from './mail-editor-model';
 
 const ASSET = 'broadcast-banner-00000000-0000-4000-8000-000000000001.png';
@@ -119,6 +119,7 @@ describe('block operations', () => {
         expect((duplicated[1] as Extract<MailBlock, { type: 'text' }>).content).not.toBe((blocks[0] as Extract<MailBlock, { type: 'text' }>).content);
         expect(removeBlock(blocks, 1).map((b) => b.id)).toEqual(['a', 'c']);
         expect(insertBlock(blocks, 'image', 1, 'i')).toEqual([blocks[0], { id: 'i', type: 'image', asset: '', alt: '' }, blocks[1], blocks[2]]);
+        expect(insertBlock(blocks, 'image', 3, 'j', 'Ziemas akcija')[3]).toEqual({ id: 'j', type: 'image', asset: '', alt: 'Ziemas akcija' });
     });
 
     it('drag: the first dragover after dragstart allows the drop; moves down and up', () => {
@@ -172,12 +173,15 @@ describe('validateForSend and messages', () => {
     });
 
     it('reports unfinished blocks with their position, as the server does', () => {
-        const unfinished = validateForSend('Tēma', doc([textBlock('a', hello), { id: 'i', type: 'image', asset: ASSET, alt: '' }]));
-        expect(unfinished).toMatchObject({ error: 'invalid_document', path: 'blocks.1.alt', reason: 'required' });
+        // An image without a description is a decorative image: it does not block the send.
+        expect(validateForSend('Tēma', doc([textBlock('a', hello), { id: 'i', type: 'image', asset: ASSET, alt: '' }]))).toBeNull();
+
+        const unfinished = validateForSend('Tēma', doc([textBlock('a', hello), { id: 'c', type: 'button', label: ' ', link: '/lv/catalog', align: 'left' }]));
+        expect(unfinished).toMatchObject({ error: 'invalid_document', path: 'blocks.1.label', reason: 'required' });
         expect(errorBlockIndex(unfinished?.path)).toBe(1);
-        expect(mailErrorMessage(unfinished!, ru)).toBe('Заполните описание изображения (блок 2).');
-        expect(mailErrorMessage(unfinished!, en)).toBe('Enter the image description (block 2).');
-        expect(mailErrorMessage(unfinished!, lv)).toBe('Ievadiet attēla aprakstu (2. bloks).');
+        expect(mailErrorMessage(unfinished!, ru)).toBe('Введите текст кнопки (блок 2).');
+        expect(mailErrorMessage(unfinished!, en)).toBe('Enter the button text (block 2).');
+        expect(mailErrorMessage(unfinished!, lv)).toBe('Ievadiet pogas tekstu (2. bloks).');
 
         const badLink = validateForSend('Tēma', doc([textBlock('a', hello), { id: 'c', type: 'button', label: 'Uz', link: 'javascript:alert(1)', align: 'left' }]));
         expect(badLink).toMatchObject({ path: 'blocks.1.link', reason: 'invalid_link' });
@@ -185,6 +189,26 @@ describe('validateForSend and messages', () => {
 
         const noImage = validateForSend('Tēma', doc([textBlock('a', hello), { id: 'i', type: 'image', asset: '', alt: 'x' }]));
         expect(mailErrorMessage(noImage!, ru)).toBe('Выберите изображение (блок 2).');
+    });
+
+    it('image descriptions follow the subject until edited by hand', () => {
+        expect(subjectAlt('  Ziemas akcija ')).toBe('Ziemas akcija');
+        expect(subjectAlt('')).toBe('');
+        expect(subjectAlt('x'.repeat(MAIL_LIMITS.alt + 10))).toHaveLength(MAIL_LIMITS.alt);
+
+        const image = (id: string, alt: string): MailBlock => ({ id, type: 'image', asset: ASSET, alt });
+        const letter = doc([textBlock('a', hello), image('auto', 'Ziema'), image('own', 'Matu krāsas'), image('empty', ''), image('typed', 'Ziema')]);
+        const next = followSubjectAlt(letter, 'Ziema', 'Ziemas akcija', new Set(['typed']));
+        expect(next.blocks.map((b) => (b.type === 'image' ? b.alt : null))).toEqual([null, 'Ziemas akcija', 'Matu krāsas', '', 'Ziema']);
+        expect(next.blocks[0]).toBe(letter.blocks[0]);
+
+        // Without a subject the description stays empty, and an empty one follows the first subject.
+        const blank = doc([textBlock('a', hello), image('i', '')]);
+        expect(followSubjectAlt(blank, '', 'Akcija').blocks[1]).toMatchObject({ alt: 'Akcija' });
+        expect(followSubjectAlt(doc([textBlock('a', hello), image('i', 'Akcija')]), 'Akcija', ' ').blocks[1]).toMatchObject({ alt: '' });
+        // Nothing to change: the same document is returned (no re-render, no unsaved change).
+        expect(followSubjectAlt(letter, 'Ziema', 'Ziema ')).toBe(letter);
+        expect(followSubjectAlt(blank, 'Cits', 'Vēl cits')).toBe(blank);
     });
 
     it('explains the server limits', () => {

@@ -65,9 +65,9 @@ test.describe('scheduled mailing admin', () => {
     await page.locator('section[aria-labelledby="scheduled-detail"] input[type="file"]').setInputFiles('public/mailings-guide/en/marketing.jpg')
     const upload = await uploadResult
     expect(upload.status()).toBe(201)
-    await page.getByLabel('Image description', { exact: true }).fill('Synthetic preview')
+    // The new image takes the subject as its description: nothing to fill in.
     await page.getByRole('button', { name: 'Preview', exact: true }).click()
-    const privatePreview = page.getByRole('dialog').getByRole('img', { name: 'Synthetic preview', exact: true })
+    const privatePreview = page.getByRole('dialog').getByRole('img', { name: 'Edited synthetic subject', exact: true })
     await expect(privatePreview).toHaveAttribute('src', /\/api\/admin\/mailings\/scheduled\/.+\/images\//u)
     const imagePath = await privatePreview.getAttribute('src')
     if (!imagePath) throw new Error('Missing private image preview URL')

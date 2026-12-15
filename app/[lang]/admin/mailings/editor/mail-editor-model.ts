@@ -26,9 +26,10 @@ export function newBlockId(): string {
     return `b${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
 }
 
-export function newBlock(type: MailBlockType, id = newBlockId()): MailBlock {
+/** `alt`: the description a new image block gets (see subjectAlt). */
+export function newBlock(type: MailBlockType, id = newBlockId(), alt = ''): MailBlock {
     if (type === 'text') return { id, type, content: [{ type: 'paragraph', children: [] }] };
-    if (type === 'image') return { id, type, asset: '', alt: '' };
+    if (type === 'image') return { id, type, asset: '', alt };
     if (type === 'button') return { id, type, label: '', link: '', align: 'center' };
     return { id, type };
 }
@@ -81,8 +82,35 @@ export function duplicateBlock(blocks: MailBlock[], index: number, id = newBlock
 
 export const removeBlock = (blocks: MailBlock[], index: number): MailBlock[] => blocks.filter((_, i) => i !== index);
 
-export function insertBlock(blocks: MailBlock[], type: MailBlockType, index = blocks.length, id = newBlockId()): MailBlock[] {
-    return [...blocks.slice(0, index), newBlock(type, id), ...blocks.slice(index)];
+export function insertBlock(blocks: MailBlock[], type: MailBlockType, index = blocks.length, id = newBlockId(), alt = ''): MailBlock[] {
+    return [...blocks.slice(0, index), newBlock(type, id, alt), ...blocks.slice(index)];
+}
+
+// ── image descriptions from the subject ───────────────────────────────────────────────────────
+
+/** The description an image gets by default: the email subject (empty while there is none). */
+export function subjectAlt(subject: string): string {
+    return subject.trim().slice(0, MAIL_LIMITS.alt);
+}
+
+/**
+ * After the subject changes, image descriptions that still follow it take the new subject. One
+ * follows while it equals the previous subject's description and was not edited by hand in this
+ * editor (`edited`, block ids): a description written by the administrator, or cleared for a
+ * decorative image, is kept. Saved letters need no marker: a description equal to their subject
+ * follows it, any other is kept.
+ */
+export function followSubjectAlt(doc: MailDocument, previous: string, next: string, edited: ReadonlySet<string> = new Set()): MailDocument {
+    const from = subjectAlt(previous);
+    const to = subjectAlt(next);
+    if (from === to) return doc;
+    let changed = false;
+    const blocks = doc.blocks.map((b): MailBlock => {
+        if (b.type !== 'image' || b.alt !== from || edited.has(b.id)) return b;
+        changed = true;
+        return { ...b, alt: to };
+    });
+    return changed ? { ...doc, blocks } : doc;
 }
 
 /** What can still be added without exceeding the server limits. */
@@ -340,7 +368,6 @@ export function mailErrorMessage(error: { error?: string; path?: string; reason?
         case 'invalid_document': {
             if (error.reason === 'invalid_link') return l(`Ссылка должна начинаться с https:// или быть адресом страницы магазина (/lv/…)${where}.`, `A link must start with https:// or be a shop page path (/lv/…)${where}.`, `Saitei jāsākas ar https:// vai jābūt veikala lapas ceļam (/lv/…)${where}.`);
             if (error.reason === 'invalid_asset') return l(`Выберите изображение${where}.`, `Choose an image${where}.`, `Izvēlieties attēlu${where}.`);
-            if (error.reason === 'required' && field === 'alt') return l(`Заполните описание изображения${where}.`, `Enter the image description${where}.`, `Ievadiet attēla aprakstu${where}.`);
             if (error.reason === 'required' && field === 'label') return l(`Введите текст кнопки${where}.`, `Enter the button text${where}.`, `Ievadiet pogas tekstu${where}.`);
             if (error.reason === 'too_many_images') return l(`Не больше ${MAIL_LIMITS.images} изображений в письме.`, `At most ${MAIL_LIMITS.images} images per letter.`, `Ne vairāk kā ${MAIL_LIMITS.images} attēli vēstulē.`);
             if (error.reason === 'too_many_buttons') return l(`Не больше ${MAIL_LIMITS.buttons} кнопок в письме.`, `At most ${MAIL_LIMITS.buttons} buttons per letter.`, `Ne vairāk kā ${MAIL_LIMITS.buttons} pogas vēstulē.`);

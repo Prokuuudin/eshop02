@@ -1,8 +1,8 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { MailDocument } from '@/lib/mailings/document';
-import { draftHasContent, emptyMailDocument, validateForSend, type MailDocumentUpdate } from './mail-editor-model';
+import { draftHasContent, emptyMailDocument, followSubjectAlt, subjectAlt, validateForSend, type MailDocumentUpdate } from './mail-editor-model';
 import { useMailImages } from './useMailImages';
 
 /**
@@ -16,7 +16,15 @@ function useMailDraftState(initial?: { subject: string; doc: MailDocument }) {
     const [sentKey, setSentKey] = useState<string | null>(null);
     const images = useMailImages();
 
-    const setSubject = (value: string) => setSubjectState(value);
+    // Image blocks whose description the administrator edited here: they no longer follow the subject.
+    const editedAlts = useRef(new Set<string>());
+    const setSubject = (value: string) => {
+        const edited = editedAlts.current;
+        setSubjectState(value);
+        setDocState((current) => followSubjectAlt(current, subject, value, edited));
+    };
+    const markAltEdited = (id: string) => { editedAlts.current.add(id); };
+    const imageAlt = subjectAlt(subject);
     const setDoc = (value: MailDocumentUpdate) => setDocState(value);
     // Empty preheader is left out of the document that is sent.
     const docForSend = useMemo<MailDocument>(() => {
@@ -29,7 +37,7 @@ function useMailDraftState(initial?: { subject: string; doc: MailDocument }) {
     const dirty = draftHasContent(subject, docForSend) && key !== sentKey;
     const markSent = () => setSentKey(key);
 
-    return { subject, setSubject, doc, setDoc, docForSend, validation, images, dirty, markSent, key };
+    return { subject, setSubject, doc, setDoc, docForSend, validation, images, dirty, markSent, key, imageAlt, markAltEdited };
 }
 
 export type MailDraft = ReturnType<typeof useMailDraftState>;

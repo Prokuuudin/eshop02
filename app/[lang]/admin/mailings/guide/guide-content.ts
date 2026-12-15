@@ -125,9 +125,9 @@ export const guideSections = [
                 "Ievadiet tēmu un, ja vēlaties, tekstu blakus tēmai. Teksta joslā ir treknraksts, slīpraksts, virsraksts, saraksts un saite; apakšvirsraksts, pasvītrojums un numurēts saraksts — izvēlnē «…». Blokus var pārkārtot ar bultiņām vai velkot."
             ],
             [
-                "Перетащите изображение в письмо или вставьте его из буфера (Ctrl+V) — появится новый блок. Можно также нажать «Загрузить» или выбрать «Из загруженных». Подходят JPEG, PNG и WebP до 10 МБ: большие снимки автоматически уменьшаются без потери вида и пропорций. Укажите короткое описание изображения. Для кнопки укажите понятный текст и адрес. Ссылки начинаются с https:// или с пути страницы магазина, например /lv/catalog.",
-                "Drop an image into the letter or paste it (Ctrl+V) — a new block appears. You can also select Upload or From uploaded. JPEG, PNG and WebP up to 10 MB work: large photos are reduced automatically, keeping their look and proportions. Add a short image description. Give each button a clear label and destination. Use an https:// link or a shop path such as /lv/catalog.",
-                "Ievelciet attēlu vēstulē vai ielīmējiet to (Ctrl+V) — parādīsies jauns bloks. Var arī nospiest «Augšupielādēt» vai izvēlēties «No augšupielādētajiem». Der JPEG, PNG un WebP līdz 10 MB: lieli attēli tiek automātiski samazināti, saglabājot izskatu un proporcijas. Pievienojiet īsu attēla aprakstu. Pogai norādiet skaidru tekstu un adresi. Izmantojiet https:// saiti vai veikala ceļu, piemēram, /lv/catalog."
+                "Перетащите изображение в письмо или вставьте его из буфера (Ctrl+V) — появится новый блок. Можно также нажать «Загрузить» или выбрать «Из загруженных». Подходят JPEG, PNG и WebP до 10 МБ: большие снимки автоматически уменьшаются без потери вида и пропорций. Описание изображения заполняется темой письма автоматически. Изменить его или оставить пустым для декоративного изображения можно в «Дополнительных настройках» блока. Для кнопки укажите понятный текст и адрес. Ссылки начинаются с https:// или с пути страницы магазина, например /lv/catalog.",
+                "Drop an image into the letter or paste it (Ctrl+V) — a new block appears. You can also select Upload or From uploaded. JPEG, PNG and WebP up to 10 MB work: large photos are reduced automatically, keeping their look and proportions. The image description is filled in from the subject automatically. To change it, or leave it empty for a decorative image, open More settings in the block. Give each button a clear label and destination. Use an https:// link or a shop path such as /lv/catalog.",
+                "Ievelciet attēlu vēstulē vai ielīmējiet to (Ctrl+V) — parādīsies jauns bloks. Var arī nospiest «Augšupielādēt» vai izvēlēties «No augšupielādētajiem». Der JPEG, PNG un WebP līdz 10 MB: lieli attēli tiek automātiski samazināti, saglabājot izskatu un proporcijas. Attēla apraksts tiek aizpildīts automātiski no e-pasta tēmas. Lai to mainītu vai dekoratīvam attēlam atstātu tukšu, atveriet bloka «Papildu iestatījumi». Pogai norādiet skaidru tekstu un adresi. Izmantojiet https:// saiti vai veikala ceļu, piemēram, /lv/catalog."
             ],
             [
                 "Нажмите «Предпросмотр». В окне переключайте «Компьютер» и «Телефон», проверьте порядок, текст, ссылки и кнопку. Черновик сохраняется автоматически — рядом с названием видно «Сохранено» и время.",
@@ -357,9 +357,9 @@ const memo = [
         ],
         [
             [
-                "Сверьте тему, строку рядом с темой, текст, изображение, ссылки и кнопку. В «Предпросмотре» посмотрите вид на компьютере и телефоне. Отдельно проверьте карточку кабинета.",
-                "Review the subject, preview line, text, image, links and button. In Preview, check the desktop and mobile view. Review the account card separately.",
-                "Pārbaudiet tēmu, tekstu blakus tēmai, vēstuli, attēlu, saites un pogu. «Priekšskatījumā» apskatiet skatu datorā un tālrunī. Atsevišķi pārbaudiet konta kartīti."
+                "Сверьте тему, строку рядом с темой, текст, изображение, ссылки и кнопку. Описание изображения берётся из темы, при необходимости измените его в «Дополнительных настройках». В «Предпросмотре» посмотрите вид на компьютере и телефоне. Отдельно проверьте карточку кабинета.",
+                "Review the subject, preview line, text, image, links and button. The image description comes from the subject; change it under More settings if needed. In Preview, check the desktop and mobile view. Review the account card separately.",
+                "Pārbaudiet tēmu, tekstu blakus tēmai, vēstuli, attēlu, saites un pogu. Attēla apraksts tiek ņemts no tēmas; ja vajag, mainiet to sadaļā «Papildu iestatījumi». «Priekšskatījumā» apskatiet skatu datorā un tālrunī. Atsevišķi pārbaudiet konta kartīti."
             ],
             [
                 "Черновик сохраняется сам. Отправьте «Тестовое письмо» на разрешённый адрес и проверьте ящик. Если адреса нет, обратитесь к ответственному администратору.",

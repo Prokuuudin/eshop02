@@ -91,6 +91,16 @@ describe('renderMailDocument', () => {
     expect(text).not.toMatch(/<[a-z]/iu)
   })
 
+  it('renders an image without a description as decorative: empty alt, nothing in the text version', () => {
+    const out = renderMailDocument({ version: 1, blocks: [
+      { id: 't', type: 'text', content: [{ type: 'paragraph', children: [{ text: 'Body' }] }] },
+      { id: 'i', type: 'image', asset: SAMPLE_IMAGES[0], alt: '' },
+    ] }, options)
+    expect(out.html).toMatch(/<img src="[^"]+" alt="" width=/u)
+    expect(out.text.split('\n\n')[0]).toBe('Body')
+    expect(out.text).not.toContain('undefined')
+  })
+
   it('escapes every value from the document, personalisation included', () => {
     const hostile: MailDocument = { version: 1, preheader: '<p>pre</p>', blocks: [
       { id: 't', type: 'text', content: [{ type: 'paragraph', children: [{ text: 'Hi {first_name}', link: '/q?a=1&b="2"' }] }] },

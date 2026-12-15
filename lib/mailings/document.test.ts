@@ -37,12 +37,15 @@ describe('parseMailDocument', () => {
     expect(error.path).toBe(path)
   })
 
-  it('rejects duplicate block ids, foreign or malformed image names and empty alt or label', () => {
+  it('rejects duplicate block ids, foreign or malformed image names and an empty button label', () => {
     expect(fail(doc([text('a', 'x'), text('b', 'x')])).reason).toBe('duplicate_id')
     expect(fail(doc([{ id: 'i', type: 'image', asset: 'logo.png', alt: 'x' }])).reason).toBe('invalid_asset')
     expect(fail(doc([{ id: 'i', type: 'image', asset: '../broadcast-banner-x.png', alt: 'x' }])).reason).toBe('invalid_asset')
-    expect(fail(doc([{ id: 'i', type: 'image', asset: IMAGE, alt: '  ' }])).path).toBe('blocks.0.alt')
     expect(fail(doc([{ id: 'b', type: 'button', label: ' ', link: '/x', align: 'left' }])).path).toBe('blocks.0.label')
+  })
+
+  it('accepts an image without a description (decorative image)', () => {
+    expect(parseMailDocument(doc([text('x'), { id: 'i', type: 'image', asset: IMAGE, alt: '' }])).ok).toBe(true)
   })
 
   it('refuses control characters instead of stripping them', () => {

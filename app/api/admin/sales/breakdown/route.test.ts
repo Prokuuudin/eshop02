@@ -1,109 +1,49 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest, NextResponse } from 'next/server'
 
-const { queryRawMock, requireAdminPermissionMock } = vi.hoisted(() => ({
-  queryRawMock: vi.fn(),
-  requireAdminPermissionMock: vi.fn(),
+const { getSalesBreakdown, requireAdminPermission } = vi.hoisted(() => ({
+  getSalesBreakdown: vi.fn(),
+  requireAdminPermission: vi.fn(),
 }))
 
-vi.mock('server-only', () => ({}))
-vi.mock('@/lib/prisma', () => ({
-  prisma: { $queryRaw: queryRawMock },
-}))
-vi.mock('@/lib/server-auth', () => ({
-  requireAdminPermission: requireAdminPermissionMock,
-}))
+vi.mock('@/lib/admin/analytics-metrics', () => ({ getSalesBreakdown }))
+vi.mock('@/lib/server-auth', () => ({ requireAdminPermission }))
+vi.mock('@/lib/observability', () => ({ logApiError: vi.fn() }))
 
 import { GET } from './route'
 
-const ADMIN_USER = { id: 'admin-1', email: 'admin@test.com', platformRole: 'admin' }
-
-function makeRequest(qs = ''): NextRequest {
-  return new NextRequest(`http://localhost/api/admin/sales/breakdown${qs}`)
-}
-
-function mockAllQueries(): void {
-  queryRawMock
-    .mockResolvedValueOnce([{ orderCount: 10, totalRevenue: 1000 }]) // totals
-    .mockResolvedValueOnce([{ totalQty: 40, uniqueProducts: 12 }]) // item totals
-    .mockResolvedValueOnce([{ id: 'p1', title: 'Shampoo', brand: 'Acme', qty: 5, revenue: 250 }]) // products by revenue
-    .mockResolvedValueOnce([{ id: 'p2', title: 'Conditioner', brand: 'Acme', qty: 9, revenue: 90 }]) // products by qty
-    .mockResolvedValueOnce([{ brand: 'Acme', qty: 14, revenue: 340 }]) // brands by revenue
-    .mockResolvedValueOnce([{ brand: 'Acme', qty: 14, revenue: 340 }]) // brands by qty
-    .mockResolvedValueOnce([{ cat: 'hair', qty: 14, revenue: 340 }]) // category summary
-    .mockResolvedValueOnce([{ month: new Date('2026-08-01'), cat: 'hair', qty: 14, revenue: 340 }]) // trend
-}
+// The figures themselves are tested on real SQL in lib/admin/analytics-metrics.test.ts.
+const get = (query = ''): Promise<Response> => GET(new NextRequest(`http://localhost/api/admin/sales/breakdown${query}`))
 
 beforeEach(() => {
   vi.clearAllMocks()
+  requireAdminPermission.mockResolvedValue({ id: 'admin-1' })
 })
 
 describe('GET /api/admin/sales/breakdown', () => {
-  it('rejects non-admins', async () => {
-    requireAdminPermissionMock.mockResolvedValue(
-      NextResponse.json({ error: 'forbidden' }, { status: 403 })
-    )
-
-    const res = await GET(makeRequest())
-
-    expect(res.status).toBe(403)
-    expect(queryRawMock).not.toHaveBeenCalled()
+  it('requires orders.read before reading any sales', async () => {
+    requireAdminPermission.mockResolvedValue(NextResponse.json({ error: 'forbidden' }, { status: 403 }))
+    expect((await get()).status).toBe(403)
+    expect(requireAdminPermission).toHaveBeenCalledWith('orders.read')
+    expect(getSalesBreakdown).not.toHaveBeenCalled()
   })
 
-  it('returns totals and both revenue/qty rankings for the default period', async () => {
-    requireAdminPermissionMock.mockResolvedValue(ADMIN_USER)
-    mockAllQueries()
-
-    const res = await GET(makeRequest())
-    const body = await res.json()
-
-    expect(res.status).toBe(200)
-    expect(body.orderCount).toBe(10)
-    expect(body.totalRevenue).toBe(1000)
-    expect(body.totalQty).toBe(40)
-    expect(body.uniqueProducts).toBe(12)
-    expect(body.topProductsByRevenue).toEqual([{ id: 'p1', title: 'Shampoo', brand: 'Acme', qty: 5, revenue: 250 }])
-    expect(body.topProductsByQty).toEqual([{ id: 'p2', title: 'Conditioner', brand: 'Acme', qty: 9, revenue: 90 }])
-    expect(body.categorySummary).toEqual([{ cat: 'hair', qty: 14, revenue: 340 }])
-    expect(body.categoryTrend).toEqual([{ month: '2026-08', cat: 'hair', qty: 14, revenue: 340 }])
-    expect(queryRawMock).toHaveBeenCalledTimes(8)
+  it.each([
+    ['', 30], ['?period=7d', 7], ['?period=30d', 30], ['?period=90d', 90], ['?period=all', null],
+    ['?period=bogus', 30], ['?period=toString', 30],
+  ])('answers %s with the shared figures', async (query, days) => {
+    const figures = { paidOrderCount: 2 }
+    getSalesBreakdown.mockResolvedValue(figures)
+    const response = await get(query)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(figures)
+    expect(getSalesBreakdown).toHaveBeenCalledWith(days)
   })
 
-  it('accepts period=all without a date cutoff', async () => {
-    requireAdminPermissionMock.mockResolvedValue(ADMIN_USER)
-    mockAllQueries()
-
-    const res = await GET(makeRequest('?period=all'))
-
-    expect(res.status).toBe(200)
-    expect(queryRawMock).toHaveBeenCalledTimes(8)
-  })
-
-  it('returns a 500 on query failure', async () => {
-    requireAdminPermissionMock.mockResolvedValue(ADMIN_USER)
-    queryRawMock.mockRejectedValueOnce(new Error('db down'))
-
-    const res = await GET(makeRequest())
-
-    expect(res.status).toBe(500)
-  })
-})
-
-
-describe('GET /api/admin/sales/breakdown: imported nopCommerce history', () => {
-  it.each(["?period=30d","?period=all"])('filters every aggregate query to new-shop orders (%s)', async (qs) => {
-    const { Prisma } = await import('@/generated/prisma/client')
-    requireAdminPermissionMock.mockResolvedValue({ id: 'admin-1', email: 'admin@test.com', platformRole: 'admin' })
-    queryRawMock.mockReset()
-    queryRawMock.mockResolvedValue([])
-
-    const res = await GET(new NextRequest(`http://localhost/api/admin/sales/breakdown${qs}`))
-
-    expect(res.status).toBe(200)
-    expect(queryRawMock.mock.calls.length).toBeGreaterThan(0)
-    for (const [strings, ...values] of queryRawMock.mock.calls) {
-      const sql = Prisma.sql(strings as TemplateStringsArray, ...(values as never[])).sql.replace(/s+/g, ' ')
-      expect(sql).toContain('NOT (o."paymentProvider" IS NULL AND (o."paymentMethod" LIKE')
-    }
+  it('answers 500, not zeroes, when the figures cannot be read', async () => {
+    getSalesBreakdown.mockRejectedValue(new Error('db down'))
+    const response = await get()
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({ error: 'server_error' })
   })
 })

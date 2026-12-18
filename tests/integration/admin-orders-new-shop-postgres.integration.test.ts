@@ -26,7 +26,7 @@ suite('admin order list without imported nopCommerce history (isolated Postgres)
     { id: randomUUID().toUpperCase(), paymentMethod: 'unknown', createdAt: new Date(Date.now() - day), total: 15, status: null },
   ]
   const fresh = [
-    { id: `origin-it-${run}-1`, paymentMethod: 'bank', paymentProvider: 'manual', createdAt: new Date(Date.now() - day), total: 24.95, status: 'shipped', promoCode: 'NEWCODE', userId },
+    { id: `origin-it-${run}-1`, paymentMethod: 'bank', paymentProvider: 'manual', createdAt: new Date(Date.now() - day), total: 24.95, status: 'shipped', promoCode: 'NEWCODE', paymentStatus: 'paid', userId },
     // An order placed after the existing ones appears without any further change.
     { id: `origin-it-${run}-2`, paymentMethod: 'paysera', paymentProvider: 'paysera', createdAt: new Date(), total: 10, status: null, userId },
     // Fail-open: a provider-less order with a new-shop payment method is still listed.
@@ -73,7 +73,7 @@ suite('admin order list without imported nopCommerce history (isolated Postgres)
       await prisma.order.create({ data: { ...base, id: order.id, createdAt: order.createdAt, paymentMethod: order.paymentMethod, total: order.total, promoCode: order.promoCode ?? null, email: email(`legacy${index}`), userId, paymentStatus: 'paid' } })
     }
     for (const [index, order] of fresh.entries()) {
-      await prisma.order.create({ data: { ...base, id: order.id, createdAt: order.createdAt, paymentMethod: order.paymentMethod, paymentProvider: order.paymentProvider, total: order.total, promoCode: order.promoCode ?? null, email: email(`new${index}`), userId: order.userId } })
+      await prisma.order.create({ data: { ...base, id: order.id, createdAt: order.createdAt, paymentMethod: order.paymentMethod, paymentProvider: order.paymentProvider, total: order.total, promoCode: order.promoCode ?? null, email: email(`new${index}`), userId: order.userId, paymentStatus: order.paymentStatus ?? 'unpaid' } })
     }
     for (const order of [...legacy, ...fresh]) {
       if (order.status) await prisma.orderStatusRecord.create({ data: { orderId: order.id, status: order.status } })
@@ -102,7 +102,7 @@ suite('admin order list without imported nopCommerce history (isolated Postgres)
     expect(shipped.orders.map((o: { id: string }) => o.id)).toEqual([fresh[0].id])
     expect(shipped.total).toBe(1)
     const paid = await json(listGET, `/api/admin/orders?search=${run}&payment=paid`)
-    expect(paid.total).toBe(0)
+    expect(paid.orders.map((o: { id: string }) => o.id)).toEqual([fresh[0].id])
   })
 
   it('does not find an imported order even by its id or e-mail', async () => {
@@ -121,13 +121,13 @@ suite('admin order list without imported nopCommerce history (isolated Postgres)
   it('counts only new-shop orders in the dashboard and sales figures', async () => {
     const after = await figures()
     expect(after.statsTotal - before.statsTotal).toBe(3)
-    // Revenue is paid orders only: the new orders are unpaid, the imported ones are paid but not new-shop.
-    expect(after.statsRevenue - before.statsRevenue).toBeCloseTo(0, 2)
+    // Revenue is paid orders only: only one new order is paid, the imported ones are paid but not new-shop.
+    expect(after.statsRevenue - before.statsRevenue).toBeCloseTo(24.95, 2)
     expect(after.sales30 - before.sales30).toBe(3)
     expect(after.salesAll - before.salesAll).toBe(3)
     expect(after.breakdownAll - before.breakdownAll).toBe(3)
     const marketing = await json(marketingGET, '/api/admin/marketing/analytics?period=all')
-    const codes = marketing.codeStats.map((c: { code: string }) => c.code)
+    const codes = marketing.codes.map((c: { code: string }) => c.code)
     expect(codes).toContain('NEWCODE')
     expect(codes).not.toContain('LEGACY')
   })

@@ -5,13 +5,16 @@ import { newShopOrderSql } from '@/lib/order-origin-sql'
 
 /**
  * The figures of both admin dashboards (/admin and /account), of /admin/sales/analytics and of
- * /admin/stock-alerts. One definition for each figure, so equal periods show equal numbers:
+ * /admin/stock-alerts, and the definitions that analytics-metrics.ts builds the other analytics
+ * sections from. One definition for each figure, so equal periods show equal numbers:
  *
  * - orders: orders of the new shop (no nopCommerce history) that are not cancelled;
  * - paid orders: those of them with paymentStatus 'paid'. A full refund sets 'refunded', so it
  *   leaves revenue, the average and the units at once;
  * - revenue: what the customers paid for the paid orders (Order.total: VAT and delivery included,
  *   discounts and spent points deducted);
+ * - goods value: list price x ordered quantity of the paid order lines. It is not revenue:
+ *   revenue = goods value - order discounts - spent points + delivery;
  * - units: quantities of the paid orders less the quantities of refunded/completed returns;
  * - days: calendar days in Europe/Riga, "last N days" includes today.
  *
@@ -27,7 +30,7 @@ const RECENT_DAYS = 7
 const ORDER_STATUSES = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] as const
 type OrderStatus = (typeof ORDER_STATUSES)[number]
 
-type Db = Pick<typeof prisma, '$queryRaw'>
+export type Db = Pick<typeof prisma, '$queryRaw'>
 
 export type OrderMetrics = {
   orderCount: number
@@ -66,8 +69,8 @@ export type SalesAnalytics = Pick<OrderMetrics, 'orderCount' | 'paidOrderCount' 
   /** Distinct e-mails of the paid orders. */
   uniqueCustomers: number
   /**
-   * Paid order lines. Units are net of returns and add up to OrderMetrics.itemsSold; the money is
-   * list price x ordered quantity, so order discounts, points, delivery and returns are not in it.
+   * Paid order lines. Units are net of returns and add up to OrderMetrics.itemsSold; `revenue` here
+   * is the goods value, so order discounts, points, delivery and returns are not in it.
    */
   topProducts: { id: string; title: string; qty: number; revenue: number }[]
   topCategories: { cat: string; qty: number; revenue: number }[]
@@ -85,12 +88,18 @@ export type DashboardSummary = { customers: CustomerMetrics; stock: StockMetrics
 
 /** Calendar day in Riga of a Prisma DateTime column (timestamp without time zone, UTC). */
 const rigaDay = (column: Prisma.Sql): Prisma.Sql => Prisma.sql`(${column} AT TIME ZONE 'UTC' AT TIME ZONE ${DASHBOARD_TIME_ZONE}::text)::date`
-const rigaToday = (now: Date): Prisma.Sql => Prisma.sql`(${now.toISOString()}::timestamptz AT TIME ZONE ${DASHBOARD_TIME_ZONE}::text)::date`
+export const rigaToday = (now: Date): Prisma.Sql => Prisma.sql`(${now.toISOString()}::timestamptz AT TIME ZONE ${DASHBOARD_TIME_ZONE}::text)::date`
 const firstDay = (now: Date, days: number): Prisma.Sql => Prisma.sql`(${rigaToday(now)} - ${days - 1}::int)`
+/** Condition on the CTE shop_orders aliased `s`: the last `days` Riga days, or all time when null. */
+export const inPeriod = (days: number | null, now: Date): Prisma.Sql =>
+  days === null ? Prisma.sql`TRUE` : Prisma.sql`s.day BETWEEN ${firstDay(now, days)} AND ${rigaToday(now)}`
+/** ILIKE pattern for a literal substring. */
+export const likePattern = (search: string): string => `%${search.replace(/[\\%_]/g, '\\$&')}%`
 
-const shopOrders = Prisma.sql`
+/** CTE: orders of the new shop; `counted` = not cancelled, `paid` = the orders behind revenue. */
+export const shopOrders = Prisma.sql`
   shop_orders AS (
-    SELECT o.id, o.total, o.items, o.email,
+    SELECT o.id, o.total, o.items, o.email, o."userId", o."createdAt", o."promoCode", o.subtotal, o.discount, o.delivery, o."bonusSpent",
       COALESCE(osr.status, 'pending') AS status,
       COALESCE(osr.status, 'pending') <> 'cancelled' AS counted,
       COALESCE(osr.status, 'pending') <> 'cancelled' AND o."paymentStatus" = 'paid' AS paid,
@@ -100,13 +109,34 @@ const shopOrders = Prisma.sql`
     WHERE ${newShopOrderSql}
   )`
 
-/** Units taken back by order and product; a requested or rejected return changes nothing. */
+/** CTE: units taken back by order and product; a requested or rejected return changes nothing. */
 const returnedUnits = Prisma.sql`
   returned_units AS (
     SELECT r."orderId" AS order_id, item->>'productId' AS product_id, SUM((item->>'quantity')::numeric) AS qty
     FROM "ReturnRequest" r CROSS JOIN LATERAL jsonb_array_elements(r.items) item
     WHERE r.status IN ('refunded', 'completed')
     GROUP BY 1, 2
+  )`
+
+/**
+ * CTEs shop_orders, returned_units and sold_lines: the paid order lines matching `where` (a condition
+ * on shop_orders `s`), one row per order and product, as an order may hold a product in several
+ * lines. `qty` is net of returns, `amount` is the goods value. A line carries one brand and one
+ * category, saved with the order, so products, brands and categories add up to the same sums.
+ * Shades of a variant product are products of their own and are not merged into the parent.
+ */
+export const soldLines = (where: Prisma.Sql): Prisma.Sql => Prisma.sql`
+  ${shopOrders}, ${returnedUnits}, ordered_lines AS (
+    SELECT s.id AS order_id, s.day, item->>'id' AS product_id, MAX(item->>'title') AS title,
+      COALESCE(NULLIF(MAX(item->>'brand'), ''), '—') AS brand, COALESCE(NULLIF(MAX(item->>'category'), ''), '—') AS cat,
+      SUM((item->>'quantity')::numeric) AS qty,
+      SUM((item->>'quantity')::numeric * (item->>'price')::numeric) AS amount
+    FROM shop_orders s CROSS JOIN LATERAL jsonb_array_elements(s.items) item
+    WHERE s.paid AND ${where}
+    GROUP BY 1, 2, 3
+  ), sold_lines AS (
+    SELECT l.order_id, l.day, l.product_id, l.title, l.brand, l.cat, COALESCE(l.amount, 0) AS amount, GREATEST(l.qty - COALESCE(r.qty, 0), 0) AS qty
+    FROM ordered_lines l LEFT JOIN returned_units r ON r.order_id = l.order_id AND r.product_id = l.product_id
   )`
 
 type ChartRow = { date: string; revenue: string; orderCount: number }
@@ -174,54 +204,44 @@ export async function getOrderMetrics(chartDays: number, db: Db = prisma, now: D
   }
 }
 
-type SalesTotalsRow = Omit<SalesAnalytics, 'revenue' | 'avgOrderValue' | 'chart' | 'topProducts' | 'topCategories'> & { revenue: string; avgOrderValue: string }
+export type PeriodTotals = Pick<SalesAnalytics, 'orderCount' | 'paidOrderCount' | 'revenue' | 'avgOrderValue' | 'uniqueCustomers' | 'partialReturnOrderCount'>
+
+/** Orders, revenue, average and buyers of one period: the last `days` Riga days, or all time when null. */
+export async function getPeriodTotals(days: number | null, db: Db = prisma, now: Date = new Date()): Promise<PeriodTotals> {
+  const [totals] = await db.$queryRaw<(Omit<PeriodTotals, 'revenue' | 'avgOrderValue'> & { revenue: string; avgOrderValue: string })[]>(Prisma.sql`
+    WITH ${shopOrders}, ${returnedUnits}
+    SELECT
+      COUNT(*) FILTER (WHERE s.counted)::int AS "orderCount",
+      COUNT(*) FILTER (WHERE s.paid)::int AS "paidOrderCount",
+      COALESCE(SUM(s.total) FILTER (WHERE s.paid), 0)::text AS "revenue",
+      COALESCE(ROUND(AVG(s.total) FILTER (WHERE s.paid), 2), 0)::text AS "avgOrderValue",
+      COUNT(DISTINCT LOWER(s.email)) FILTER (WHERE s.paid)::int AS "uniqueCustomers",
+      COUNT(*) FILTER (WHERE s.paid AND EXISTS (SELECT 1 FROM returned_units r WHERE r.order_id = s.id))::int AS "partialReturnOrderCount"
+    FROM shop_orders s WHERE ${inPeriod(days, now)}`)
+  return { ...totals, revenue: Number(totals.revenue), avgOrderValue: Number(totals.avgOrderValue) }
+}
 
 /** The dashboard figures for one period: the last `days` Riga days, or all time when null. */
 export async function getSalesAnalytics(days: number | null, db: Db = prisma, now: Date = new Date()): Promise<SalesAnalytics> {
-  const inPeriod = days === null ? Prisma.sql`TRUE` : Prisma.sql`s.day BETWEEN ${firstDay(now, days)} AND ${rigaToday(now)}`
   const chartStart = days === null ? Prisma.sql`(SELECT MIN(day) FROM shop_orders WHERE paid)` : firstDay(now, days)
-  // One row per order and product: an order may hold the same product in several lines.
-  const soldLines = Prisma.sql`
-    WITH ${shopOrders}, ${returnedUnits}, ordered_lines AS (
-      SELECT s.id AS order_id, item->>'id' AS product_id, MAX(item->>'title') AS title, COALESCE(MAX(item->>'category'), '—') AS cat,
-        SUM((item->>'quantity')::numeric) AS qty,
-        SUM((item->>'quantity')::numeric * (item->>'price')::numeric) AS amount
-      FROM shop_orders s CROSS JOIN LATERAL jsonb_array_elements(s.items) item
-      WHERE s.paid AND ${inPeriod}
-      GROUP BY 1, 2
-    ), sold_lines AS (
-      SELECT l.product_id, l.title, l.cat, COALESCE(l.amount, 0) AS amount, GREATEST(l.qty - COALESCE(r.qty, 0), 0) AS qty
-      FROM ordered_lines l LEFT JOIN returned_units r ON r.order_id = l.order_id AND r.product_id = l.product_id
-    )`
+  const lines = soldLines(inPeriod(days, now))
 
-  const [totalsRows, chartRows, productRows, categoryRows] = await Promise.all([
-    db.$queryRaw<SalesTotalsRow[]>(Prisma.sql`
-      WITH ${shopOrders}, ${returnedUnits}
-      SELECT
-        COUNT(*) FILTER (WHERE s.counted)::int AS "orderCount",
-        COUNT(*) FILTER (WHERE s.paid)::int AS "paidOrderCount",
-        COALESCE(SUM(s.total) FILTER (WHERE s.paid), 0)::text AS "revenue",
-        COALESCE(ROUND(AVG(s.total) FILTER (WHERE s.paid), 2), 0)::text AS "avgOrderValue",
-        COUNT(DISTINCT LOWER(s.email)) FILTER (WHERE s.paid)::int AS "uniqueCustomers",
-        COUNT(*) FILTER (WHERE s.paid AND EXISTS (SELECT 1 FROM returned_units r WHERE r.order_id = s.id))::int AS "partialReturnOrderCount"
-      FROM shop_orders s WHERE ${inPeriod}`),
+  const [totals, chartRows, productRows, categoryRows] = await Promise.all([
+    getPeriodTotals(days, db, now),
     db.$queryRaw<ChartRow[]>(chartSql(chartStart, now)),
     db.$queryRaw<{ id: string; title: string; qty: number; revenue: string }[]>(Prisma.sql`
-      ${soldLines}
+      WITH ${lines}
       SELECT product_id AS id, MAX(title) AS title, SUM(qty)::int AS qty, SUM(amount)::text AS revenue
       FROM sold_lines WHERE product_id IS NOT NULL
       GROUP BY product_id ORDER BY SUM(amount) DESC, product_id LIMIT 10`),
     db.$queryRaw<{ cat: string; qty: number; revenue: string }[]>(Prisma.sql`
-      ${soldLines}
+      WITH ${lines}
       SELECT cat, SUM(qty)::int AS qty, SUM(amount)::text AS revenue
       FROM sold_lines GROUP BY cat ORDER BY SUM(amount) DESC, cat`),
   ])
 
-  const totals = totalsRows[0]
   return {
     ...totals,
-    revenue: Number(totals.revenue),
-    avgOrderValue: Number(totals.avgOrderValue),
     chart: toChart(chartRows),
     topProducts: productRows.map((row) => ({ ...row, revenue: Number(row.revenue) })),
     topCategories: categoryRows.map((row) => ({ ...row, revenue: Number(row.revenue) })),
@@ -286,7 +306,7 @@ type StockListInput = { group: StockGroup; threshold: number; search: string; li
 
 /** One page of the products behind the getStockMetrics counts, the lowest stock first. */
 export async function getStockList({ group, threshold, search, linkedOnly, limit, offset }: StockListInput, db: Db = prisma): Promise<StockList> {
-  const pattern = `%${search.replace(/[\\%_]/g, '\\$&')}%`
+  const pattern = likePattern(search)
   const where = Prisma.sql`${stockScope} AND ${stockGroup(group, threshold)}
     AND (${!linkedOnly}::boolean OR p."externalId" IS NOT NULL)
     AND (p.title ILIKE ${pattern} OR p.brand ILIKE ${pattern} OR p.sku ILIKE ${pattern})`

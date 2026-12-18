@@ -1,55 +1,48 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { NextRequest } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 
-const { queryRawMock, requireAdminPermissionMock } = vi.hoisted(() => ({
-  queryRawMock: vi.fn(), requireAdminPermissionMock: vi.fn(),
+const { getCohorts, requireAdminPermission } = vi.hoisted(() => ({
+  getCohorts: vi.fn(),
+  requireAdminPermission: vi.fn(),
 }))
 
-vi.mock('server-only', () => ({}))
-vi.mock('@/lib/prisma', () => ({ prisma: { $queryRaw: queryRawMock } }))
-vi.mock('@/lib/server-auth', () => ({ requireAdminPermission: requireAdminPermissionMock }))
+vi.mock('@/lib/admin/analytics-metrics', () => ({ getCohorts }))
+vi.mock('@/lib/server-auth', () => ({ requireAdminPermission }))
+vi.mock('@/lib/observability', () => ({ logApiError: vi.fn() }))
 
 import { GET } from './route'
 
+// The figures themselves are tested on real SQL in lib/admin/analytics-metrics.test.ts.
+const get = (query = ''): Promise<Response> => GET(new NextRequest(`http://localhost/api/admin/analytics/cohorts${query}`))
+
 beforeEach(() => {
   vi.clearAllMocks()
-  requireAdminPermissionMock.mockResolvedValue({ id: 'admin-1', platformRole: 'admin' })
+  requireAdminPermission.mockResolvedValue({ id: 'admin-1' })
 })
 
 describe('GET /api/admin/analytics/cohorts', () => {
-  it('normalizes customer email in both cohort queries', async () => {
-    queryRawMock
-      .mockResolvedValueOnce([{ cohort: new Date('2026-01-01T00:00:00Z'), size: 10 }, { cohort: new Date('2026-02-01T00:00:00Z'), size: 20 }])
-      .mockResolvedValueOnce([{ cohort: new Date('2026-01-01T00:00:00Z'), offset: 1, count: 5 }, { cohort: new Date('2026-02-01T00:00:00Z'), offset: 1, count: 10 }])
-    const response = await GET(new NextRequest('http://localhost/api/admin/analytics/cohorts?months=24'))
-    const body = await response.json()
-
-    expect(response.status).toBe(200)
-    expect(body.months).toBe(24)
-    expect(body.summary.m1).toBe(50)
-    expect(body.summary.cohortGrowth).toBe(100)
-    const sql = queryRawMock.mock.calls.map((call) => Array.from(call[0] as TemplateStringsArray).join(' ')).join(' ')
-    expect(sql).toContain('lower(trim(email)) AS customer_email')
-    expect(sql).toContain('lower(trim(o.email)) AS customer_email')
-    expect(sql).toContain('COUNT(DISTINCT om.customer_email)')
+  it('requires orders.read before reading any sales', async () => {
+    requireAdminPermission.mockResolvedValue(NextResponse.json({ error: 'forbidden' }, { status: 403 }))
+    expect((await get()).status).toBe(403)
+    expect(requireAdminPermission).toHaveBeenCalledWith('orders.read')
+    expect(getCohorts).not.toHaveBeenCalled()
   })
 
-  it('compares the latest two completed cohorts for cohort growth', async () => {
-    const now = new Date()
-    const current = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
-    const previous = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1))
-    const twoMonthsAgo = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 1))
-    queryRawMock
-      .mockResolvedValueOnce([
-        { cohort: twoMonthsAgo, size: 10 },
-        { cohort: previous, size: 20 },
-        { cohort: current, size: 5 },
-      ])
-      .mockResolvedValueOnce([])
+  it.each([
+    ['', 12], ['?months=6', 6], ['?months=12', 12], ['?months=24', 24], ['?months=36', 36], ['?months=7', 12], ['?months=all', 12],
+  ])('answers %s with the report months', async (query, months) => {
+    const figures = { cohorts: [] }
+    getCohorts.mockResolvedValue(figures)
+    const response = await get(query)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(figures)
+    expect(getCohorts).toHaveBeenCalledWith(months)
+  })
 
-    const response = await GET(new NextRequest('http://localhost/api/admin/analytics/cohorts?months=12'))
-    const body = await response.json()
-
-    expect(body.summary.cohortGrowth).toBe(100)
+  it('answers 500, not zeroes, when the figures cannot be read', async () => {
+    getCohorts.mockRejectedValue(new Error('db down'))
+    const response = await get()
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({ error: 'server_error' })
   })
 })

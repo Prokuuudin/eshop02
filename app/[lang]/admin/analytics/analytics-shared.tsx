@@ -1,20 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react';
-
-export type AbcGrade = 'A' | 'B' | 'C';
-export type XyzGrade = 'X' | 'Y' | 'Z';
-
-export type AbcRow = {
-    id: string;
-    title: string;
-    brand: string;
-    qty: number;
-    revenue: number;
-    revenuePct: number;
-    cumPct: number;
-    grade: AbcGrade;
-    xyzGrade: XyzGrade;
-    variationCoeff: number | null;
-};
+import type { AbcGrade, XyzGrade } from '@/lib/admin/analytics-metrics';
 
 export type SeoProduct = {
     id: string;
@@ -33,17 +18,6 @@ export type SeoProduct = {
     issueCount: number;
 };
 
-export function toMonthKey(date: Date | string): string {
-    const d = new Date(date);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
-export function monthDiff(from: string, to: string): number {
-    const [fy, fm] = from.split('-').map(Number);
-    const [ty, tm] = to.split('-').map(Number);
-    return (ty - fy) * 12 + (tm - fm);
-}
-
 export function monthLabel(key: string, locale: string): string {
     const [y, m] = key.split('-').map(Number);
     const date = new Date(y, m - 1, 1);
@@ -51,7 +25,7 @@ export function monthLabel(key: string, locale: string): string {
 }
 
 export function retentionColor(pct: number): string {
-    if (pct === 0) return 'bg-transparent text-gray-300 dark:text-gray-600';
+    if (pct === 0) return 'bg-transparent text-muted-foreground';
     if (pct >= 60) return 'bg-emerald-600 text-white';
     if (pct >= 40) return 'bg-emerald-400 text-white';
     if (pct >= 25) return 'bg-emerald-200 text-emerald-900';

@@ -1,79 +1,49 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest, NextResponse } from 'next/server'
 
-const { queryRawMock, requireAdminPermissionMock } = vi.hoisted(() => ({
-  queryRawMock: vi.fn(), requireAdminPermissionMock: vi.fn(),
+const { getPromoAnalytics, requireAdminPermission } = vi.hoisted(() => ({
+  getPromoAnalytics: vi.fn(),
+  requireAdminPermission: vi.fn(),
 }))
 
-vi.mock('server-only', () => ({}))
-vi.mock('@/lib/prisma', () => ({ prisma: { $queryRaw: queryRawMock } }))
-vi.mock('@/lib/server-auth', () => ({ requireAdminPermission: requireAdminPermissionMock }))
+vi.mock('@/lib/admin/analytics-metrics', () => ({ getPromoAnalytics }))
+vi.mock('@/lib/server-auth', () => ({ requireAdminPermission }))
+vi.mock('@/lib/observability', () => ({ logApiError: vi.fn() }))
 
 import { GET } from './route'
 
-const request = (query = '') => new NextRequest(`http://localhost/api/admin/marketing/analytics${query}`)
+// The figures themselves are tested on real SQL in lib/admin/analytics-metrics.test.ts.
+const get = (query = ''): Promise<Response> => GET(new NextRequest(`http://localhost/api/admin/marketing/analytics${query}`))
 
-beforeEach(() => vi.clearAllMocks())
-
-describe('GET /api/admin/marketing/analytics', () => {
-  it('rejects users without the required permission', async () => {
-    requireAdminPermissionMock.mockResolvedValue(NextResponse.json({ error: 'forbidden' }, { status: 403 }))
-    const response = await GET(request())
-    expect(response.status).toBe(403)
-    expect(queryRawMock).not.toHaveBeenCalled()
-  })
-
-  it('returns operational promo metrics', async () => {
-    requireAdminPermissionMock.mockResolvedValue({ id: 'admin' })
-    queryRawMock
-      .mockResolvedValueOnce([{ totalWithPromo: 2, totalOrders: 10, totalDiscounts: 15, promoRevenue: 150, avgDiscountPercent: 10 }])
-      .mockResolvedValueOnce([{ code: 'SAVE10', count: 2, totalDiscount: 15, revenue: 150, avgOrder: 75 }])
-      .mockResolvedValueOnce([{ cat: 'hair', count: 3, totalDiscount: 15 }])
-      .mockResolvedValueOnce([{ id: 'o1', email: 'a@example.com', promoCode: 'SAVE10', discount: 10, total: 90, createdAt: new Date('2026-08-01T10:00:00Z') }])
-
-    const response = await GET(request('?period=90d'))
-    const body = await response.json()
-
-    expect(response.status).toBe(200)
-    expect(body.period).toBe('90d')
-    expect(body.promoOrderShare).toBe(20)
-    expect(body.discountToRevenue).toBe(10)
-    expect(body.codeStats[0].revenue).toBe(150)
-    expect(body.recentPromoOrders[0].createdAt).toBe('2026-08-01T10:00:00.000Z')
-    expect(queryRawMock).toHaveBeenCalledTimes(4)
-  })
-
-  it('falls back to 30 days and avoids division by zero', async () => {
-    requireAdminPermissionMock.mockResolvedValue({ id: 'admin' })
-    queryRawMock.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([])
-    const body = await (await GET(request('?period=invalid'))).json()
-    expect(body.period).toBe('30d')
-    expect(body.promoOrderShare).toBe(0)
-    expect(body.discountToRevenue).toBe(0)
-  })
-
-  it('returns 500 when aggregation fails', async () => {
-    requireAdminPermissionMock.mockResolvedValue({ id: 'admin' })
-    queryRawMock.mockRejectedValueOnce(new Error('db unavailable'))
-    expect((await GET(request())).status).toBe(500)
-  })
+beforeEach(() => {
+  vi.clearAllMocks()
+  requireAdminPermission.mockResolvedValue({ id: 'admin-1' })
 })
 
+describe('GET /api/admin/marketing/analytics', () => {
+  it('requires orders.read before reading any sales', async () => {
+    requireAdminPermission.mockResolvedValue(NextResponse.json({ error: 'forbidden' }, { status: 403 }))
+    expect((await get()).status).toBe(403)
+    expect(requireAdminPermission).toHaveBeenCalledWith('orders.read')
+    expect(getPromoAnalytics).not.toHaveBeenCalled()
+  })
 
-describe('GET /api/admin/marketing/analytics: imported nopCommerce history', () => {
-  it.each(["?period=30d","?period=all"])('filters every aggregate query to new-shop orders (%s)', async (qs) => {
-    const { Prisma } = await import('@/generated/prisma/client')
-    requireAdminPermissionMock.mockResolvedValue({ id: 'admin-1', email: 'admin@test.com', platformRole: 'admin' })
-    queryRawMock.mockReset()
-    queryRawMock.mockResolvedValue([])
+  it.each([
+    ['', 30], ['?period=7d', 7], ['?period=30d', 30], ['?period=90d', 90], ['?period=all', null],
+    ['?period=bogus', 30], ['?period=toString', 30],
+  ])('answers %s with the shared figures', async (query, days) => {
+    const figures = { paidOrderCount: 2 }
+    getPromoAnalytics.mockResolvedValue(figures)
+    const response = await get(query)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(figures)
+    expect(getPromoAnalytics).toHaveBeenCalledWith(days)
+  })
 
-    const res = await GET(new NextRequest(`http://localhost/api/admin/marketing/analytics${qs}`))
-
-    expect(res.status).toBe(200)
-    expect(queryRawMock.mock.calls.length).toBeGreaterThan(0)
-    for (const [strings, ...values] of queryRawMock.mock.calls) {
-      const sql = Prisma.sql(strings as TemplateStringsArray, ...(values as never[])).sql.replace(/s+/g, ' ')
-      expect(sql).toContain('NOT (o."paymentProvider" IS NULL AND (o."paymentMethod" LIKE')
-    }
+  it('answers 500, not zeroes, when the figures cannot be read', async () => {
+    getPromoAnalytics.mockRejectedValue(new Error('db down'))
+    const response = await get()
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({ error: 'server_error' })
   })
 })

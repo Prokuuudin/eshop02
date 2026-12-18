@@ -122,8 +122,52 @@ describe('getOrderMetrics', () => {
     expect(metrics.chart).toHaveLength(90)
   })
 
+  it('splits revenue into today, yesterday and the calendar month at midnight in Riga', async () => {
+    // Powers of two, so every sum tells which orders are in it.
+    await order({ id: 'before-month', at: '2026-11-30T21:59:59', total: 1 })
+    await order({ id: 'month-start', at: '2026-11-30T22:00:00', total: 2 })
+    await order({ id: 'before-yesterday', at: '2026-12-16T21:59:59', total: 4 })
+    await order({ id: 'yesterday-start', at: '2026-12-16T22:00:00', total: 8 })
+    await order({ id: 'yesterday-end', at: '2026-12-17T21:59:59', total: 16 })
+    await order({ id: 'today-start', at: '2026-12-17T22:00:00', total: 32 })
+    for (const pay of ['unpaid', 'refunded']) await order({ id: pay, pay, total: 1000 })
+    await order({ id: 'cancelled', status: 'cancelled', total: 1000 })
+    await order({ id: 'legacy', method: 'Payments.PaySera', provider: null, total: 1000 })
+
+    expect(await getOrderMetrics(7, db, NOW)).toMatchObject({
+      todayRevenue: 32, yesterdayRevenue: 24, last7DaysRevenue: 60, monthRevenue: 62, last30Days: { revenue: 63 }, revenue: 63,
+    })
+  })
+
+  it('takes yesterday from the previous month and year on 1 January, while UTC is still in December', async () => {
+    await order({ id: 'yesterday', at: '2026-12-31T21:59:59', total: 1 })
+    await order({ id: 'today', at: '2026-12-31T22:00:00', total: 2 })
+
+    const metrics = await getOrderMetrics(7, db, new Date('2026-12-31T22:30:00Z'))
+
+    expect(metrics).toMatchObject({ todayRevenue: 2, yesterdayRevenue: 1, monthRevenue: 2, last7DaysRevenue: 3 })
+  })
+
+  it('counts orders, average, units and partial returns of the last 30 days apart from all time', async () => {
+    await order({ id: 'outside', at: '2026-11-18T21:59:59', total: 100, quantities: [9] })
+    await order({ id: 'inside', at: '2026-11-18T22:00:00', total: 24.95, quantities: [2, 1] })
+    await order({ id: 'today', total: 21.86, quantities: [4] })
+    await order({ id: 'unpaid', pay: 'unpaid', total: 1000, quantities: [50] })
+    await order({ id: 'cancelled', status: 'cancelled', total: 1000, quantities: [50] })
+    await returned('outside', 'refunded', 2)
+    await returned('inside', 'completed', 1)
+
+    // The chart period does not change the 30 days of the tiles.
+    for (const chartDays of [7, 30, 90]) {
+      const metrics = await getOrderMetrics(chartDays, db, NOW)
+      expect(metrics.last30Days).toEqual({ orderCount: 3, paidOrderCount: 2, revenue: 46.81, avgOrderValue: 23.41, itemsSold: 6, partialReturnOrderCount: 1 })
+      expect(metrics).toMatchObject({ orderCount: 4, paidOrderCount: 3, revenue: 146.81, itemsSold: 13, partialReturnOrderCount: 2 })
+    }
+  })
+
   it('returns zeroes for an empty shop', async () => {
-    expect(await getOrderMetrics(7, db, NOW)).toMatchObject({ orderCount: 0, revenue: 0, avgOrderValue: 0, itemsSold: 0, last7DaysRevenue: 0, partialReturnOrderCount: 0 })
+    expect(await getOrderMetrics(7, db, NOW)).toMatchObject({ orderCount: 0, revenue: 0, avgOrderValue: 0, itemsSold: 0, last7DaysRevenue: 0, partialReturnOrderCount: 0,
+      todayRevenue: 0, yesterdayRevenue: 0, monthRevenue: 0, last30Days: { orderCount: 0, paidOrderCount: 0, revenue: 0, avgOrderValue: 0, itemsSold: 0, partialReturnOrderCount: 0 } })
   })
 })
 
@@ -148,6 +192,9 @@ describe('getSalesAnalytics', () => {
     expect(week.revenue).toBe(46.81)
     expect(week.revenue).toBe(dashboard.last7DaysRevenue)
     expect(week.chart).toEqual(dashboard.chart)
+    const month = await getSalesAnalytics(30, db, NOW)
+    for (const key of ['orderCount', 'paidOrderCount', 'revenue', 'avgOrderValue', 'partialReturnOrderCount'] as const) expect(month[key], key).toBe(dashboard.last30Days[key])
+    expect(month.topCategories.reduce((sum, row) => sum + row.qty, 0)).toBe(dashboard.last30Days.itemsSold)
     for (const key of ['orderCount', 'paidOrderCount', 'revenue', 'avgOrderValue', 'partialReturnOrderCount'] as const) expect(all[key], key).toBe(dashboard[key])
     expect(all.topCategories.reduce((sum, row) => sum + row.qty, 0)).toBe(dashboard.itemsSold)
   })

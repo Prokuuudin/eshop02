@@ -66,24 +66,24 @@ export default function UnansweredCustomerRequests(): React.ReactElement {
 
     const content = (
         <>
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-900/40 dark:text-rose-400">
-                <MessageSquareText className="h-6 w-6" />
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-900/40 dark:text-rose-400">
+                <MessageSquareText className="h-5 w-5" />
             </div>
             <div className="min-w-0 flex-1">
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs font-medium text-muted-foreground">
                     {l('Запросы без ответа', 'Unanswered requests', 'Neatbildēti pieprasījumi')}
                 </p>
-                <p className="mt-0.5 text-xl font-bold text-foreground">
+                <p className="text-2xl font-bold leading-tight tabular-nums text-foreground">
                     {requests === null ? '…' : total}
                 </p>
-                <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>
+                <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
             </div>
             <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-gray-500" />
         </>
     );
 
     const className =
-        'group flex items-center gap-4 rounded-2xl border border-border border-l-4 border-l-rose-500 bg-rose-50 p-5 shadow-sm transition-all hover:shadow-md dark:bg-rose-950/20';
+        'group flex items-center gap-3 rounded-2xl border border-border border-l-4 border-l-rose-500 bg-rose-50 px-4 py-3 shadow-sm transition-all hover:shadow-md dark:bg-rose-950/20';
 
     return (
         <Link href="/admin/contact-messages" className={className}>

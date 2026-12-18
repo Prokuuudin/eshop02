@@ -16,14 +16,14 @@ import {
     UserCircle2,
     ArrowRight,
     TrendingUp,
-    Package,
     AlertTriangle,
     ClipboardList,
 } from 'lucide-react';
 import { type User } from '@/lib/auth';
-import { formatEuro } from '@/lib/utils';
 import { PENDING_CARD_REQUESTS_URL } from '@/lib/admin/card-requests';
 import type { DashboardSummary, OrderMetrics } from '@/lib/admin/dashboard-metrics';
+import InfoHint from '@/components/admin/InfoHint';
+import RevenueTile, { STRETCHED_LINK } from '@/components/admin/RevenueTile';
 import UnansweredCustomerRequests from '@/components/admin/UnansweredCustomerRequests';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 
@@ -166,36 +166,47 @@ const NAV_SECTIONS: NavSection[] = [
     },
 ];
 
+/** The whole tile follows the link of its label; the info button stays a button of its own. */
 function KpiCard({
     icon: Icon,
     label,
-    value,
-    sub,
+    hint,
+    figures,
+    notes = [],
     href,
     tone,
 }: {
     icon: React.ElementType;
     label: string;
-    value: string;
-    sub?: string;
+    hint: string;
+    /** Two figures side by side need a caption each. */
+    figures: { value: string; caption?: string }[];
+    notes?: string[];
     href: string;
     tone: CardTone;
 }) {
     return (
-        <Link
-            href={href}
-            className={`group flex items-center gap-4 rounded-2xl border border-border border-l-4 p-5 shadow-sm transition-all hover:shadow-md ${CARD_TONES[tone].surface}`}
-        >
-            <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${CARD_TONES[tone].icon}`}>
-                <Icon className="h-6 w-6" />
+        <div className={`group relative flex items-center gap-3 rounded-2xl border border-border border-l-4 px-4 py-3 shadow-sm transition-all hover:shadow-md ${CARD_TONES[tone].surface}`}>
+            <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${CARD_TONES[tone].icon}`}>
+                <Icon className="h-5 w-5" />
             </div>
             <div className="min-w-0 flex-1">
-                <p className="text-xs text-muted-foreground">{label}</p>
-                <p className="mt-0.5 text-xl font-bold text-foreground">{value}</p>
-                {sub && <p className="mt-0.5 text-xs text-muted-foreground">{sub}</p>}
+                <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <Link href={href} className={STRETCHED_LINK}>{label}</Link>
+                    <InfoHint label={label} text={hint} />
+                </div>
+                <div className="flex flex-wrap gap-x-5">
+                    {figures.map(({ value, caption }) => (
+                        <div key={caption ?? label}>
+                            <p className="text-2xl font-bold leading-tight tabular-nums text-foreground">{value}</p>
+                            {caption && <p className="text-xs text-muted-foreground">{caption}</p>}
+                        </div>
+                    ))}
+                </div>
+                {notes.map((note) => <p key={note} className="text-xs text-muted-foreground">{note}</p>)}
             </div>
             <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-gray-500" />
-        </Link>
+        </div>
     );
 }
 
@@ -328,59 +339,67 @@ export default function AdminAccountDashboard({ user }: { user: User }): React.R
                     {l('Сводка', 'Summary', 'Kopsavilkums')}
                 </h2>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <RevenueTile
+                        stats={orderStats}
+                        placeholder="…"
+                        href="/admin/sales/analytics"
+                        labelClassName="text-xs font-medium"
+                        valueClassName="xl:text-5xl xl:leading-tight"
+                        className={`rounded-2xl border-l-4 p-4 sm:col-span-2 xl:row-span-2 ${CARD_TONES.blue.surface}`}
+                        icon={
+                            <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${CARD_TONES.blue.icon}`}>
+                                <TrendingUp className="h-5 w-5" />
+                            </div>
+                        }
+                    />
                     <KpiCard
                         icon={ClipboardList}
-                        label={l('Заказов сегодня', 'Orders today', 'Pasūtījumi šodien')}
-                        value={orderStats ? String(orderStats.todayOrderCount) : '…'}
-                        sub={l('Без отменённых', 'Cancelled excluded', 'Bez atceltajiem')}
+                        label={l('Заказы сегодня', 'Orders today', 'Pasūtījumi šodien')}
+                        hint={l(
+                            'Заказы интернет-магазина без отменённых, время Риги.',
+                            'Online shop orders, cancelled excluded, Riga time.',
+                            'Interneta veikala pasūtījumi bez atceltajiem, Rīgas laiks.'
+                        )}
+                        figures={[{ value: orderStats ? String(orderStats.todayOrderCount) : '…' }]}
+                        notes={orderStats ? [`${l('Всё время', 'All time', 'Viss laiks')}: ${orderStats.orderCount}`] : []}
                         href="/admin/orders"
                         tone="emerald"
                     />
                     <KpiCard
-                        icon={TrendingUp}
-                        label={l('Оплаченная выручка за 7 дней', 'Paid revenue for 7 days', 'Apmaksātie ieņēmumi par 7 dienām')}
-                        value={orderStats ? formatEuro(orderStats.last7DaysRevenue, locale) : '…'}
-                        sub={l(
-                            'Включая сегодня, по дате заказа, с НДС и доставкой. Суммы частичных возвратов не вычтены',
-                            'Today included, by order date, incl. VAT and delivery. Partial return amounts not deducted',
-                            'Ieskaitot šodienu, pēc pasūtījuma datuma, ar PVN un piegādi. Daļējas atgriešanas summas nav atskaitītas'
-                        )}
-                        href="/admin/sales/analytics"
-                        tone="blue"
-                    />
-                    <KpiCard
                         icon={AlertTriangle}
-                        label={l('Активные товары: нет в наличии / 1–5 шт.', 'Active products: out of stock / 1–5 units', 'Aktīvās preces: nav noliktavā / 1–5 gab.')}
-                        value={summary ? `${summary.stock.outOfStock} / ${summary.stock.lowStock}` : '…'}
-                        sub={summary && summary.stock.unconfirmedLow > 0
-                            ? l(
-                                `Не учтены без связи с GrinS: ${summary.stock.unconfirmedLow} (условный остаток)`,
-                                `Not counted, no GrinS link: ${summary.stock.unconfirmedLow} (conditional stock)`,
-                                `Nav ieskaitītas bez GrinS saites: ${summary.stock.unconfirmedLow} (nosacīts atlikums)`
-                            )
-                            : undefined}
+                        label={l('Остатки товаров', 'Stock', 'Preču atlikumi')}
+                        hint={l(
+                            'Активные товары, связанные с GrinS. У товаров без связи остаток условный, поэтому они показаны отдельно и в два числа не входят.',
+                            'Active products linked to GrinS. Products without a link have a conditional stock, so they are shown separately and are not in the two figures.',
+                            'Aktīvās preces, kas saistītas ar GrinS. Precēm bez saites atlikums ir nosacīts, tāpēc tās parādītas atsevišķi un abos skaitļos neietilpst.'
+                        )}
+                        figures={[
+                            { value: summary ? String(summary.stock.outOfStock) : '…', caption: l('нет в наличии', 'out of stock', 'nav noliktavā') },
+                            { value: summary ? String(summary.stock.lowStock) : '…', caption: l('1–5 шт.', '1–5 units', '1–5 gab.') },
+                        ]}
+                        notes={summary && summary.stock.unconfirmedLow > 0
+                            ? [`${l('Без связи с GrinS', 'No GrinS link', 'Bez GrinS saites')}: ${summary.stock.unconfirmedLow}`]
+                            : []}
                         href="/admin/stock-alerts"
                         tone="amber"
                     />
                     <KpiCard
-                        icon={Package}
-                        label={l('Заказы без отменённых', 'Orders, cancelled excluded', 'Pasūtījumi bez atceltajiem')}
-                        value={orderStats ? String(orderStats.orderCount) : '…'}
-                        sub={l('За всё время, интернет-магазин', 'All time, online shop', 'Visā laikā, interneta veikals')}
-                        href="/admin/orders"
-                        tone="violet"
-                    />
-                    <KpiCard
                         icon={Users}
-                        label={l('Активированные клиенты: новые за 7 дней / всего', 'Activated customers: new in 7 days / total', 'Aktivizētie klienti: jauni 7 dienās / kopā')}
-                        value={summary ? `${summary.customers.newLast7Days} / ${summary.customers.activated}` : '…'}
-                        sub={summary && summary.customers.activationDateUnknown > 0
-                            ? l(
-                                `Дата первой активации неизвестна: ${summary.customers.activationDateUnknown}`,
-                                `First activation date unknown: ${summary.customers.activationDateUnknown}`,
-                                `Pirmās aktivizācijas datums nav zināms: ${summary.customers.activationDateUnknown}`
-                            )
-                            : undefined}
+                        label={l('Активированные клиенты', 'Activated customers', 'Aktivizētie klienti')}
+                        hint={[
+                            l(
+                                'Задали свой пароль и имеют карту клиента. Новые считаются по первой активации.',
+                                'Own password set and a client card. New customers are counted by the first activation.',
+                                'Iestatīta sava parole un ir klienta karte. Jaunos skaita pēc pirmās aktivizācijas.'
+                            ),
+                            summary && summary.customers.activationDateUnknown > 0 && l(
+                                `Без даты активации: ${summary.customers.activationDateUnknown}, они входят только в общее число.`,
+                                `No activation date: ${summary.customers.activationDateUnknown}, counted only in the total.`,
+                                `Bez aktivizācijas datuma: ${summary.customers.activationDateUnknown}, tie ir tikai kopskaitā.`
+                            ),
+                        ].filter(Boolean).join(' ')}
+                        figures={[{ value: summary ? String(summary.customers.activated) : '…' }]}
+                        notes={summary ? [`${l('Новых за 7 дней', 'New in 7 days', 'Jauni 7 dienās')}: ${summary.customers.newLast7Days}`] : []}
                         href="/admin/client-barcodes"
                         tone="pink"
                     />

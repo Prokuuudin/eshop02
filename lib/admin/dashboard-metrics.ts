@@ -26,6 +26,8 @@ import { newShopOrderSql } from '@/lib/order-origin-sql'
 export const DASHBOARD_TIME_ZONE = 'Europe/Riga'
 export const LOW_STOCK_MAX = 5
 const RECENT_DAYS = 7
+/** Main period of the order tiles on both dashboards. */
+const TILE_DAYS = 30
 
 const ORDER_STATUSES = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] as const
 type OrderStatus = (typeof ORDER_STATUSES)[number]
@@ -41,7 +43,13 @@ export type OrderMetrics = {
   revenue: number
   avgOrderValue: number
   itemsSold: number
+  todayRevenue: number
+  yesterdayRevenue: number
   last7DaysRevenue: number
+  /** Calendar month in Riga, from its first day to today. */
+  monthRevenue: number
+  /** The same figures as above for the last 30 days, whatever the chart period is. */
+  last30Days: Pick<OrderMetrics, 'orderCount' | 'paidOrderCount' | 'revenue' | 'avgOrderValue' | 'itemsSold' | 'partialReturnOrderCount'>
   /** Paid orders with a refunded/completed return whose money is not deducted from revenue. */
   partialReturnOrderCount: number
   /** Shown on /admin/orders. */
@@ -152,35 +160,42 @@ const toChart = (rows: ChartRow[]): OrderMetrics['chart'] => rows.map((row) => (
 
 type TotalsRow = {
   orderCount: number; totalOrderCount: number; todayOrderCount: number; paidOrderCount: number
-  revenue: string; avgOrderValue: string; last7DaysRevenue: string; shippedDeliveredRevenue: string
+  revenue: string; avgOrderValue: string; shippedDeliveredRevenue: string
+  todayRevenue: string; yesterdayRevenue: string; last7DaysRevenue: string; monthRevenue: string
 }
-type UnitsRow = { itemsSold: number; partialReturnOrderCount: number }
+type UnitsRow = { itemsSold: number; last30DaysItemsSold: number; partialReturnOrderCount: number }
 
 export async function getOrderMetrics(chartDays: number, db: Db = prisma, now: Date = new Date()): Promise<OrderMetrics> {
-  const [totalsRows, unitsRows, statusRows, chartRows] = await Promise.all([
+  const today = rigaToday(now)
+  const [totalsRows, unitsRows, last30Days, statusRows, chartRows] = await Promise.all([
     // Money is summed and rounded as numeric and leaves SQL as text, never as a float.
     db.$queryRaw<TotalsRow[]>(Prisma.sql`
       WITH ${shopOrders}
       SELECT
         COUNT(*) FILTER (WHERE counted)::int AS "orderCount",
         COUNT(*)::int AS "totalOrderCount",
-        COUNT(*) FILTER (WHERE counted AND day = ${rigaToday(now)})::int AS "todayOrderCount",
+        COUNT(*) FILTER (WHERE counted AND day = ${today})::int AS "todayOrderCount",
         COUNT(*) FILTER (WHERE paid)::int AS "paidOrderCount",
         COALESCE(SUM(total) FILTER (WHERE paid), 0)::text AS "revenue",
         COALESCE(ROUND(AVG(total) FILTER (WHERE paid), 2), 0)::text AS "avgOrderValue",
-        COALESCE(SUM(total) FILTER (WHERE paid AND day BETWEEN ${firstDay(now, RECENT_DAYS)} AND ${rigaToday(now)}), 0)::text AS "last7DaysRevenue",
+        COALESCE(SUM(total) FILTER (WHERE paid AND day = ${today}), 0)::text AS "todayRevenue",
+        COALESCE(SUM(total) FILTER (WHERE paid AND day = ${today} - 1), 0)::text AS "yesterdayRevenue",
+        COALESCE(SUM(total) FILTER (WHERE paid AND day BETWEEN ${firstDay(now, RECENT_DAYS)} AND ${today}), 0)::text AS "last7DaysRevenue",
+        COALESCE(SUM(total) FILTER (WHERE paid AND day BETWEEN date_trunc('month', ${today}::timestamp)::date AND ${today}), 0)::text AS "monthRevenue",
         COALESCE(SUM(total) FILTER (WHERE status IN ('shipped', 'delivered')), 0)::text AS "shippedDeliveredRevenue"
       FROM shop_orders`),
     db.$queryRaw<UnitsRow[]>(Prisma.sql`
       WITH ${shopOrders}, ${returnedUnits}, sold AS (
-        SELECT
+        SELECT ${inPeriod(TILE_DAYS, now)} AS in_tile_days,
           (SELECT COALESCE(SUM((item->>'quantity')::numeric), 0) FROM jsonb_array_elements(s.items) item) AS ordered,
           (SELECT SUM(r.qty) FROM returned_units r WHERE r.order_id = s.id) AS returned
         FROM shop_orders s WHERE s.paid
       )
       SELECT COALESCE(SUM(GREATEST(ordered - COALESCE(returned, 0), 0)), 0)::int AS "itemsSold",
+        COALESCE(SUM(GREATEST(ordered - COALESCE(returned, 0), 0)) FILTER (WHERE in_tile_days), 0)::int AS "last30DaysItemsSold",
         COUNT(returned)::int AS "partialReturnOrderCount"
       FROM sold`),
+    getPeriodTotals(TILE_DAYS, db, now),
     db.$queryRaw<{ status: string; count: number }[]>(Prisma.sql`
       WITH ${shopOrders} SELECT status, COUNT(*)::int AS count FROM shop_orders GROUP BY status`),
     db.$queryRaw<ChartRow[]>(chartSql(firstDay(now, chartDays), now)),
@@ -195,7 +210,18 @@ export async function getOrderMetrics(chartDays: number, db: Db = prisma, now: D
     paidOrderCount: totals.paidOrderCount,
     revenue: Number(totals.revenue),
     avgOrderValue: Number(totals.avgOrderValue),
+    todayRevenue: Number(totals.todayRevenue),
+    yesterdayRevenue: Number(totals.yesterdayRevenue),
     last7DaysRevenue: Number(totals.last7DaysRevenue),
+    monthRevenue: Number(totals.monthRevenue),
+    last30Days: {
+      orderCount: last30Days.orderCount,
+      paidOrderCount: last30Days.paidOrderCount,
+      revenue: last30Days.revenue,
+      avgOrderValue: last30Days.avgOrderValue,
+      itemsSold: unitsRows[0].last30DaysItemsSold,
+      partialReturnOrderCount: last30Days.partialReturnOrderCount,
+    },
     shippedDeliveredRevenue: Number(totals.shippedDeliveredRevenue),
     itemsSold: unitsRows[0].itemsSold,
     partialReturnOrderCount: unitsRows[0].partialReturnOrderCount,

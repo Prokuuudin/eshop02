@@ -12,6 +12,8 @@ import { hasAdminPermission } from '@/lib/admin-permissions';
 import { formatOrderAddressLatvian } from '@/lib/order-address';
 import { ArrowRight, ChevronDown, Info, Star } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import InfoHint from '@/components/admin/InfoHint';
+import RevenueTile, { useRevenueHint } from '@/components/admin/RevenueTile';
 import { getAdminDashboardCards, type AdminDashboardCard } from './admin-dashboard-cards';
 import { PAYMENT_COLORS, paymentStatusLabels } from './orders/order-config';
 import type { OrderMetrics } from '@/lib/admin/dashboard-metrics';
@@ -65,6 +67,8 @@ export default function AdminPage(): React.ReactElement {
         label: `${d.date.slice(8, 10)}.${d.date.slice(5, 7)}`,
         value: d.revenue,
     }));
+    const revenueHint = useRevenueHint();
+    const chartTitle = l('Оплаченная выручка по дням заказа', 'Paid revenue by order day', 'Apmaksātie ieņēmumi pēc pasūtījuma dienas');
     const chartPeriodRevenue = (stats?.chart ?? []).reduce((s, d) => s + d.revenue, 0);
     const chartPeriodOrderCount = (stats?.chart ?? []).reduce((s, d) => s + d.orderCount, 0);
 
@@ -354,36 +358,47 @@ export default function AdminPage(): React.ReactElement {
             )}
 
             {/* Statistics */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
-                <div className="group flex flex-col bg-card rounded-xl border border-border p-5 shadow-sm hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600 transition-all">
-                    <p className="text-muted-foreground text-sm">📦 {t('admin.stats.totalOrders')}</p>
-                    <p className="text-3xl font-bold mt-2 text-foreground">{stats ? stats.orderCount : '—'}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{t('admin.stats.totalOrdersNote')}</p>
-                </div>
-                <div className="group flex flex-col bg-card rounded-xl border border-border p-5 shadow-sm hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600 transition-all">
-                    <p className="text-muted-foreground text-sm">💰 {t('admin.stats.totalRevenue')}</p>
-                    <p className="text-3xl font-bold mt-2 text-foreground">{stats ? formatEuro(stats.revenue, locale) : '—'}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{t('admin.stats.totalRevenueNote')}</p>
-                    {stats && stats.partialReturnOrderCount > 0 && (
-                        <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-                            {l(
-                                `Заказов с возвратом товаров: ${stats.partialReturnOrderCount}. Сумма возврата не вычтена`,
-                                `Orders with returned goods: ${stats.partialReturnOrderCount}. The amount is not deducted`,
-                                `Pasūtījumi ar preču atgriešanu: ${stats.partialReturnOrderCount}. Summa nav atskaitīta`
-                            )}
-                        </p>
-                    )}
-                </div>
-                <div className="group flex flex-col bg-card rounded-xl border border-border p-5 shadow-sm hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600 transition-all">
-                    <p className="text-muted-foreground text-sm">💵 {t('admin.stats.averageOrder')}</p>
-                    <p className="text-3xl font-bold mt-2 text-foreground">{stats ? formatEuro(stats.avgOrderValue, locale) : '—'}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{t('admin.stats.averageOrderNote')}</p>
-                </div>
-                <div className="group flex flex-col bg-card rounded-xl border border-border p-5 shadow-sm hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600 transition-all">
-                    <p className="text-muted-foreground text-sm">📋 {t('admin.stats.itemsSold')}</p>
-                    <p className="text-3xl font-bold mt-2 text-foreground">{stats ? stats.itemsSold : '—'}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{t('admin.stats.itemsSoldNote')}</p>
-                </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-5 gap-4 mb-8">
+                <RevenueTile
+                    stats={stats}
+                    placeholder="—"
+                    marker="💰"
+                    labelClassName="text-sm"
+                    className="rounded-xl bg-card px-4 py-3 hover:border-gray-300 dark:hover:border-gray-600 sm:col-span-3 xl:col-span-2"
+                />
+                {[
+                    {
+                        marker: '📦',
+                        label: t('admin.stats.orders30Days'),
+                        hint: t('admin.stats.orders30DaysHint'),
+                        value: stats?.last30Days.orderCount.toLocaleString(locale),
+                        notes: stats ? [`${t('admin.stats.paid')}: ${stats.last30Days.paidOrderCount.toLocaleString(locale)}`, `${t('admin.stats.allTime')}: ${stats.orderCount.toLocaleString(locale)}`] : [],
+                    },
+                    {
+                        marker: '💵',
+                        label: t('admin.stats.averageOrder30Days'),
+                        hint: t('admin.stats.averageOrder30DaysHint'),
+                        value: stats ? formatEuro(stats.last30Days.avgOrderValue, locale) : undefined,
+                        notes: stats ? [`${t('admin.stats.allTime')}: ${formatEuro(stats.avgOrderValue, locale)}`] : [],
+                    },
+                    {
+                        marker: '📋',
+                        label: t('admin.stats.itemsSold30Days'),
+                        hint: t('admin.stats.itemsSold30DaysHint'),
+                        value: stats?.last30Days.itemsSold.toLocaleString(locale),
+                        notes: stats ? [`${t('admin.stats.allTime')}: ${stats.itemsSold.toLocaleString(locale)}`] : [],
+                    },
+                ].map(({ marker, label, hint, value, notes }) => (
+                    <div key={marker} className="flex flex-col bg-card rounded-xl border border-border px-4 py-3 shadow-sm hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600 transition-all">
+                        <div className="flex items-center gap-1.5 text-muted-foreground text-sm">
+                            <span aria-hidden="true">{marker}</span>
+                            <span>{label}</span>
+                            <InfoHint label={label} text={hint} />
+                        </div>
+                        <p className="mt-0.5 text-3xl font-bold leading-tight tabular-nums text-foreground">{value ?? '—'}</p>
+                        {notes.map((note) => <p key={note} className="text-xs text-muted-foreground">{note}</p>)}
+                    </div>
+                ))}
             </div>
 
             {/* Pending orders alert */}
@@ -434,9 +449,12 @@ export default function AdminPage(): React.ReactElement {
             <div className="hidden sm:block bg-card rounded-lg border border-border p-6 mb-8">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <div>
-                        <h2 className="text-lg font-semibold text-foreground">{l('Оплаченная выручка по дням заказа', 'Paid revenue by order day', 'Apmaksātie ieņēmumi pēc pasūtījuma dienas')}</h2>
+                        <div className="flex items-center gap-2">
+                            <h2 className="text-lg font-semibold text-foreground">{chartTitle}</h2>
+                            <InfoHint label={chartTitle} text={revenueHint} />
+                        </div>
                         <p className="text-sm text-muted-foreground mt-0.5">
-                            {l('За период', 'Period total', 'Perioda kopā')}: <span className="font-medium text-foreground">{formatEuro(chartPeriodRevenue, locale)}</span> · {l('оплаченных заказов', 'paid orders', 'apmaksāti pasūtījumi')}: {chartPeriodOrderCount} · {l('включая сегодня, время Риги; суммы частичных возвратов не вычтены', 'today included, Riga time; partial return amounts not deducted', 'ieskaitot šodienu, Rīgas laiks; daļējas atgriešanas summas nav atskaitītas')}
+                            {l('За период', 'Period total', 'Perioda kopā')}: <span className="font-medium text-foreground">{formatEuro(chartPeriodRevenue, locale)}</span> · {l('оплаченных заказов', 'paid orders', 'apmaksāti pasūtījumi')}: {chartPeriodOrderCount}
                         </p>
                     </div>
                     <div className="flex gap-1">

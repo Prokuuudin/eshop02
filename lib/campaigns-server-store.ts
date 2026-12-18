@@ -7,11 +7,12 @@ import type { ServerUser } from '@/lib/server-auth'
 import { appendServerAudit } from '@/lib/server-audit'
 import { brandLineIdList, invalidBrandLineIds } from '@/lib/brand-lines/brand-line-membership'
 import {
-  PROMO_CAMPAIGNS_KEY, campaignActiveFlag, parseCampaignType, readPromoCampaigns,
-  secondItemProductsOutsideBrand, SECOND_ITEM_ONLY_FIELDS, validateSecondItemCampaignInput,
+  BUY_X_GET_Y_ONLY_FIELDS, PROMO_CAMPAIGNS_KEY, campaignActiveFlag, isBuyXGetYEnabled, parseCampaignType, readPromoCampaigns,
+  secondItemProductsOutsideBrand, SECOND_ITEM_ONLY_FIELDS, validateBuyXGetYCampaignInput, validateSecondItemCampaignInput,
   type PromoCampaign,
 } from '@/lib/promo-campaigns'
 import { SECOND_ITEM_DISCOUNT_TYPE } from '@/lib/second-item-discount'
+import { BUY_X_GET_Y_TYPE } from '@/lib/buy-x-get-y'
 
 type AuditContext = { actor: ServerUser; request: NextRequest }
 type Tx = ExtendedTransactionClient
@@ -22,7 +23,8 @@ export type CampaignMutationResult<T> = Success<T> | Failure
 const CAMPAIGN_FIELDS = [
   'name', 'description', 'showOldPrice', 'type', 'discountPercent', 'startDate', 'endDate',
   'active', 'targetCategories', 'targetSubcategories', 'targetBrands', 'targetBrandLineIds',
-  'minOrderAmount', 'productIds', 'excludedProductIds', 'excludeSaleItems', 'maxPairs', 'createdAt',
+  'minOrderAmount', 'productIds', 'excludedProductIds', 'excludeSaleItems', 'maxPairs',
+  'giftMechanic', 'buyQuantity', 'getQuantity', 'maxApplications', 'createdAt',
 ] as const satisfies ReadonlyArray<keyof PromoCampaign>
 
 function fingerprint(value: unknown) {
@@ -83,7 +85,14 @@ export async function createAdminCampaign(
       if (outsideBrand.length > 0) return invalid(422, { error: 'products_not_in_brand', ids: outsideBrand })
       secondItem = checked.fields
     }
-    const targetBrandLineIds = secondItem ? [] : brandLineIdList(body.targetBrandLineIds)
+    let gift: Partial<PromoCampaign> | undefined
+    if (type === BUY_X_GET_Y_TYPE) {
+      if (body.active !== false && !isBuyXGetYEnabled()) return invalid(409, { error: 'buy_x_get_y_disabled' })
+      const checked = await validateBuyXGetYCampaignInput(tx, body as Record<string, unknown>)
+      if (!checked.ok) return checked
+      gift = checked.fields
+    }
+    const targetBrandLineIds = secondItem ? [] : gift?.targetBrandLineIds ?? brandLineIdList(body.targetBrandLineIds)
     const invalidLines = await invalidBrandLineIds(tx, targetBrandLineIds)
     if (invalidLines.length > 0) return invalid(422, { error: 'invalid_brand_lines', ids: invalidLines })
     const now = new Date().toISOString()
@@ -93,12 +102,12 @@ export async function createAdminCampaign(
       id: `campaign-${timestamp}`, name, description: String(body.description ?? '').trim(),
       showOldPrice: body.showOldPrice !== false, type,
       discountPercent: type === 'discount' ? Math.min(100, Math.max(0, Number(body.discountPercent) || 0)) : 0,
-      startDate, endDate, active: campaignActiveFlag(startDate, body.active),
+      startDate, endDate, active: gift && !isBuyXGetYEnabled() ? false : campaignActiveFlag(startDate, body.active),
       targetCategories: Array.isArray(body.targetCategories) ? [...new Set(body.targetCategories.map(String).filter(Boolean))] : [],
       targetSubcategories: Array.isArray(body.targetSubcategories) ? [...new Set(body.targetSubcategories.map(String).filter(Boolean))] : [],
       targetBrands: Array.isArray(body.targetBrands) ? [...new Set(body.targetBrands.map(String).filter(Boolean))] : [],
       targetBrandLineIds, minOrderAmount: Math.max(0, Number(body.minOrderAmount) || 0),
-      ...secondItem, createdAt: now, updatedAt: now,
+      ...secondItem, ...gift, createdAt: now, updatedAt: now,
     }
     data.push(item)
     await writeCampaigns(tx, data)
@@ -136,21 +145,28 @@ export async function updateAdminCampaign(
       if (outsideBrand.length > 0) return invalid(422, { error: 'products_not_in_brand', ids: outsideBrand })
       secondItem = checked.fields
     }
-    const targetBrandLineIds = secondItem ? [] : brandLineIdList(merged.targetBrandLineIds)
+    let gift: Partial<PromoCampaign> | undefined
+    if (type === BUY_X_GET_Y_TYPE) {
+      if (body.active === true && !isBuyXGetYEnabled()) return invalid(409, { error: 'buy_x_get_y_disabled' })
+      const checked = await validateBuyXGetYCampaignInput(tx, merged as Record<string, unknown>, body.productIds !== undefined || body.excludedProductIds !== undefined)
+      if (!checked.ok) return checked
+      gift = checked.fields
+    }
+    const targetBrandLineIds = secondItem ? [] : gift?.targetBrandLineIds ?? brandLineIdList(merged.targetBrandLineIds)
     if (!secondItem && body.targetBrandLineIds !== undefined) {
       const invalidLines = await invalidBrandLineIds(tx, targetBrandLineIds)
       if (invalidLines.length > 0) return invalid(422, { error: 'invalid_brand_lines', ids: invalidLines })
     }
     const candidate: PromoCampaign = {
       ...before, ...body, id, name, type, startDate, endDate,
-      active: campaignActiveFlag(startDate, merged.active),
+      active: gift && !isBuyXGetYEnabled() ? false : campaignActiveFlag(startDate, merged.active),
       description: String(merged.description ?? '').trim(), showOldPrice: merged.showOldPrice !== false,
       discountPercent: type === 'discount' ? Math.min(100, Math.max(0, Number(merged.discountPercent) || 0)) : 0,
       minOrderAmount: Math.max(0, Number(merged.minOrderAmount) || 0),
       targetCategories: Array.isArray(merged.targetCategories) ? [...new Set(merged.targetCategories.map(String).filter(Boolean))] : [],
       targetSubcategories: Array.isArray(merged.targetSubcategories) ? [...new Set(merged.targetSubcategories.map(String).filter(Boolean))] : [],
       targetBrands: Array.isArray(merged.targetBrands) ? [...new Set(merged.targetBrands.map(String).filter(Boolean))] : [],
-      targetBrandLineIds, ...(secondItem ?? SECOND_ITEM_ONLY_FIELDS), updatedAt: before.updatedAt,
+      targetBrandLineIds, ...BUY_X_GET_Y_ONLY_FIELDS, ...(secondItem ?? gift ?? SECOND_ITEM_ONLY_FIELDS), updatedAt: before.updatedAt,
     }
     const changes = campaignChanges(before, candidate)
     if (changes.fields.length === 0) return { ok: true, value: before, changed: false }

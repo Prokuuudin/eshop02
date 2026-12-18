@@ -321,7 +321,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     let created = await createServerOrder(orderBase, async (tx, currentBonusBalance) => {
       const pricing = await recomputeOrderPricing({
-        items: lines.map(({ id, quantity }) => ({ id, quantity })),
+        items: lines.map(({ id, quantity, selectedVariants }) => ({
+          id, quantity, ...(selectedVariants?.length ? { variantKey: buildLineKey(id, selectedVariants) } : {}),
+        })),
         promoCode,
         country,
         deliveryMethod,

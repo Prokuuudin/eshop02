@@ -14,6 +14,14 @@ import {
   SECOND_ITEM_DISCOUNT_TYPE,
   type SecondItemSettings,
 } from '@/lib/second-item-discount'
+import {
+  BUY_X_GET_Y_TYPE,
+  buyXGetYGroupKey,
+  calculateBuyXGetYCampaigns,
+  normalizeBuyXGetYSettings,
+  type GiftMechanic,
+} from '@/lib/buy-x-get-y'
+import { asSpecs, isVariantParent } from '@/lib/product-variants'
 
 export const PROMO_CAMPAIGNS_KEY = 'promo-campaigns'
 
@@ -21,7 +29,7 @@ export type PromoCampaign = {
   id: string
   name: string
   description: string
-  type: 'discount' | 'gift' | 'bundle' | 'free_shipping' | typeof SECOND_ITEM_DISCOUNT_TYPE
+  type: 'discount' | 'gift' | 'bundle' | 'free_shipping' | typeof SECOND_ITEM_DISCOUNT_TYPE | typeof BUY_X_GET_Y_TYPE
   discountPercent: number
   showOldPrice?: boolean
   startDate: string
@@ -33,11 +41,17 @@ export type PromoCampaign = {
   /** Product lines (BrandLine ids); a selected line covers its whole subtree. */
   targetBrandLineIds?: string[]
   minOrderAmount: number
-  /** second_item_discount only (see lib/second-item-discount.ts). */
+  /** second_item_discount (see lib/second-item-discount.ts) and buy_x_get_y. */
   productIds?: string[]
   excludedProductIds?: string[]
   excludeSaleItems?: boolean
+  /** second_item_discount only. */
   maxPairs?: number | null
+  /** buy_x_get_y only (see lib/buy-x-get-y.ts). */
+  giftMechanic?: GiftMechanic
+  buyQuantity?: number
+  getQuantity?: number
+  maxApplications?: number | null
   createdAt: string
   updatedAt: string
 }
@@ -58,7 +72,17 @@ export function campaignActiveFlag(startDate: string, requested: unknown, now = 
   return startDate.slice(0, 10) > localDay(now) || requested !== false
 }
 
+/**
+ * Release switch of buy_x_get_y: until the cart, orders, invoices and returns support free
+ * units, such a campaign can only be saved as an inactive draft and is never applied.
+ * Read per request; anything but "true" keeps it off.
+ */
+export function isBuyXGetYEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.BUY_X_GET_Y_ENABLED?.trim() === 'true'
+}
+
 export function isCampaignActive(campaign: PromoCampaign, now = new Date()): boolean {
+  if (campaign.type === BUY_X_GET_Y_TYPE) return isBuyXGetYEnabled() && isSecondItemCampaignActive(campaign, now)
   // Second-item campaigns are dated in Europe/Riga regardless of the server time zone.
   if (campaign.type === SECOND_ITEM_DISCOUNT_TYPE) return isSecondItemCampaignActive(campaign, now)
   // Both ends are local calendar days: the campaign runs from 00:00 of startDate to the end of endDate.
@@ -88,15 +112,52 @@ export function campaignMatchesProduct(
     && (!brands.length || brands.some((brand) => normalizeBrand(brand) === normalizeBrand(product.brand ?? '')))
 }
 
-export type SavableCampaignType = 'discount' | 'free_shipping' | typeof SECOND_ITEM_DISCOUNT_TYPE
+export type SavableCampaignType = 'discount' | 'free_shipping' | typeof SECOND_ITEM_DISCOUNT_TYPE | typeof BUY_X_GET_Y_TYPE
 
 /** Campaign types the admin API can create or edit (gift/bundle are not implemented). */
 export function parseCampaignType(value: unknown): SavableCampaignType | null {
-  return value === 'discount' || value === 'free_shipping' || value === SECOND_ITEM_DISCOUNT_TYPE ? value : null
+  return value === 'discount' || value === 'free_shipping' || value === SECOND_ITEM_DISCOUNT_TYPE || value === BUY_X_GET_Y_TYPE ? value : null
 }
 
 /** Fields a saved campaign keeps only while it is a second-item campaign. */
 export const SECOND_ITEM_ONLY_FIELDS = { productIds: undefined, excludedProductIds: undefined, excludeSaleItems: undefined, maxPairs: undefined }
+
+/** Fields a saved campaign keeps only while it is a buy_x_get_y campaign. */
+export const BUY_X_GET_Y_ONLY_FIELDS = { giftMechanic: undefined, buyQuantity: undefined, getQuantity: undefined, maxApplications: undefined }
+
+type CampaignFailure = { ok: false; status: number; body: Record<string, unknown> }
+
+/**
+ * Validates admin input for a buy_x_get_y campaign. Product lists are looked up only when
+ * they were submitted, so a stored campaign can still be paused after a product is deleted.
+ */
+export async function validateBuyXGetYCampaignInput(
+  db: Pick<ExtendedTransactionClient, 'product'>,
+  input: Record<string, unknown>,
+  listsSubmitted = true,
+): Promise<{ ok: true; fields: Partial<PromoCampaign> } | CampaignFailure> {
+  const settings = normalizeBuyXGetYSettings(input)
+  if (!settings.ok) return { ok: false, status: 400, body: { error: settings.error } }
+  const ids = [...new Set([...settings.value.productIds, ...settings.value.excludedProductIds])]
+  if (listsSubmitted && ids.length > 0) {
+    const rows = await db.product.findMany({ where: { id: { in: ids }, isDeleted: false }, select: { id: true, technicalSpecs: true } })
+    const unknown = ids.filter((id) => !rows.some((row) => row.id === id))
+    if (unknown.length > 0) return { ok: false, status: 422, body: { error: 'unknown_products', ids: unknown } }
+    // The cart only ever holds the shades, so a listed parent card would silently match nothing.
+    const parents = rows.filter((row) => isVariantParent({ technicalSpecs: asSpecs(row.technicalSpecs) })).map((row) => row.id)
+    if (parents.length > 0) return { ok: false, status: 422, body: { error: 'variant_parent_products', ids: parents } }
+  }
+  return { ok: true, fields: { ...settings.value, maxPairs: undefined, discountPercent: 0, showOldPrice: false } }
+}
+
+/** Whether a cart line takes part; a stored campaign without any target matches nothing. */
+function isBuyXGetYItemEligible(campaign: PromoCampaign, item: ResolvedLineItem, effectiveBrandLines?: ReadonlySet<string>): boolean {
+  if (!item.fromCatalog || campaign.excludedProductIds?.includes(item.id)) return false
+  if (campaign.excludeSaleItems && item.oldPrice != null && item.oldPrice > item.price) return false
+  if (campaign.productIds?.length) return campaign.productIds.includes(item.id)
+  const hasTargets = [campaign.targetBrands, campaign.targetBrandLineIds, campaign.targetCategories, campaign.targetSubcategories].some((list) => !!list?.length)
+  return hasTargets && campaignMatchesProduct(campaign, item, effectiveBrandLines)
+}
 
 /**
  * Validates admin input for a second-item campaign against the other saved campaigns.
@@ -210,7 +271,7 @@ export type CampaignResult = {
   discount: number
   eligibleAmount: number
   freeShipping: boolean
-  /** Per-line split; only second-item campaigns produce one. */
+  /** Per-line split; only second-item and buy_x_get_y campaigns produce one. */
   lineDiscounts?: CampaignLineDiscount[]
 }
 
@@ -273,6 +334,31 @@ export async function evaluatePromoCampaigns(
           discountedUnits: line.discountedUnits,
           discount: line.discountCents / 100,
         })),
+      }
+    }
+  }
+
+  // buy_x_get_y campaigns add up across products the same way and compete as one discount too.
+  const giftCampaigns = sortSecondItemCampaigns(campaigns
+    .filter((campaign) => campaign?.type === BUY_X_GET_Y_TYPE && isCampaignActive(campaign, now)
+      && subtotal >= Math.max(0, Number(campaign.minOrderAmount) || 0)))
+    .flatMap((campaign) => {
+      const settings = normalizeBuyXGetYSettings(campaign)
+      if (!settings.ok) return []
+      const lines = items.flatMap((item, index) => isBuyXGetYItemEligible(campaign, item, brandLines?.get(item.id))
+        ? [{ index, key: buyXGetYGroupKey(item.id, item.variantKey), quantity: item.quantity, price: item.price }] : [])
+      return [{ id: campaign.id, name: campaign.name, settings: settings.value, lines }]
+    })
+  if (giftCampaigns.length > 0) {
+    const gifts = calculateBuyXGetYCampaigns(giftCampaigns)
+    if (gifts.discountCents / 100 > best.discount) {
+      best = {
+        ...best,
+        campaignId: gifts.campaignIds[0],
+        campaignName: giftCampaigns.filter((campaign) => gifts.campaignIds.includes(campaign.id)).map((campaign) => campaign.name).filter(Boolean).join(', ') || undefined,
+        discount: gifts.discountCents / 100,
+        eligibleAmount: gifts.eligibleCents / 100,
+        lineDiscounts: gifts.lines.map(({ index, campaignId, discountedUnits, discountCents }) => ({ index, campaignId, discountedUnits, discount: discountCents / 100 })),
       }
     }
   }

@@ -234,3 +234,101 @@ describe('second_item_discount admin API', () => {
     expect(campaign).not.toHaveProperty('maxPairs')
   })
 })
+
+describe('buy_x_get_y admin API', () => {
+  const gift = {
+    name: 'Plex 2+1', type: 'buy_x_get_y', giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, maxApplications: 3,
+    startDate: '2020-01-01', endDate: '', active: true, minOrderAmount: 0, discountPercent: 10,
+    targetBrands: ['Kallos'], targetBrandLineIds: ['line-1'], targetCategories: [], targetSubcategories: [], excludedProductIds: ['p9'],
+  }
+  const stored = (extra: Record<string, unknown> = {}) => ({ ...gift, id: 'existing', description: '', productIds: [], excludeSaleItems: false, createdAt: '', updatedAt: '', ...extra })
+  const saved = () => JSON.parse(JSON.stringify((vi.mocked(prisma.keyValueSetting.upsert).mock.calls[0][0] as unknown as { update: { value: unknown } }).update.value)) as Array<Record<string, unknown>>
+  const post = (body: unknown) => POST(request('http://localhost/api/admin/campaigns', body))
+  const put = (body: unknown) => PUT(request('http://localhost/api/admin/campaigns/existing', body), { params: Promise.resolve({ id: 'existing' }) })
+  const seed = (...value: unknown[]) => vi.mocked(prisma.keyValueSetting.findUnique).mockResolvedValue({ value } as never)
+
+  beforeEach(() => {
+    vi.stubEnv('BUY_X_GET_Y_ENABLED', 'true')
+    vi.mocked(prisma.brandLine.findMany).mockResolvedValue([{ id: 'line-1' }] as never)
+  })
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it('stores normalized settings', async () => {
+    const response = await post(gift)
+    expect(response.status).toBe(201)
+    const body = await response.json()
+    expect(body).toMatchObject({
+      type: 'buy_x_get_y', giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, maxApplications: 3, active: true, discountPercent: 0,
+      targetBrands: ['Kallos'], targetBrandLineIds: ['line-1'], productIds: [], excludedProductIds: ['p9'], excludeSaleItems: false,
+    })
+    expect(body).not.toHaveProperty('maxPairs')
+  })
+
+  it.each([
+    [{ buyQuantity: 0 }, 'invalid_buy_quantity'],
+    [{ getQuantity: 'x' }, 'invalid_get_quantity'],
+    [{ giftMechanic: 'fixed_gift' }, 'invalid_gift_mechanic'],
+    [{ targetBrands: [], targetBrandLineIds: [] }, 'targets_required'],
+  ])('rejects invalid settings %j', async (patch, error) => {
+    const response = await post({ ...gift, ...patch })
+    expect(response.status).toBe(400)
+    await expect(response.json()).resolves.toEqual({ error })
+    expect(prisma.keyValueSetting.upsert).not.toHaveBeenCalled()
+  })
+
+  it('rejects unknown product lines, unknown products and variant parents', async () => {
+    vi.mocked(prisma.brandLine.findMany).mockResolvedValue([] as never)
+    await expect((await post(gift)).json()).resolves.toEqual({ error: 'invalid_brand_lines', ids: ['line-1'] })
+
+    vi.mocked(prisma.product.findMany).mockResolvedValue([
+      { id: 'p1', technicalSpecs: null },
+      { id: 'parent', technicalSpecs: { __variantGroupsJson: JSON.stringify([{ name: 'Shade', required: true, options: [{ value: '1', productId: 'c1' }] }]) } },
+    ] as never)
+    const unknown = await post({ ...gift, productIds: ['p1', 'ghost'], excludedProductIds: [] })
+    expect(unknown.status).toBe(422)
+    await expect(unknown.json()).resolves.toEqual({ error: 'unknown_products', ids: ['ghost'] })
+    const parent = await post({ ...gift, productIds: ['p1', 'parent'], excludedProductIds: [] })
+    expect(parent.status).toBe(422)
+    await expect(parent.json()).resolves.toEqual({ error: 'variant_parent_products', ids: ['parent'] })
+    expect(prisma.keyValueSetting.upsert).not.toHaveBeenCalled()
+  })
+
+  it('pauses without re-checking the stored product lists', async () => {
+    seed(stored({ productIds: ['gone'], targetBrands: [], targetBrandLineIds: [] }))
+    expect((await put({ active: false })).status).toBe(200)
+    expect(saved()[0]).toMatchObject({ active: false, buyQuantity: 2, productIds: ['gone'] })
+    expect(prisma.product.findMany).not.toHaveBeenCalled()
+  })
+
+  it('drops its fields when the type changes', async () => {
+    seed(stored({ productIds: ['p1'] }))
+    expect((await put({ type: 'discount', discountPercent: 15 })).status).toBe(200)
+    expect(saved()[0]).toMatchObject({ type: 'discount', discountPercent: 15 })
+    for (const field of ['giftMechanic', 'buyQuantity', 'getQuantity', 'maxApplications', 'productIds', 'excludedProductIds']) expect(saved()[0]).not.toHaveProperty(field)
+  })
+
+  describe('while the mechanic is switched off', () => {
+    beforeEach(() => { vi.stubEnv('BUY_X_GET_Y_ENABLED', undefined) })
+
+    it('saves only an inactive draft, also with a future start date', async () => {
+      const active = await post(gift)
+      expect(active.status).toBe(409)
+      await expect(active.json()).resolves.toEqual({ error: 'buy_x_get_y_disabled' })
+      const draft = await post({ ...gift, active: false, startDate: '2099-01-01' })
+      expect(draft.status).toBe(201)
+      await expect(draft.json()).resolves.toMatchObject({ active: false })
+    })
+
+    it('cannot be activated, but can be edited and deactivated', async () => {
+      seed(stored({ active: false }))
+      expect((await put({ active: true })).status).toBe(409)
+      expect(prisma.keyValueSetting.upsert).not.toHaveBeenCalled()
+      expect((await put({ name: 'Renamed', startDate: '2099-01-01' })).status).toBe(200)
+      expect(saved()[0]).toMatchObject({ name: 'Renamed', active: false })
+    })
+
+    it('does not block other campaign types', async () => {
+      expect((await post({ ...base, startDate: '2099-01-01' })).status).toBe(201)
+    })
+  })
+})

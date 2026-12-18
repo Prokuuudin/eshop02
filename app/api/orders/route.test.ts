@@ -751,6 +751,11 @@ it('rejects a released idempotent checkout instead of clearing the customer cart
     })
   })
 
+  it('tells pricing which variant a line holds, so identical-product campaigns count variants apart', async () => {
+    await POST(makeRequest({ ...VALID_ORDER, items: [{ id: 'p1', quantity: 2, selectedVariants: [{ groupName: 'Size', value: '500ml' }] }] }))
+    expect(recomputeOrderPricing).toHaveBeenCalledWith(expect.objectContaining({ items: [{ id: 'p1', quantity: 2, variantKey: 'p1::Size=500ml' }] }), fakeTx)
+  })
+
   it('B1: a variant the product does not offer rejects the order', async () => {
     const res = await POST(makeRequest({ ...VALID_ORDER, items: [{ id: 'p1', quantity: 1, selectedVariants: [{ groupName: 'Size', value: '5000ml' }] }] }))
     expect(res.status).toBe(400)

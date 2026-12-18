@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('server-only', () => ({}))
 
@@ -220,6 +220,95 @@ describe('second_item_discount campaigns', () => {
   it('leaves products untouched when no second-item campaign is active', () => {
     const product: Product = { id: 'k', title: 'k', price: 10, category: 'hair', brand: 'Kemon', rating: 0, stock: 1 }
     const [decorated] = attachCampaignOffers([product], [second({ active: false })], now)
+    expect(decorated).not.toHaveProperty('secondItemOffers')
+  })
+})
+
+describe('buy_x_get_y campaigns', () => {
+  const now = new Date('2027-01-10T12:00:00Z')
+  const gift = (overrides: Partial<PromoCampaign> = {}): PromoCampaign => ({
+    id: 'plex-2-1', name: 'Plex 2+1', description: '', type: 'buy_x_get_y', discountPercent: 0,
+    giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, maxApplications: null,
+    startDate: '2027-01-01', endDate: '2027-01-31', active: true,
+    targetCategories: [], targetSubcategories: [], targetBrands: ['Kallos'], targetBrandLineIds: [],
+    minOrderAmount: 0, createdAt: '2026-12-01T00:00:00Z', updatedAt: '', ...overrides,
+  })
+  const unit = (id: string, price: number, quantity = 1, extra: Record<string, unknown> = {}) =>
+    ({ id, quantity, price, brand: 'KALLOS', category: 'hair', bonusRate: 0, fromCatalog: true, ...extra })
+  const percent = (discountPercent: number): PromoCampaign => ({ ...gift(), id: 'sale', name: 'Sale', type: 'discount', discountPercent })
+
+  beforeEach(() => { vi.stubEnv('BUY_X_GET_Y_ENABLED', 'true') })
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it('gives the cheapest unit of each group for free and reports the per-line split', async () => {
+    const result = await evaluatePromoCampaigns([unit('a', 10), unit('b', 7), unit('c', 8)], db([gift()]), now)
+    expect(result).toMatchObject({ campaignId: 'plex-2-1', campaignName: 'Plex 2+1', discount: 7, eligibleAmount: 25, freeShipping: false })
+    expect(result.lineDiscounts).toEqual([{ index: 1, campaignId: 'plex-2-1', discountedUnits: 1, discount: 7 }])
+  })
+
+  it.each([undefined, '', 'false', '1'])('is ignored while the switch is %j, even when stored as active', async (value) => {
+    vi.stubEnv('BUY_X_GET_Y_ENABLED', value)
+    expect(isCampaignActive(gift(), now)).toBe(false)
+    expect((await evaluatePromoCampaigns([unit('a', 10, 3)], db([gift()]), now)).discount).toBe(0)
+  })
+
+  it('targets product lines and honours excluded products', async () => {
+    const database = db([gift({ targetBrands: [], targetBrandLineIds: ['plex'], excludedProductIds: ['c'] })], [{ id: 'plex', parentId: null }], [
+      { productId: 'a', brandLineId: 'plex', status: 'active' }, { productId: 'c', brandLineId: 'plex', status: 'active' },
+    ])
+    // Only "a" takes part: "b" is outside the line, "c" is excluded.
+    expect((await evaluatePromoCampaigns([unit('a', 10, 2), unit('b', 5, 5), unit('c', 5, 5)], database, now)).discount).toBe(0)
+    expect((await evaluatePromoCampaigns([unit('a', 10, 3), unit('b', 5, 5), unit('c', 5, 5)], database, now)).discount).toBe(10)
+  })
+
+  it('restricts to listed products, sale items and catalog lines', async () => {
+    const listed = gift({ targetBrands: [], productIds: ['a', 's'], excludeSaleItems: true })
+    expect((await evaluatePromoCampaigns([unit('a', 10, 2), unit('b', 5), unit('s', 6, 1, { oldPrice: 9 })], db([listed]), now)).discount).toBe(0)
+    expect((await evaluatePromoCampaigns([unit('a', 10, 2), unit('a', 10, 1, { fromCatalog: false })], db([listed]), now)).discount).toBe(0)
+    expect((await evaluatePromoCampaigns([unit('a', 10, 3)], db([listed]), now)).discount).toBe(10)
+  })
+
+  it('fails closed on a stored campaign without targets or with broken quantities', async () => {
+    const items = [unit('a', 10, 6)]
+    expect((await evaluatePromoCampaigns(items, db([gift({ targetBrands: [] })]), now)).discount).toBe(0)
+    expect((await evaluatePromoCampaigns(items, db([gift({ buyQuantity: 0 })]), now)).discount).toBe(0)
+  })
+
+  it('counts identical products per variant', async () => {
+    const same = gift({ giftMechanic: 'same_product' })
+    const red = { variantKey: 'a::Color=Red' }; const blue = { variantKey: 'a::Color=Blue' }
+    expect((await evaluatePromoCampaigns([unit('a', 10, 2, red), unit('a', 10, 1, blue)], db([same]), now)).discount).toBe(0)
+    expect((await evaluatePromoCampaigns([unit('a', 10, 3, red), unit('a', 10, 1, blue)], db([same]), now)).discount).toBe(10)
+  })
+
+  it('competes with percentage and second-item campaigns as one discount; nothing stacks', async () => {
+    const items = [unit('a', 10, 3)]
+    expect(await evaluatePromoCampaigns(items, db([gift(), percent(20)]), now)).toMatchObject({ campaignId: 'plex-2-1', discount: 10 })
+    const sale = await evaluatePromoCampaigns(items, db([gift(), percent(50)]), now)
+    expect(sale).toMatchObject({ campaignId: 'sale', discount: 15 })
+    expect(sale.lineDiscounts).toBeUndefined()
+    const second = { ...gift(), id: 'second', name: 'Second', type: 'second_item_discount' as const, discountPercent: 50 }
+    expect(await evaluatePromoCampaigns(items, db([gift(), second]), now)).toMatchObject({ campaignId: 'plex-2-1', discount: 10 })
+  })
+
+  it('adds up two gift campaigns on different products and keeps free shipping', async () => {
+    const other = gift({ id: 'other-1-1', name: 'Other 1+1', targetBrands: ['Other'], buyQuantity: 1, createdAt: '2026-12-02T00:00:00Z' })
+    const shipping = { ...percent(0), id: 'ship', type: 'free_shipping' as const, targetBrands: [] }
+    const result = await evaluatePromoCampaigns([unit('a', 10, 3), unit('o', 6, 2, { brand: 'Other' })], db([gift(), other, shipping]), now)
+    expect(result).toMatchObject({ discount: 16, campaignName: 'Plex 2+1, Other 1+1', freeShipping: true })
+  })
+
+  it('honours the minimum order amount and Riga calendar days', async () => {
+    const items = [unit('a', 10, 3)]
+    expect((await evaluatePromoCampaigns(items, db([gift({ minOrderAmount: 31 })]), now)).discount).toBe(0)
+    expect(isCampaignActive(gift(), new Date('2026-12-31T21:30:00Z'))).toBe(false)
+    expect(isCampaignActive(gift(), new Date('2026-12-31T22:30:00Z'))).toBe(true)
+  })
+
+  it('adds no storefront offer yet', () => {
+    const product: Product = { id: 'a', title: 'a', price: 10, category: 'hair', brand: 'Kallos', rating: 0, stock: 1 }
+    const [decorated] = attachCampaignOffers([product], [gift()], now)
+    expect(decorated.campaignOffers).toEqual([])
     expect(decorated).not.toHaveProperty('secondItemOffers')
   })
 })

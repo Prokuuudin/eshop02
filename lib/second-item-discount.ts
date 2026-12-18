@@ -178,7 +178,7 @@ export function calculateSecondItemCampaigns(
   return result
 }
 
-function uniqueStrings(value: unknown): string[] {
+export function uniqueStrings(value: unknown): string[] {
   return Array.isArray(value) ? [...new Set(value.map((item) => String(item ?? '').trim()).filter(Boolean))] : []
 }
 

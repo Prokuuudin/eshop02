@@ -217,6 +217,7 @@ Plesk Node.js env и `.env.local`; фоновые задачи (crontab) чит�
 | `MFA_ENCRYPTION_KEY` | шифрование TOTP-секретов (AES-256-GCM); без него включение MFA сломано; не ротировать |
 | `PAYSERA_PROJECT_ID`, `PAYSERA_CLIENT_ID`, `PAYSERA_CLIENT_SECRET` | Paysera Checkout Modern |
 | `PAYSERA_CHECKOUT_ENABLED` | `true` — Paysera виден в чекауте и выдаёт новые ссылки; любое другое значение/отсутствие — скрыт, API отвечает `payment_method_unavailable`. Webhook работает всегда. Включать только для live-проекта Paysera |
+| `BUY_X_GET_Y_ENABLED` | `true` разрешает включать и применять акции «Товар в подарок»; при любом другом значении или без него доступны только неактивные черновики. Не включать до выпуска этапа 2 ([`tasks/gift-promotions.md`](./tasks/gift-promotions.md)) |
 | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_API_BASE` | PayPal Orders v2 REST |
 | `PAYPAL_WEBHOOK_ID` | верификация подписи `/api/webhooks/paypal` |
 | `GRINS_FTPS_*`, `GRINS_STOCK_*`, `GRINS_CLIENTS_*`, `SYNC_ALERT_EMAIL` | синхронизация с GrinS (stocks-only и импорт клиентов); состав и флаги — `.env.example` и cutover runbook §3 |

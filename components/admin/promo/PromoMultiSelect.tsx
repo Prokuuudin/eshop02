@@ -104,12 +104,15 @@ export function usePromoCatalogOptions(): {
     categories: PromoOption[];
     subcategories: PromoOption[];
     brandLines: PromoOption[];
+    /** Whether "buy X, get Y" campaigns may be activated (server switch). */
+    buyXGetYEnabled: boolean;
 } {
     const { language, locale } = useAdminLocale();
     const [brands, setBrands] = useState<PromoOption[]>([]);
     const [categories, setCategories] = useState<PromoOption[]>([]);
     const [subcategories, setSubcategories] = useState<PromoOption[]>([]);
     const [brandLineRows, setBrandLineRows] = useState<PromoBrandLineOption[]>([]);
+    const [buyXGetYEnabled, setBuyXGetYEnabled] = useState(false);
     useEffect(() => {
         fetch('/api/admin/promo-options')
             .then((response) => response.json())
@@ -118,6 +121,7 @@ export function usePromoCatalogOptions(): {
                 setCategories(data.categories ?? []);
                 setSubcategories(data.subcategories ?? []);
                 setBrandLineRows(data.brandLines ?? []);
+                setBuyXGetYEnabled(data.buyXGetYEnabled === true);
             })
             .catch(() => undefined);
     }, []);
@@ -125,5 +129,5 @@ export function usePromoCatalogOptions(): {
         () => localizeBrandLineOptions(brandLineRows, language, locale),
         [brandLineRows, language, locale]
     );
-    return { brands, categories, subcategories, brandLines };
+    return { brands, categories, subcategories, brandLines, buyXGetYEnabled };
 }

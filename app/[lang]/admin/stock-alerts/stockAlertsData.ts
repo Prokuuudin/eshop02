@@ -1,15 +1,7 @@
-export type Product = {
-    id: string;
-    title: string;
-    brand: string;
-    category: string;
-    stock: number;
-    sku?: string;
-    price: number;
-};
+import type { StockGroup, StockProduct } from '@/lib/admin/dashboard-metrics';
 
 /**
- * A stock-alerts table row: the raw product plus whether its `stock` number is
+ * A stock-alerts table row: the product plus whether its `stock` number is
  * backed by real ERP data.
  *
  * `synced` mirrors the `Product.externalId !== null` check that
@@ -20,14 +12,18 @@ export type Product = {
  * most commonly the nopCommerce `10000` placeholder present on ~80% of the
  * catalog, but any other unconfirmed value is equally untrustworthy.
  */
-export type StockAlertRow = Product & { synced: boolean };
+export type StockAlertRow = StockProduct;
 
 export type StockAlertsResponse = {
     products: StockAlertRow[];
     total: number;
+    /** Active products, variant parents left out: the same scope as the dashboard tile. */
     productCount: number;
     outCount: number;
     lowCount: number;
+    /** Products without a GrinS link at or below the threshold; never in outCount or lowCount. */
+    unlinkedLowCount: number;
+    /** All active products without a GrinS link. */
     unconfirmedCount: number;
     page: number;
     limit: number;
@@ -39,7 +35,7 @@ export async function fetchStockAlerts(params: {
     limit: number;
     threshold: number;
     search: string;
-    filter: 'all' | 'low' | 'out';
+    filter: StockGroup;
     hideUnconfirmed: boolean;
     signal?: AbortSignal;
 }): Promise<StockAlertsResponse> {

@@ -4,7 +4,8 @@ import { prisma } from '@/lib/prisma'
 import { newShopOrderSql } from '@/lib/order-origin-sql'
 
 /**
- * The figures of both admin dashboards (/admin and /account). One definition for each figure:
+ * The figures of both admin dashboards (/admin and /account), of /admin/sales/analytics and of
+ * /admin/stock-alerts. One definition for each figure, so equal periods show equal numbers:
  *
  * - orders: orders of the new shop (no nopCommerce history) that are not cancelled;
  * - paid orders: those of them with paymentStatus 'paid'. A full refund sets 'refunded', so it
@@ -61,6 +62,25 @@ export type StockMetrics = {
   unconfirmedLow: number
 }
 
+export type SalesAnalytics = Pick<OrderMetrics, 'orderCount' | 'paidOrderCount' | 'revenue' | 'avgOrderValue' | 'partialReturnOrderCount' | 'chart'> & {
+  /** Distinct e-mails of the paid orders. */
+  uniqueCustomers: number
+  /**
+   * Paid order lines. Units are net of returns and add up to OrderMetrics.itemsSold; the money is
+   * list price x ordered quantity, so order discounts, points, delivery and returns are not in it.
+   */
+  topProducts: { id: string; title: string; qty: number; revenue: number }[]
+  topCategories: { cat: string; qty: number; revenue: number }[]
+}
+
+export type StockGroup = 'out' | 'low' | 'unlinked' | 'all'
+export type StockProduct = {
+  id: string; title: string; brand: string; category: string; stock: number; sku: string | null; price: number
+  /** Linked to GrinS: the stock is a confirmed quantity. */
+  synced: boolean
+}
+export type StockList = { products: StockProduct[]; total: number; productCount: number; unlinkedCount: number }
+
 export type DashboardSummary = { customers: CustomerMetrics; stock: StockMetrics }
 
 /** Calendar day in Riga of a Prisma DateTime column (timestamp without time zone, UTC). */
@@ -70,7 +90,7 @@ const firstDay = (now: Date, days: number): Prisma.Sql => Prisma.sql`(${rigaToda
 
 const shopOrders = Prisma.sql`
   shop_orders AS (
-    SELECT o.id, o.total, o.items,
+    SELECT o.id, o.total, o.items, o.email,
       COALESCE(osr.status, 'pending') AS status,
       COALESCE(osr.status, 'pending') <> 'cancelled' AS counted,
       COALESCE(osr.status, 'pending') <> 'cancelled' AND o."paymentStatus" = 'paid' AS paid,
@@ -79,6 +99,26 @@ const shopOrders = Prisma.sql`
     LEFT JOIN "OrderStatusRecord" osr ON osr."orderId" = o.id
     WHERE ${newShopOrderSql}
   )`
+
+/** Units taken back by order and product; a requested or rejected return changes nothing. */
+const returnedUnits = Prisma.sql`
+  returned_units AS (
+    SELECT r."orderId" AS order_id, item->>'productId' AS product_id, SUM((item->>'quantity')::numeric) AS qty
+    FROM "ReturnRequest" r CROSS JOIN LATERAL jsonb_array_elements(r.items) item
+    WHERE r.status IN ('refunded', 'completed')
+    GROUP BY 1, 2
+  )`
+
+type ChartRow = { date: string; revenue: string; orderCount: number }
+
+/** Paid orders by day from `start` to today, days without sales included; no days when `start` is NULL. */
+const chartSql = (start: Prisma.Sql, now: Date): Prisma.Sql => Prisma.sql`
+  WITH ${shopOrders}, period AS (SELECT ${start} AS start)
+  SELECT to_char(d.day, 'YYYY-MM-DD') AS date, COALESCE(SUM(s.total), 0)::text AS revenue, COUNT(s.id)::int AS "orderCount"
+  FROM (SELECT p.start + n AS day FROM period p CROSS JOIN LATERAL generate_series(0, ${rigaToday(now)} - p.start) n) d
+  LEFT JOIN shop_orders s ON s.day = d.day AND s.paid
+  GROUP BY d.day ORDER BY d.day`
+const toChart = (rows: ChartRow[]): OrderMetrics['chart'] => rows.map((row) => ({ ...row, revenue: Number(row.revenue) }))
 
 type TotalsRow = {
   orderCount: number; totalOrderCount: number; todayOrderCount: number; paidOrderCount: number
@@ -102,12 +142,10 @@ export async function getOrderMetrics(chartDays: number, db: Db = prisma, now: D
         COALESCE(SUM(total) FILTER (WHERE status IN ('shipped', 'delivered')), 0)::text AS "shippedDeliveredRevenue"
       FROM shop_orders`),
     db.$queryRaw<UnitsRow[]>(Prisma.sql`
-      WITH ${shopOrders}, sold AS (
+      WITH ${shopOrders}, ${returnedUnits}, sold AS (
         SELECT
           (SELECT COALESCE(SUM((item->>'quantity')::numeric), 0) FROM jsonb_array_elements(s.items) item) AS ordered,
-          (SELECT SUM((item->>'quantity')::numeric)
-             FROM "ReturnRequest" r CROSS JOIN LATERAL jsonb_array_elements(r.items) item
-             WHERE r."orderId" = s.id AND r.status IN ('refunded', 'completed')) AS returned
+          (SELECT SUM(r.qty) FROM returned_units r WHERE r.order_id = s.id) AS returned
         FROM shop_orders s WHERE s.paid
       )
       SELECT COALESCE(SUM(GREATEST(ordered - COALESCE(returned, 0), 0)), 0)::int AS "itemsSold",
@@ -115,12 +153,7 @@ export async function getOrderMetrics(chartDays: number, db: Db = prisma, now: D
       FROM sold`),
     db.$queryRaw<{ status: string; count: number }[]>(Prisma.sql`
       WITH ${shopOrders} SELECT status, COUNT(*)::int AS count FROM shop_orders GROUP BY status`),
-    db.$queryRaw<{ date: string; revenue: string; orderCount: number }[]>(Prisma.sql`
-      WITH ${shopOrders}
-      SELECT to_char(d.day, 'YYYY-MM-DD') AS date, COALESCE(SUM(s.total), 0)::text AS revenue, COUNT(s.id)::int AS "orderCount"
-      FROM (SELECT ${firstDay(now, chartDays)} + n AS day FROM generate_series(0, ${chartDays - 1}::int) n) d
-      LEFT JOIN shop_orders s ON s.day = d.day AND s.paid
-      GROUP BY d.day ORDER BY d.day`),
+    db.$queryRaw<ChartRow[]>(chartSql(firstDay(now, chartDays), now)),
   ])
 
   const totals = totalsRows[0]
@@ -137,7 +170,61 @@ export async function getOrderMetrics(chartDays: number, db: Db = prisma, now: D
     itemsSold: unitsRows[0].itemsSold,
     partialReturnOrderCount: unitsRows[0].partialReturnOrderCount,
     statusCounts: Object.fromEntries(ORDER_STATUSES.map((status) => [status, counts.get(status) ?? 0])) as Record<OrderStatus, number>,
-    chart: chartRows.map((row) => ({ ...row, revenue: Number(row.revenue) })),
+    chart: toChart(chartRows),
+  }
+}
+
+type SalesTotalsRow = Omit<SalesAnalytics, 'revenue' | 'avgOrderValue' | 'chart' | 'topProducts' | 'topCategories'> & { revenue: string; avgOrderValue: string }
+
+/** The dashboard figures for one period: the last `days` Riga days, or all time when null. */
+export async function getSalesAnalytics(days: number | null, db: Db = prisma, now: Date = new Date()): Promise<SalesAnalytics> {
+  const inPeriod = days === null ? Prisma.sql`TRUE` : Prisma.sql`s.day BETWEEN ${firstDay(now, days)} AND ${rigaToday(now)}`
+  const chartStart = days === null ? Prisma.sql`(SELECT MIN(day) FROM shop_orders WHERE paid)` : firstDay(now, days)
+  // One row per order and product: an order may hold the same product in several lines.
+  const soldLines = Prisma.sql`
+    WITH ${shopOrders}, ${returnedUnits}, ordered_lines AS (
+      SELECT s.id AS order_id, item->>'id' AS product_id, MAX(item->>'title') AS title, COALESCE(MAX(item->>'category'), '—') AS cat,
+        SUM((item->>'quantity')::numeric) AS qty,
+        SUM((item->>'quantity')::numeric * (item->>'price')::numeric) AS amount
+      FROM shop_orders s CROSS JOIN LATERAL jsonb_array_elements(s.items) item
+      WHERE s.paid AND ${inPeriod}
+      GROUP BY 1, 2
+    ), sold_lines AS (
+      SELECT l.product_id, l.title, l.cat, COALESCE(l.amount, 0) AS amount, GREATEST(l.qty - COALESCE(r.qty, 0), 0) AS qty
+      FROM ordered_lines l LEFT JOIN returned_units r ON r.order_id = l.order_id AND r.product_id = l.product_id
+    )`
+
+  const [totalsRows, chartRows, productRows, categoryRows] = await Promise.all([
+    db.$queryRaw<SalesTotalsRow[]>(Prisma.sql`
+      WITH ${shopOrders}, ${returnedUnits}
+      SELECT
+        COUNT(*) FILTER (WHERE s.counted)::int AS "orderCount",
+        COUNT(*) FILTER (WHERE s.paid)::int AS "paidOrderCount",
+        COALESCE(SUM(s.total) FILTER (WHERE s.paid), 0)::text AS "revenue",
+        COALESCE(ROUND(AVG(s.total) FILTER (WHERE s.paid), 2), 0)::text AS "avgOrderValue",
+        COUNT(DISTINCT LOWER(s.email)) FILTER (WHERE s.paid)::int AS "uniqueCustomers",
+        COUNT(*) FILTER (WHERE s.paid AND EXISTS (SELECT 1 FROM returned_units r WHERE r.order_id = s.id))::int AS "partialReturnOrderCount"
+      FROM shop_orders s WHERE ${inPeriod}`),
+    db.$queryRaw<ChartRow[]>(chartSql(chartStart, now)),
+    db.$queryRaw<{ id: string; title: string; qty: number; revenue: string }[]>(Prisma.sql`
+      ${soldLines}
+      SELECT product_id AS id, MAX(title) AS title, SUM(qty)::int AS qty, SUM(amount)::text AS revenue
+      FROM sold_lines WHERE product_id IS NOT NULL
+      GROUP BY product_id ORDER BY SUM(amount) DESC, product_id LIMIT 10`),
+    db.$queryRaw<{ cat: string; qty: number; revenue: string }[]>(Prisma.sql`
+      ${soldLines}
+      SELECT cat, SUM(qty)::int AS qty, SUM(amount)::text AS revenue
+      FROM sold_lines GROUP BY cat ORDER BY SUM(amount) DESC, cat`),
+  ])
+
+  const totals = totalsRows[0]
+  return {
+    ...totals,
+    revenue: Number(totals.revenue),
+    avgOrderValue: Number(totals.avgOrderValue),
+    chart: toChart(chartRows),
+    topProducts: productRows.map((row) => ({ ...row, revenue: Number(row.revenue) })),
+    topCategories: categoryRows.map((row) => ({ ...row, revenue: Number(row.revenue) })),
   }
 }
 
@@ -172,13 +259,54 @@ export async function getCustomerMetrics(db: Db = prisma, now: Date = new Date()
  * its shades are counted instead. Products without a GrinS link carry a conditional stock
  * (usually 10000, "in stock without a quantity") and never enter the two confirmed figures.
  */
-export async function getStockMetrics(db: Db = prisma): Promise<StockMetrics> {
+const stockScope = Prisma.sql`p."isActive" AND NOT p."isDeleted"
+  AND NOT EXISTS (SELECT 1 FROM "Product" shade WHERE shade."technicalSpecs"->>'__variantParentId' = p.id)`
+
+const stockGroup = (group: StockGroup, threshold: number): Prisma.Sql => ({
+  out: Prisma.sql`(p."externalId" IS NOT NULL AND p.stock <= 0)`,
+  low: Prisma.sql`(p."externalId" IS NOT NULL AND p.stock BETWEEN 1 AND ${threshold}::int)`,
+  unlinked: Prisma.sql`(p."externalId" IS NULL AND p.stock <= ${threshold}::int)`,
+  all: Prisma.sql`TRUE`,
+})[group]
+
+const stockColumns = Prisma.sql`p.id, p.title, p.brand, p.category, p.stock, p.sku, p.price::text AS price, p."externalId" IS NOT NULL AS synced`
+type StockRow = Omit<StockProduct, 'price'> & { price: string }
+const toStockProducts = (rows: StockRow[]): StockProduct[] => rows.map((row) => ({ ...row, price: Number(row.price) }))
+
+export async function getStockMetrics(db: Db = prisma, threshold: number = LOW_STOCK_MAX): Promise<StockMetrics> {
   const [row] = await db.$queryRaw<StockMetrics[]>(Prisma.sql`
-    SELECT COUNT(*) FILTER (WHERE p."externalId" IS NOT NULL AND p.stock <= 0)::int AS "outOfStock",
-      COUNT(*) FILTER (WHERE p."externalId" IS NOT NULL AND p.stock > 0)::int AS "lowStock",
-      COUNT(*) FILTER (WHERE p."externalId" IS NULL)::int AS "unconfirmedLow"
-    FROM "Product" p
-    WHERE p."isActive" AND NOT p."isDeleted" AND p.stock <= ${LOW_STOCK_MAX}::int
-      AND NOT EXISTS (SELECT 1 FROM "Product" shade WHERE shade."technicalSpecs"->>'__variantParentId' = p.id)`)
+    SELECT COUNT(*) FILTER (WHERE ${stockGroup('out', threshold)})::int AS "outOfStock",
+      COUNT(*) FILTER (WHERE ${stockGroup('low', threshold)})::int AS "lowStock",
+      COUNT(*) FILTER (WHERE ${stockGroup('unlinked', threshold)})::int AS "unconfirmedLow"
+    FROM "Product" p WHERE ${stockScope}`)
   return row
+}
+
+type StockListInput = { group: StockGroup; threshold: number; search: string; linkedOnly: boolean; limit: number; offset: number }
+
+/** One page of the products behind the getStockMetrics counts, the lowest stock first. */
+export async function getStockList({ group, threshold, search, linkedOnly, limit, offset }: StockListInput, db: Db = prisma): Promise<StockList> {
+  const pattern = `%${search.replace(/[\\%_]/g, '\\$&')}%`
+  const where = Prisma.sql`${stockScope} AND ${stockGroup(group, threshold)}
+    AND (${!linkedOnly}::boolean OR p."externalId" IS NOT NULL)
+    AND (p.title ILIKE ${pattern} OR p.brand ILIKE ${pattern} OR p.sku ILIKE ${pattern})`
+  const [rows, [counts]] = await Promise.all([
+    db.$queryRaw<StockRow[]>(Prisma.sql`
+      SELECT ${stockColumns} FROM "Product" p WHERE ${where}
+      ORDER BY p.stock, p.title, p.id LIMIT ${limit}::int OFFSET ${offset}::int`),
+    db.$queryRaw<Omit<StockList, 'products'>[]>(Prisma.sql`
+      SELECT (SELECT COUNT(*) FROM "Product" p WHERE ${where})::int AS "total",
+        COUNT(*)::int AS "productCount",
+        COUNT(*) FILTER (WHERE p."externalId" IS NULL)::int AS "unlinkedCount"
+      FROM "Product" p WHERE ${stockScope}`),
+  ])
+  return { ...counts, products: toStockProducts(rows) }
+}
+
+/** Every product of the out, low and unlinked groups, the unlinked ones last. */
+export async function getStockReport(threshold: number, db: Db = prisma): Promise<StockProduct[]> {
+  return toStockProducts(await db.$queryRaw<StockRow[]>(Prisma.sql`
+    SELECT ${stockColumns} FROM "Product" p
+    WHERE ${stockScope} AND (${stockGroup('out', threshold)} OR ${stockGroup('low', threshold)} OR ${stockGroup('unlinked', threshold)})
+    ORDER BY p."externalId" IS NULL, p.stock, p.title, p.id`))
 }

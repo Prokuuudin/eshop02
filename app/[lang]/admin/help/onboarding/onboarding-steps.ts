@@ -183,7 +183,7 @@ const steps: OnboardingStep[] = [
         id: 22,
         group: 'week1',
         icon: '📉',
-        text: 'Откройте алерты низкого остатка: настройте порог и включите фильтр «Скрыть неподтверждённые ERP», если остаток вызывает сомнение',
+        text: 'Откройте алерты низкого остатка: настройте порог и просмотрите списки «Мало», «Нет» и «Без GrinS» (остаток не подтверждён)',
         href: '/admin/stock-alerts',
         linkLabel: 'Остатки',
     },
@@ -299,7 +299,7 @@ const stepsEn = toStepTranslations([
         'Bonuses',
     ],
     [
-        'Open low-stock alerts: set a threshold and enable the "Hide ERP-unconfirmed" filter when a stock figure looks unreliable',
+        'Open low-stock alerts: set a threshold and review the "Low", "Out" and "No GrinS" (unconfirmed stock) lists',
         'Stock alerts',
     ],
     [
@@ -402,7 +402,7 @@ const stepsLv = toStepTranslations([
         'Bonusi',
     ],
     [
-        'Atveriet zema atlikuma brīdinājumus: iestatiet slieksni un ieslēdziet filtru "Slēpt ERP neapstiprinātos", ja atlikums šķiet neuzticams',
+        'Atveriet zema atlikuma brīdinājumus: iestatiet slieksni un pārskatiet sarakstus "Maz", "Nav" un "Bez GrinS" (neapstiprināts atlikums)',
         'Atlikumi',
     ],
     [

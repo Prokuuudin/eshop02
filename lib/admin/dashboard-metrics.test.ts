@@ -5,7 +5,7 @@ import type { Prisma } from '@/generated/prisma/client'
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/prisma', () => ({ prisma: {} }))
 
-import { getCustomerMetrics, getOrderMetrics, getStockMetrics } from './dashboard-metrics'
+import { getCustomerMetrics, getOrderMetrics, getSalesAnalytics, getStockList, getStockMetrics, getStockReport } from './dashboard-metrics'
 
 // Real SQL on an in-memory PostgreSQL. Only the columns the metrics read, typed as in prisma/schema.prisma.
 let pg: PGlite
@@ -20,14 +20,15 @@ beforeAll(async () => {
   pg = new PGlite()
   await pg.exec(`
     CREATE TABLE "Order" (id text PRIMARY KEY, "createdAt" timestamp(3) NOT NULL, items jsonb NOT NULL, total numeric(12,2) NOT NULL,
-      "paymentMethod" text NOT NULL, "paymentProvider" text, "paymentStatus" text NOT NULL DEFAULT 'unpaid');
+      "paymentMethod" text NOT NULL, "paymentProvider" text, "paymentStatus" text NOT NULL DEFAULT 'unpaid', email text NOT NULL);
     CREATE TABLE "OrderStatusRecord" ("orderId" text PRIMARY KEY, status text NOT NULL);
     CREATE TABLE "ReturnRequest" (id text PRIMARY KEY, "orderId" text NOT NULL, status text NOT NULL, items jsonb NOT NULL, "refundAmount" numeric(12,2) NOT NULL);
     CREATE TABLE "User" (id text PRIMARY KEY, "platformRole" text NOT NULL DEFAULT 'customer', "teamRole" text, "superAdmin" boolean NOT NULL DEFAULT false,
       "cardNumber" text, "mustChangePassword" boolean NOT NULL DEFAULT false, "privacyAcknowledgedAt" timestamp(3), "createdAt" timestamp(3) NOT NULL, "updatedAt" timestamp(3) NOT NULL);
     CREATE TABLE "InvitationToken" (id serial PRIMARY KEY, "userId" text NOT NULL, status text NOT NULL, "acceptedAt" timestamp(3));
     CREATE TABLE "Product" (id text PRIMARY KEY, stock int NOT NULL, "isActive" boolean NOT NULL DEFAULT true, "isDeleted" boolean NOT NULL DEFAULT false,
-      "externalId" text, "technicalSpecs" jsonb);
+      "externalId" text, "technicalSpecs" jsonb, title text NOT NULL DEFAULT 'Product', brand text NOT NULL DEFAULT 'Brand', category text NOT NULL DEFAULT 'hair',
+      sku text, price numeric(12,2) NOT NULL DEFAULT 10);
   `)
 }, 60_000)
 afterAll(async () => { await pg.close() })
@@ -35,10 +36,9 @@ beforeEach(async () => {
   await pg.exec('TRUNCATE "Order", "OrderStatusRecord", "ReturnRequest", "User", "InvitationToken", "Product"')
 })
 
-type OrderInput = { id: string; at?: string; total?: number; pay?: string; status?: string; quantities?: number[]; method?: string; provider?: string | null }
-async function order({ id, at = '2026-12-18T07:00:00', total = 10, pay = 'paid', status, quantities = [1], method = 'bank', provider = 'manual' }: OrderInput): Promise<void> {
-  const items = quantities.map((quantity, index) => ({ id: `p${index}`, price: 1, quantity }))
-  await pg.query('INSERT INTO "Order" VALUES ($1, $2::timestamp, $3::jsonb, $4, $5, $6, $7)', [id, at, JSON.stringify(items), total, method, provider, pay])
+type OrderInput = { id: string; at?: string; total?: number; pay?: string; status?: string; quantities?: number[]; method?: string; provider?: string | null; email?: string; items?: Record<string, unknown>[] }
+async function order({ id, at = '2026-12-18T07:00:00', total = 10, pay = 'paid', status, quantities = [1], method = 'bank', provider = 'manual', email = `${id}@example.invalid`, items = quantities.map((quantity, index) => ({ id: `p${index}`, price: 1, quantity })) }: OrderInput): Promise<void> {
+  await pg.query('INSERT INTO "Order" VALUES ($1, $2::timestamp, $3::jsonb, $4, $5, $6, $7, $8)', [id, at, JSON.stringify(items), total, method, provider, pay, email])
   if (status) await pg.query('INSERT INTO "OrderStatusRecord" VALUES ($1, $2)', [id, status])
 }
 async function returned(orderId: string, status: string, quantity: number): Promise<void> {
@@ -126,6 +126,77 @@ describe('getOrderMetrics', () => {
   })
 })
 
+describe('getSalesAnalytics', () => {
+  /** Every kind of order on both sides of the period borders. */
+  async function mixedOrders(): Promise<void> {
+    await order({ id: 'today', total: 24.95, quantities: [2, 1], email: 'a@example.invalid' })
+    await order({ id: 'six-days-ago', at: '2026-12-11T22:00:00', total: 21.86, quantities: [4], email: 'a@example.invalid' })
+    await order({ id: 'seven-days-ago', at: '2026-12-11T21:59:59', total: 7, email: 'b@example.invalid' })
+    await order({ id: 'old', at: '2026-10-20T10:00:00', total: 100, email: 'c@example.invalid' })
+    await order({ id: 'unpaid', pay: 'unpaid', total: 1000, quantities: [50] })
+    await order({ id: 'refunded', pay: 'refunded', total: 1000, quantities: [50] })
+    await order({ id: 'cancelled', status: 'cancelled', total: 1000, quantities: [50] })
+    await order({ id: 'legacy', method: 'Payments.PaySera', provider: null, total: 1000, quantities: [50] })
+    await returned('today', 'refunded', 1)
+  }
+
+  it('shows the figures of the dashboards for the same period', async () => {
+    await mixedOrders()
+    const [dashboard, week, all] = await Promise.all([getOrderMetrics(7, db, NOW), getSalesAnalytics(7, db, NOW), getSalesAnalytics(null, db, NOW)])
+
+    expect(week.revenue).toBe(46.81)
+    expect(week.revenue).toBe(dashboard.last7DaysRevenue)
+    expect(week.chart).toEqual(dashboard.chart)
+    for (const key of ['orderCount', 'paidOrderCount', 'revenue', 'avgOrderValue', 'partialReturnOrderCount'] as const) expect(all[key], key).toBe(dashboard[key])
+    expect(all.topCategories.reduce((sum, row) => sum + row.qty, 0)).toBe(dashboard.itemsSold)
+  })
+
+  it.each([7, 30, 90])('draws the same %i days as the dashboard chart, and they add up to the revenue', async (days) => {
+    await mixedOrders()
+    const [dashboard, sales] = await Promise.all([getOrderMetrics(days, db, NOW), getSalesAnalytics(days, db, NOW)])
+    expect(sales.chart).toEqual(dashboard.chart)
+    expect(sales.chart).toHaveLength(days)
+    expect(sales.chart.reduce((sum, day) => sum + Math.round(day.revenue * 100), 0)).toBe(Math.round(sales.revenue * 100))
+    expect(sales.chart.reduce((sum, day) => sum + day.orderCount, 0)).toBe(sales.paidOrderCount)
+  })
+
+  it('counts orders without cancelled ones, but averages and buyers over the paid ones', async () => {
+    await mixedOrders()
+    expect(await getSalesAnalytics(7, db, NOW)).toMatchObject({ orderCount: 4, paidOrderCount: 2, avgOrderValue: 23.41, uniqueCustomers: 1, partialReturnOrderCount: 1 })
+  })
+
+  it('runs the whole-time chart from the first paid order to today', async () => {
+    await order({ id: 'unpaid-first', at: '2026-12-01T10:00:00', pay: 'unpaid' })
+    await order({ id: 'first', at: '2026-12-15T22:30:00', total: 5 })
+    expect((await getSalesAnalytics(null, db, NOW)).chart).toEqual([
+      { date: '2026-12-16', revenue: 5, orderCount: 1 },
+      { date: '2026-12-17', revenue: 0, orderCount: 0 },
+      { date: '2026-12-18', revenue: 0, orderCount: 0 },
+    ])
+  })
+
+  it('ranks products and categories by paid order lines, with returned units deducted from quantities only', async () => {
+    const line = (id: string, category: string | undefined, price: number, quantity: number) => ({ id, title: `T ${id}`, category, price, quantity })
+    await order({ id: 'a', items: [line('p0', 'hair', 10.1, 3), line('p1', 'nails', 2, 1)] })
+    await order({ id: 'b', items: [line('p0', 'hair', 10.1, 1), line('p2', undefined, 1, 1)] })
+    await order({ id: 'c', pay: 'unpaid', items: [line('p3', 'face', 500, 9)] })
+    await returned('a', 'completed', 2)
+
+    const sales = await getSalesAnalytics(30, db, NOW)
+
+    expect(sales.topProducts).toEqual([
+      { id: 'p0', title: 'T p0', qty: 2, revenue: 40.4 },
+      { id: 'p1', title: 'T p1', qty: 1, revenue: 2 },
+      { id: 'p2', title: 'T p2', qty: 1, revenue: 1 },
+    ])
+    expect(sales.topCategories).toEqual([{ cat: 'hair', qty: 2, revenue: 40.4 }, { cat: 'nails', qty: 1, revenue: 2 }, { cat: '—', qty: 1, revenue: 1 }])
+  })
+
+  it('returns zeroes and no days for an empty shop', async () => {
+    expect(await getSalesAnalytics(null, db, NOW)).toEqual({ orderCount: 0, paidOrderCount: 0, revenue: 0, avgOrderValue: 0, uniqueCustomers: 0, partialReturnOrderCount: 0, chart: [], topProducts: [], topCategories: [] })
+  })
+})
+
 describe('getCustomerMetrics', () => {
   type UserInput = { id: string; role?: string; team?: string | null; card?: string | null; dormant?: boolean; privacy?: string | null; created?: string; accepted?: string[] }
   async function user({ id, role = 'customer', team = null, card = id, dormant = false, privacy = null, created = '2020-01-01', accepted = [] }: UserInput): Promise<void> {
@@ -162,12 +233,13 @@ describe('getCustomerMetrics', () => {
   })
 })
 
-describe('getStockMetrics', () => {
-  type ProductInput = { stock: number; active?: boolean; deleted?: boolean; linked?: boolean; specs?: Record<string, string> }
-  async function product(id: string, { stock, active = true, deleted = false, linked = true, specs }: ProductInput): Promise<void> {
-    await pg.query('INSERT INTO "Product" VALUES ($1, $2, $3, $4, $5, $6::jsonb)', [id, stock, active, deleted, linked ? `erp-${id}` : null, specs ? JSON.stringify(specs) : null])
-  }
+type ProductInput = { stock: number; active?: boolean; deleted?: boolean; linked?: boolean; specs?: Record<string, string>; title?: string; brand?: string; sku?: string }
+async function product(id: string, { stock, active = true, deleted = false, linked = true, specs, title = id, brand = 'Brand', sku }: ProductInput): Promise<void> {
+  await pg.query('INSERT INTO "Product" (id, stock, "isActive", "isDeleted", "externalId", "technicalSpecs", title, brand, sku) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)',
+    [id, stock, active, deleted, linked ? `erp-${id}` : null, specs ? JSON.stringify(specs) : null, title, brand, sku ?? null])
+}
 
+describe('getStockMetrics', () => {
   it('separates zero stock from 1-5 units among active products only', async () => {
     await product('zero', { stock: 0 })
     await product('one', { stock: 1 })
@@ -192,5 +264,68 @@ describe('getStockMetrics', () => {
     await product('shade-2', { stock: 4, specs: { __variantParentId: 'parent' } })
     await product('shade-3', { stock: 9, specs: { __variantParentId: 'linked-parent' } })
     expect(await getStockMetrics(db)).toEqual({ outOfStock: 1, lowStock: 1, unconfirmedLow: 0 })
+  })
+})
+
+describe('stock list and report', () => {
+  const list = (input: Partial<Parameters<typeof getStockList>[0]> = {}) =>
+    getStockList({ group: 'low', threshold: 5, search: '', linkedOnly: false, limit: 50, offset: 0, ...input }, db)
+  const ids = (result: { products: { id: string }[] }) => result.products.map((row) => row.id)
+
+  beforeEach(async () => {
+    await product('negative', { stock: -1 })
+    await product('zero', { stock: 0 })
+    await product('one', { stock: 1, title: 'Shampoo 100% care', brand: 'Acme', sku: 'SKU_1' })
+    await product('five', { stock: 5 })
+    await product('six', { stock: 6 })
+    await product('hidden-zero', { stock: 0, active: false })
+    await product('hidden-low', { stock: 2, active: false })
+    await product('deleted', { stock: 3, deleted: true })
+    await product('parent', { stock: 0 })
+    await product('shade', { stock: 4, specs: { __variantParentId: 'parent' } })
+    await product('unlinked-low', { stock: 5, linked: false })
+    await product('unlinked-conditional', { stock: 10000, linked: false })
+  })
+
+  it('lists exactly the products that the dashboard tile counts', async () => {
+    const metrics = await getStockMetrics(db)
+    expect(metrics).toEqual({ outOfStock: 2, lowStock: 3, unconfirmedLow: 1 })
+    const [out, low, unlinked] = await Promise.all([list({ group: 'out' }), list({ group: 'low' }), list({ group: 'unlinked' })])
+    expect(ids(out)).toEqual(['negative', 'zero'])
+    expect(ids(low)).toEqual(['one', 'shade', 'five'])
+    expect(ids(unlinked)).toEqual(['unlinked-low'])
+    expect([out.total, low.total, unlinked.total]).toEqual([metrics.outOfStock, metrics.lowStock, metrics.unconfirmedLow])
+  })
+
+  it('counts active products without variant parents, the unlinked ones apart', async () => {
+    const all = await list({ group: 'all' })
+    expect(all).toMatchObject({ total: 8, productCount: 8, unlinkedCount: 2 })
+    expect((await list({ group: 'all', linkedOnly: true })).total).toBe(6)
+  })
+
+  it('applies another threshold to the list and to the counts alike', async () => {
+    expect(await getStockMetrics(db, 1)).toEqual({ outOfStock: 2, lowStock: 1, unconfirmedLow: 0 })
+    expect(ids(await list({ threshold: 1 }))).toEqual(['one'])
+    expect(ids(await list({ threshold: 0 }))).toEqual([])
+    expect(ids(await list({ group: 'out', threshold: 0 }))).toEqual(['negative', 'zero'])
+  })
+
+  it('searches by title, brand and SKU literally and pages in a stable order', async () => {
+    expect(ids(await list({ search: 'shampoo' }))).toEqual(['one'])
+    expect(ids(await list({ search: 'ACME' }))).toEqual(['one'])
+    expect(ids(await list({ search: '100%' }))).toEqual(['one'])
+    expect(ids(await list({ search: 'U_1' }))).toEqual(['one'])
+    expect(ids(await list({ search: '%' }))).toEqual(['one'])
+    const page = await list({ limit: 1, offset: 1 })
+    expect(ids(page)).toEqual(['shade'])
+    expect(page.total).toBe(3)
+    expect(page.products[0]).toEqual({ id: 'shade', title: 'shade', brand: 'Brand', category: 'hair', stock: 4, sku: null, price: 10, synced: true })
+  })
+
+  it('reports by e-mail the same products, hidden ones left out', async () => {
+    const report = await getStockReport(5, db)
+    expect(report.filter((row) => row.synced).map((row) => row.id)).toEqual(['negative', 'zero', 'one', 'shade', 'five'])
+    expect(report.filter((row) => !row.synced).map((row) => row.id)).toEqual(['unlinked-low'])
+    expect((await getStockReport(0, db)).map((row) => row.id)).toEqual(['negative', 'zero'])
   })
 })

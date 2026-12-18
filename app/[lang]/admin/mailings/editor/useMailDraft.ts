@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import type { MailDocument } from '@/lib/mailings/document';
-import { draftHasContent, emptyMailDocument, followSubjectAlt, subjectAlt, validateForSend, type MailDocumentUpdate } from './mail-editor-model';
+import { draftHasContent, emptyMailDocument, followSubjectAlt, letterProblems, subjectAlt, type MailDocumentUpdate } from './mail-editor-model';
 import { useMailImages } from './useMailImages';
 
 /**
@@ -31,13 +31,13 @@ function useMailDraftState(initial?: { subject: string; doc: MailDocument }) {
         const { preheader, ...rest } = doc;
         return preheader?.trim() ? { ...rest, preheader: preheader.trim() } : rest;
     }, [doc]);
-    const validation = useMemo(() => validateForSend(subject, docForSend), [subject, docForSend]);
+    const problems = useMemo(() => letterProblems(subject, docForSend), [subject, docForSend]);
     const key = useMemo(() => JSON.stringify([subject.trim(), docForSend]), [subject, docForSend]);
     // Unsent content: leaving the page asks first. An empty form or the letter just sent is not.
     const dirty = draftHasContent(subject, docForSend) && key !== sentKey;
     const markSent = () => setSentKey(key);
 
-    return { subject, setSubject, doc, setDoc, docForSend, validation, images, dirty, markSent, key, imageAlt, markAltEdited };
+    return { subject, setSubject, doc, setDoc, docForSend, problems, images, dirty, markSent, key, imageAlt, markAltEdited };
 }
 
 export type MailDraft = ReturnType<typeof useMailDraftState>;

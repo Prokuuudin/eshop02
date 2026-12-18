@@ -153,23 +153,40 @@ export type MailDocumentError = {
   max?: number
 }
 
-/** Validates an untrusted document. The size is checked first, on the JSON as received. */
-export function parseMailDocument(input: unknown): { ok: true; doc: MailDocument } | ({ ok: false } & MailDocumentError) {
-  let size: number
-  try {
-    size = new TextEncoder().encode(JSON.stringify(input) ?? '').length
-  } catch {
-    return { ok: false, error: 'invalid_document' }
-  }
-  if (size > MAIL_LIMITS.documentBytes) return { ok: false, error: 'document_too_large', max: MAIL_LIMITS.documentBytes }
-  const result = mailDocumentSchema.safeParse(input)
-  if (result.success) return { ok: true, doc: result.data }
-  const issue = result.error.issues[0]
+/** What one schema issue means for a form: where it is and the reason code. */
+function documentIssue(issue: z.core.$ZodIssue): MailDocumentError {
   const reason = issue.code === 'too_big' ? (issue.origin === 'array' ? 'too_many' : 'too_long')
     : issue.code === 'too_small' ? 'required'
     : issue.code === 'custom' || /^[a-z_]+$/u.test(issue.message) ? issue.message
     : issue.code
-  return { ok: false, error: 'invalid_document', path: issue.path.join('.'), reason }
+  return { error: 'invalid_document', path: issue.path.join('.'), reason }
+}
+
+/**
+ * Every problem of an untrusted document, in the order the schema reports them; empty when it is
+ * valid. The size is checked first, on the JSON as received.
+ */
+export function mailDocumentProblems(input: unknown): MailDocumentError[] {
+  const parsed = checkMailDocument(input)
+  return 'doc' in parsed ? [] : parsed.problems
+}
+
+function checkMailDocument(input: unknown): { doc: MailDocument } | { problems: MailDocumentError[] } {
+  let size: number
+  try {
+    size = new TextEncoder().encode(JSON.stringify(input) ?? '').length
+  } catch {
+    return { problems: [{ error: 'invalid_document' }] }
+  }
+  if (size > MAIL_LIMITS.documentBytes) return { problems: [{ error: 'document_too_large', max: MAIL_LIMITS.documentBytes }] }
+  const result = mailDocumentSchema.safeParse(input)
+  return result.success ? { doc: result.data } : { problems: result.error.issues.map(documentIssue) }
+}
+
+/** Validates an untrusted document; a refusal names the first problem. */
+export function parseMailDocument(input: unknown): { ok: true; doc: MailDocument } | ({ ok: false } & MailDocumentError) {
+  const parsed = checkMailDocument(input)
+  return 'doc' in parsed ? { ok: true, doc: parsed.doc } : { ok: false, ...parsed.problems[0] }
 }
 
 type LinkResolver = (link: string) => string

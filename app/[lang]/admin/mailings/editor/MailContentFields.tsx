@@ -5,7 +5,7 @@ import { useAdminLocale } from '@/lib/use-admin-locale';
 import { MAIL_LIMITS, renderVars } from '@/lib/mailings/document';
 import { MailPreviewButton } from '../EmailPreview';
 import { MailEditor } from './MailEditor';
-import { previewMailHtml } from './mail-editor-model';
+import { previewMailHtml, problemBlocks } from './mail-editor-model';
 import type { MailDraft } from './useMailDraft';
 
 /** Sample personalisation for the preview (the send fills each recipient's own values). */
@@ -20,11 +20,13 @@ export function useSampleMailVars(): Record<string, string> {
  * colour, unsubscribe footer of a marketing letter) at desktop or mobile width. `idPrefix` keeps
  * ids unique while both scenarios stay mounted.
  */
-export function MailContentFields({ draft, idPrefix, disabled, errorBlock, accent, unsubscribe }: {
+export function MailContentFields({ draft, idPrefix, disabled, errorBlock, markProblems = false, accent, unsubscribe }: {
     draft: MailDraft
     idPrefix: string
     disabled: boolean
     errorBlock: number | null
+    /** Mark every block that keeps the letter from being sent (the reasons are listed at the send button). */
+    markProblems?: boolean
     accent?: string
     unsubscribe: boolean
 }): React.ReactElement {
@@ -68,6 +70,7 @@ export function MailContentFields({ draft, idPrefix, disabled, errorBlock, accen
                     <MailPreviewButton subject={renderVars(draft.subject, sampleVars)} html={previewHtml} />
                 </div>
                 <MailEditor doc={draft.doc} onChange={draft.setDoc} images={draft.images} disabled={disabled} errorBlock={errorBlock}
+                    errorBlocks={markProblems ? problemBlocks(draft.problems) : undefined}
                     imageAlt={draft.imageAlt} onAltEdited={draft.markAltEdited} />
             </section>
         </div>

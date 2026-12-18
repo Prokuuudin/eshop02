@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { MailDocument } from '@/lib/mailings/document'
 import {
+  accountCardProblems, contentProblems,
   accountSendBody, cardFromLetter, emptyAccountCard, hasMailVariables, letterImages, letterPlainText,
-  stripMailVariables, validateAccountCard, validateAccountSend, type AccountCard,
+  stripMailVariables, type AccountCard,
 } from './account-send-model'
 
 const IMG_A = 'broadcast-banner-0a1b2c3d-1111-2222-3333-444455556666.png'
@@ -77,40 +78,39 @@ describe('cardFromLetter', () => {
   })
 })
 
-describe('validateAccountCard', () => {
+describe('accountCardProblems', () => {
   it('accepts a complete card and requires title and text', () => {
-    expect(validateAccountCard(card)).toBeNull()
-    expect(validateAccountCard({ ...card, link: '', image: '' })).toBeNull()
-    expect(validateAccountCard(emptyAccountCard())).toEqual({ error: 'title_required' })
-    expect(validateAccountCard({ ...card, message: '  ' })).toEqual({ error: 'message_required' })
+    expect(accountCardProblems(card)).toEqual([])
+    expect(accountCardProblems({ ...card, link: '', image: '' })).toEqual([])
+    expect(accountCardProblems(emptyAccountCard())).toEqual([{ error: 'title_required' }, { error: 'message_required' }])
+    expect(accountCardProblems({ ...card, message: '  ' })).toEqual([{ error: 'message_required' }])
   })
 
   it('refuses over-long text, variables, external links and foreign images', () => {
-    expect(validateAccountCard({ ...card, title: 'x'.repeat(151) })).toEqual({ error: 'title_too_long', max: 150 })
-    expect(validateAccountCard({ ...card, message: 'x'.repeat(5001) })).toEqual({ error: 'message_too_long', max: 5000 })
-    expect(validateAccountCard({ ...card, message: 'Hi {first_name}' })).toEqual({ error: 'card_variables' })
-    expect(validateAccountCard({ ...card, link: 'https://example.com/' })).toEqual({ error: 'invalid_link' })
-    expect(validateAccountCard({ ...card, link: '//evil.example/' })).toEqual({ error: 'invalid_link' })
-    expect(validateAccountCard({ ...card, image: 'logo.png' })).toEqual({ error: 'invalid_app_image' })
+    expect(accountCardProblems({ ...card, title: 'x'.repeat(151) })).toEqual([{ error: 'title_too_long', max: 150 }])
+    expect(accountCardProblems({ ...card, message: 'x'.repeat(5001) })).toEqual([{ error: 'message_too_long', max: 5000 }])
+    expect(accountCardProblems({ ...card, message: 'Hi {first_name}' })).toEqual([{ error: 'card_variables' }])
+    expect(accountCardProblems({ ...card, link: 'https://example.com/' })).toEqual([{ error: 'invalid_link' }])
+    expect(accountCardProblems({ ...card, link: '//evil.example/' })).toEqual([{ error: 'invalid_link' }])
+    expect(accountCardProblems({ ...card, image: 'logo.png' })).toEqual([{ error: 'invalid_app_image' }])
   })
 })
 
-describe('validateAccountSend', () => {
-  const base = { channel: 'both' as const, subject: 'Subject', doc, card, attachments: [], recipients: 2 }
-
-  it('needs recipients within the limit', () => {
-    expect(validateAccountSend({ ...base, recipients: 0 })).toEqual({ error: 'no_recipients' })
-    expect(validateAccountSend({ ...base, recipients: 501 })).toEqual({ error: 'too_many_recipients', max: 500 })
-    expect(validateAccountSend(base)).toBeNull()
-  })
+describe('contentProblems', () => {
+  const letter = [{ error: 'subject_required' }]
 
   it('checks only what the channel sends', () => {
-    const noLetter = { ...base, subject: '', doc: { version: 1 as const, blocks: [] } }
-    expect(validateAccountSend({ ...noLetter, channel: 'both' })).toEqual({ error: 'subject_required' })
-    expect(validateAccountSend({ ...noLetter, channel: 'app' })).toBeNull()
-    const noCard = { ...base, card: emptyAccountCard() }
-    expect(validateAccountSend({ ...noCard, channel: 'both' })).toEqual({ error: 'title_required' })
-    expect(validateAccountSend({ ...noCard, channel: 'email' })).toBeNull()
+    const empty = emptyAccountCard()
+    expect(contentProblems({ channel: 'both', letter, card: empty }).map(({ error }) => error)).toEqual(['subject_required', 'title_required', 'message_required'])
+    expect(contentProblems({ channel: 'app', letter, card })).toEqual([])
+    expect(contentProblems({ channel: 'email', letter: [], card: empty })).toEqual([])
+    expect(contentProblems({ channel: 'email', letter: [], card: empty, attachments: 4 })).toEqual([{ error: 'invalid_attachments', max: 3 }])
+  })
+
+  it('keeps the variables rule to the immediate send, as before', () => {
+    const named = { ...card, message: 'Hi {first_name}' }
+    expect(contentProblems({ channel: 'app', letter: [], card: named })).toEqual([{ error: 'card_variables' }])
+    expect(contentProblems({ channel: 'app', letter: [], card: named, scheduled: true })).toEqual([])
   })
 })
 

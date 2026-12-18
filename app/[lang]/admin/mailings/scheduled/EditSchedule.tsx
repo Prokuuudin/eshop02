@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { useAdminLocale } from '@/lib/use-admin-locale'
@@ -14,7 +14,11 @@ import { useMailDraft } from '../editor/useMailDraft'
 import type { MailImageUpload } from '../editor/useMailImages'
 import { optimizeMailImage } from '../editor/optimize-image'
 import { useAccountSend } from '../useAccountSend'
-import { EstimateSummary, useScheduleEstimate } from './CreateSchedule'
+import { contentProblems } from '../account-send-model'
+import { MailingBlockers } from '../MailingBlockers'
+import { audienceBlocker, mailingBlockers } from '../mailing-blockers'
+import { ScheduleAudienceCount } from './CreateSchedule'
+import { useScheduleEstimate } from './useScheduleEstimate'
 import { ScheduleAudienceFields } from './ScheduleAudienceFields'
 import { jsonBody, scheduleErrorText, ScheduleApiError, scheduleRequest, type ScheduleDetail } from './model'
 
@@ -41,7 +45,12 @@ export function EditSchedule({ mailing, onSaved, onClose }: {
     card: account.card, attachments: account.attachments.map(({ path, name, size, mimeType }) => ({ path, name, size, mimeType })),
   }, audience)
   const preview = useScheduleEstimate(mailing.scenario, content, audience)
-  const locked = busy || conflict || preview.estimating
+  const locked = busy || conflict
+  const reasonsId = useId()
+  const blockers = mailingBlockers({
+    content: contentProblems({ channel: content.channel, letter: editor.problems, card: content.card, scheduled: true }),
+    audience: audienceBlocker(preview.chosen, preview.count, true),
+  })
   function report(caught: unknown) {
     if (caught instanceof ScheduleApiError) {
       setError(caught.code)
@@ -86,21 +95,21 @@ export function EditSchedule({ mailing, onSaved, onClose }: {
       <Input value={name} onChange={event => setName(event.target.value)} maxLength={100} disabled={locked} />
     </label>
     <ScheduleAudienceFields audience={audience} onChange={setAudience} disabled={locked} />
+    <ScheduleAudienceCount preview={preview} />
     {!broadcast && <AccountChannelField state={account} idPrefix="schedule-edit" disabled={locked}
       hint={l('Доставка учитывает настройки и согласия получателей.', 'Delivery respects recipient preferences and consent.', 'Piegāde ievēro saņēmēju iestatījumus un piekrišanu.')} />}
-    {content.channel !== 'app' && <MailContentFields draft={draft} idPrefix="schedule-edit" disabled={locked} errorBlock={null}
+    {content.channel !== 'app' && <MailContentFields draft={draft} idPrefix="schedule-edit" disabled={locked} errorBlock={null} markProblems
       unsubscribe={content.type === 'promo'} accent={NOTIFICATION_ACCENT[content.type]} />}
     {!broadcast && content.channel !== 'email' && <AccountCardFields state={account} draft={draft} idPrefix="schedule-edit" disabled={locked} />}
     {!broadcast && <AttachmentsField state={account} disabled={locked} />}
     <p className="text-xs text-muted-foreground">{l('Новые изображения здесь приватны до запуска. Файлы из медиатеки общедоступны.', 'New images here remain private until sending starts. Library files are public.', 'Šeit pievienotie attēli ir privāti līdz izsūtīšanas sākumam. Bibliotēkas faili ir publiski.')}</p>
     <div className="flex flex-wrap gap-2">
-      <Button type="button" variant="outline" disabled={locked || !preview.valid} onClick={() => void preview.estimate()}>{l('Проверить аудиторию', 'Check audience', 'Pārbaudīt auditoriju')}</Button>
-      <Button type="button" disabled={locked || !preview.valid || preview.current?.overLimit} onClick={() => void save()}>{l('Сохранить изменения', 'Save changes', 'Saglabāt izmaiņas')}</Button>
+      <Button type="button" disabled={locked || blockers.length > 0} aria-describedby={reasonsId} onClick={() => void save()}>{l('Сохранить изменения', 'Save changes', 'Saglabāt izmaiņas')}</Button>
       <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>{conflict
         ? l('Открыть текущую версию', 'Open current version', 'Atvērt pašreizējo versiju')
         : l('Закрыть редактор', 'Close editor', 'Aizvērt redaktoru')}</Button>
     </div>
-    {preview.current && <EstimateSummary estimate={preview.current} />}
-    {(error || preview.estimateError) && <p role="alert" className="text-sm text-destructive">{scheduleErrorText(error || preview.estimateError, l)}</p>}
+    <MailingBlockers id={reasonsId} blockers={locked ? [] : blockers} title={l('Чтобы сохранить изменения:', 'To save the changes:', 'Lai saglabātu izmaiņas:')} />
+    {error && <p role="alert" className="text-sm text-destructive">{scheduleErrorText(error, l)}</p>}
   </div>
 }

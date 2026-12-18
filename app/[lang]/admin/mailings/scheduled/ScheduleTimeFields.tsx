@@ -1,22 +1,36 @@
 'use client'
 
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { useAdminLocale } from '@/lib/use-admin-locale'
 import { resolveScheduleTime } from '@/lib/mailings/scheduled-time'
 import type { ScheduleTime } from '@/lib/mailings/scheduled-input'
-import { scheduleErrorText } from './model'
+import { scheduleErrorText, scheduleTimeState, type ResolvedScheduleTime } from './model'
+
+const MAX_TIMER_MS = 2 ** 31 - 1
 
 export function useScheduleTime(initial = ''): {
-  time: ScheduleTime; resolved: ReturnType<typeof resolveScheduleTime> | null
+  time: ScheduleTime; resolved: ResolvedScheduleTime | null
   setLocalTime: (value: string) => void; setOffset: (offset: number) => void
 } {
   const [localTime, setLocalTime] = useState(initial)
   // After rescheduling, require a fresh selection if the local hour repeats.
   const [offset, setOffset] = useState<number>()
   const time: ScheduleTime = { localTime, utcOffsetMinutes: offset }
-  const resolved = localTime ? resolveScheduleTime(time) : null
-  return { time, resolved, setLocalTime: (value: string) => { setLocalTime(value); setOffset(undefined) }, setOffset }
+  const [now, setNow] = useState(() => Date.now())
+  const resolved = scheduleTimeState(time, now)
+  // A time chosen earlier passes while the page stays open: look again at that very moment.
+  const dueAt = resolved && 'dueAt' in resolved ? resolved.dueAt.getTime() : null
+  useEffect(() => {
+    if (dueAt === null) return
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(Math.max(dueAt - Date.now(), 0), MAX_TIMER_MS))
+    return () => clearTimeout(timer)
+  }, [dueAt, now])
+  return {
+    time, resolved,
+    setLocalTime: (value: string) => { setLocalTime(value); setOffset(undefined); setNow(Date.now()) },
+    setOffset: (value: number) => { setOffset(value); setNow(Date.now()) },
+  }
 }
 
 export function ScheduleTimeFields({ value, disabled }: {

@@ -6,9 +6,9 @@
  */
 import { isMailLink, type MailDocument, type MailInline } from '@/lib/mailings/document';
 import { isBroadcastBannerName } from '@/lib/broadcast-banner';
-import type { NotificationChannelChoice, NotificationType } from '@/lib/notification-eligibility';
+import type { NotificationChannelChoice } from '@/lib/notification-eligibility';
 import { channelCreatesCard, channelSendsEmail } from '@/lib/mailings/draft-send-model';
-import { validateForSend, type MailHint } from './editor/mail-editor-model';
+import type { MailHint } from './editor/mail-editor-model';
 
 export const ACCOUNT_MAX_RECIPIENTS = 500;
 export const CARD_TITLE_MAX = 150;
@@ -99,42 +99,31 @@ export function cardFromLetter(subject: string, doc: MailDocument): AccountCard 
 export const cardHasContent = (card: AccountCard): boolean =>
     !!(card.title.trim() || card.message.trim() || card.link.trim() || card.image);
 
-export function validateAccountCard(card: AccountCard): MailHint | null {
+/** Every problem of the account card, in the order of the form. */
+export function accountCardProblems(card: AccountCard): MailHint[] {
+    const problems: MailHint[] = [];
     const title = card.title.trim();
     const message = card.message.trim();
     const link = card.link.trim();
-    if (!title) return { error: 'title_required' };
-    if (title.length > CARD_TITLE_MAX) return { error: 'title_too_long', max: CARD_TITLE_MAX };
-    if (!message) return { error: 'message_required' };
-    if (message.length > CARD_MESSAGE_MAX) return { error: 'message_too_long', max: CARD_MESSAGE_MAX };
-    if (hasMailVariables(title) || hasMailVariables(message)) return { error: 'card_variables' };
-    if (link && !isInternalPath(link)) return { error: 'invalid_link' };
-    if (card.image && !isBroadcastBannerName(card.image)) return { error: 'invalid_app_image' };
-    return null;
+    if (!title) problems.push({ error: 'title_required' });
+    if (title.length > CARD_TITLE_MAX) problems.push({ error: 'title_too_long', max: CARD_TITLE_MAX });
+    if (!message) problems.push({ error: 'message_required' });
+    if (message.length > CARD_MESSAGE_MAX) problems.push({ error: 'message_too_long', max: CARD_MESSAGE_MAX });
+    if (hasMailVariables(title) || hasMailVariables(message)) problems.push({ error: 'card_variables' });
+    if (link && !isInternalPath(link)) problems.push({ error: 'invalid_link' });
+    if (card.image && !isBroadcastBannerName(card.image)) problems.push({ error: 'invalid_app_image' });
+    return problems;
 }
 
-export type AccountSendInput = {
-    userIds: string[];
-    type: NotificationType;
-    channel: NotificationChannelChoice;
-    subject: string;
-    doc: MailDocument;
-    card: AccountCard;
-    attachments: UploadedAttachment[];
-};
-
-/** What blocks the send before the server is asked: recipients, the letter and/or the card. */
-export function validateAccountSend(input: Omit<AccountSendInput, 'userIds' | 'type'> & { recipients: number }): MailHint | null {
-    if (input.recipients === 0) return { error: 'no_recipients' };
-    if (input.recipients > ACCOUNT_MAX_RECIPIENTS) return { error: 'too_many_recipients', max: ACCOUNT_MAX_RECIPIENTS };
-    if (channelSendsEmail(input.channel)) {
-        const letter = validateForSend(input.subject, input.doc);
-        if (letter) return letter;
-    }
-    if (channelCreatesCard(input.channel)) {
-        const card = validateAccountCard(input.card);
-        if (card) return card;
-    }
-    if (input.attachments.length > MAX_ATTACHMENTS) return { error: 'invalid_attachments', max: MAX_ATTACHMENTS };
-    return null;
+/**
+ * Everything to correct in what the channel sends: the letter, the card, the attachments.
+ * `scheduled`: variables in the card are refused only by the immediate send, as before.
+ */
+export function contentProblems({ channel, letter, card, attachments = 0, scheduled = false }: {
+    channel: NotificationChannelChoice; letter: MailHint[]; card: AccountCard; attachments?: number; scheduled?: boolean;
+}): MailHint[] {
+    const problems = channelSendsEmail(channel) ? [...letter] : [];
+    if (channelCreatesCard(channel)) problems.push(...accountCardProblems(card).filter(({ error }) => !scheduled || error !== 'card_variables'));
+    if (attachments > MAX_ATTACHMENTS) problems.push({ error: 'invalid_attachments', max: MAX_ATTACHMENTS });
+    return problems;
 }

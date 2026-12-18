@@ -13,7 +13,7 @@ import { SAVED_MAIL_TRANSACTION, type SavedMailActor } from './draft-store'
 import { documentForSend } from './draft-send-model'
 import { documentHasText, documentImageAssets, MAIL_LIMITS, parseMailDocument } from './document'
 import { allowedDraftAccess, mailNameSchema, mediaAssetNameFromPath, parseMailDraftContent, MAIL_SCENARIOS, SAVED_MAIL_LIMITS, type MailDraftAccess, type MailDraftContent, type MailScenario } from './saved-mail'
-import { estimateScheduledAudience, type ScheduledEstimate } from './scheduled-audience'
+import { estimateScheduledAudience, type AudienceDelivery, type ScheduledEstimate } from './scheduled-audience'
 import { isScheduledBroadcast, scheduledSnapshot } from './scheduled-content'
 import { resolveScheduleTime, scheduleTimeAt } from './scheduled-time'
 import type { ScheduleChange, ScheduleCreate, ScheduledAudience, ScheduleTime } from './scheduled-input'
@@ -126,12 +126,16 @@ async function storeSharedAssets(tx: ExtendedTransactionClient, id: string, cont
   await tx.scheduledMailingImage.deleteMany({ where: { taskId: id, name: { notIn: imageNames } } })
 }
 
+/** Counts the recipients only: the content is checked when the mailing is created, edited and sent. */
 export async function previewScheduledAudience(
-  input: { scenario: MailScenario; content: unknown; audience: ScheduledAudience }, user: ServerUser,
+  input: AudienceDelivery & { scenario: MailScenario; audience: ScheduledAudience }, user: ServerUser,
 ): Promise<ScheduledEstimate> {
   if (!accessFor(user).includes(scheduledAudienceAccess(input.audience))) throw new ScheduleError(403, 'forbidden')
-  const content = scheduleContent(input.scenario, input.content, input.audience)
-  return estimateScheduledAudience(prisma, input.audience, content)
+  if ((input.scenario === 'marketing') !== (input.type === 'promo')) throw new ScheduleError(400, 'invalid_content', { path: 'type' })
+  if (isScheduledBroadcast(input.audience) && (input.scenario !== 'marketing' || input.channel !== 'email')) {
+    throw new ScheduleError(400, 'audience_channel_mismatch')
+  }
+  return estimateScheduledAudience(prisma, input.audience, input)
 }
 
 async function validateSelection(tx: ExtendedTransactionClient, audience: ScheduledAudience, content: MailDraftContent) {

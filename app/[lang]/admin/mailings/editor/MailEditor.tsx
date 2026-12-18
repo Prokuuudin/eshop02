@@ -214,7 +214,7 @@ function ButtonBlockEditor({ block, onChange, disabled }: {
  * by the handle) text, image, button and divider blocks. Limits are the server's; the add
  * buttons stop at them and the counters show them.
  */
-export function MailEditor({ doc, onChange, images, disabled, errorBlock, imageAlt = '', onAltEdited }: {
+export function MailEditor({ doc, onChange, images, disabled, errorBlock, errorBlocks, imageAlt = '', onAltEdited }: {
     doc: MailDocument;
     onChange: (update: MailDocumentUpdate) => void;
     /** Description of a new image: the subject (see subjectAlt). */
@@ -224,6 +224,8 @@ export function MailEditor({ doc, onChange, images, disabled, errorBlock, imageA
     disabled?: boolean;
     /** Index of a block the last validation or server error points to. */
     errorBlock?: number | null;
+    /** Indexes of every block that still blocks the send, while those reasons are listed on the page. */
+    errorBlocks?: readonly number[];
 }): React.ReactElement {
     const { l } = useAdminLocale();
     // The handlers read the drag synchronously; the state only styles the dragged block.
@@ -273,7 +275,7 @@ export function MailEditor({ doc, onChange, images, disabled, errorBlock, imageA
             <ol className="space-y-3" aria-label={l('Блоки письма', 'Letter blocks', 'Vēstules bloki')}>
                 {doc.blocks.map((block, index) => {
                     const titleId = `mail-block-${block.id}-title`;
-                    const highlighted = errorBlock === index;
+                    const highlighted = errorBlock === index || !!errorBlocks?.includes(index);
                     return (
                         <li key={block.id}
                             onDragOver={(event) => { if (drag.over()) { event.preventDefault(); setDropIndex(index); } }}

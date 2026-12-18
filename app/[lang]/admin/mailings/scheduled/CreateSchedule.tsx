@@ -1,20 +1,24 @@
 'use client'
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import LocalizedLink from '@/components/LocalizedLink'
 import { useAdminLocale } from '@/lib/use-admin-locale'
 import { scheduledSnapshot } from '@/lib/mailings/scheduled-content'
-import type { MailDraftContent, MailScenario } from '@/lib/mailings/saved-mail'
-import type { ScheduledAudience } from '@/lib/mailings/scheduled-input'
+import { documentForSend } from '@/lib/mailings/draft-send-model'
 import { channelLabel } from '../AccountRecipientPicker'
+import { contentProblems } from '../account-send-model'
+import { letterProblems } from '../editor/mail-editor-model'
+import { AudienceCountFailed, MailingBlockers } from '../MailingBlockers'
+import { audienceBlocker, mailingBlockers } from '../mailing-blockers'
 import { MAILINGS_PATH } from '../mailing-model'
 import type { DraftPersistence } from '../useDraftPersistence'
 import { ScheduleAudienceFields } from './ScheduleAudienceFields'
 import { ScheduleTimeFields, useScheduleTime } from './ScheduleTimeFields'
+import { useScheduleEstimate, type ScheduleEstimate } from './useScheduleEstimate'
 import {
-  defaultAudience, jsonBody, scheduleActionNotice, ScheduleApiError, scheduleErrorText, scheduleRequest, type Estimate, type Schedule,
+  defaultAudience, jsonBody, scheduleActionNotice, ScheduleApiError, scheduleErrorText, scheduleRequest, type Schedule,
 } from './model'
 
 export function ScheduleNotice({ text }: { text: string }): React.ReactElement {
@@ -42,49 +46,54 @@ export function ScheduleMode({ planned, setPlanned, disabled, idPrefix = 'mailin
   </fieldset>
 }
 
-export function EstimateSummary({ estimate }: { estimate: Estimate }): React.ReactElement {
+/** The automatic count of the scheduled audience: in progress, failed (with a retry) or the numbers. */
+export function ScheduleAudienceCount({ preview }: { preview: ScheduleEstimate }): React.ReactElement | null {
   const { l } = useAdminLocale()
-  return <div className="space-y-1 rounded-md border bg-muted/25 p-3 text-sm" role="status">
-    <p>{l('Предварительно', 'Estimated', 'Aptuveni')} · {l('Получатели', 'Recipients', 'Saņēmēji')} {estimate.recipients}
-      {' · '}{l('Письма', 'Emails', 'E-pasti')} {estimate.email} · {l('Карточки', 'Account cards', 'Konta kartītes')} {estimate.app}</p>
-    <p className="text-xs text-muted-foreground">{l('Перед отправкой сервер пересчитает аудиторию и проверит права и согласия.', 'At send time the server recalculates the audience and rechecks permissions and consent.', 'Pirms nosūtīšanas serveris pārrēķinās auditoriju un atkārtoti pārbaudīs tiesības un piekrišanu.')}</p>
-    {estimate.overLimit && <p className="text-destructive">{scheduleErrorText('too_many_recipients', l)}</p>}
+  const { estimate, error } = preview
+  if (!preview.chosen) return null
+  if (error) return <AudienceCountFailed onRetry={preview.retry}
+    text={['forbidden', 'unauthorized', 'not_found'].includes(error) ? scheduleErrorText(error, l) : undefined} />
+  return <div className="schedule-count space-y-1 rounded-md border bg-muted/25 p-3 text-sm" role="status">
+    {!estimate ? <p>{l('Считаем получателей…', 'Counting recipients…', 'Skaita saņēmējus…')}</p> : <>
+      <p>{l('Предварительно', 'Estimated', 'Aptuveni')} · {l('Получатели', 'Recipients', 'Saņēmēji')} {estimate.overLimit ? '> 500' : estimate.recipients}
+        {!estimate.overLimit && <>{' · '}{l('Письма', 'Emails', 'E-pasti')} {estimate.email} · {l('Карточки', 'Account cards', 'Konta kartītes')} {estimate.app}</>}</p>
+      <p className="text-xs text-muted-foreground">{l('Перед отправкой сервер пересчитает аудиторию и проверит права и согласия.', 'At send time the server recalculates the audience and rechecks permissions and consent.', 'Pirms nosūtīšanas serveris pārrēķinās auditoriju un atkārtoti pārbaudīs tiesības un piekrišanu.')}</p>
+      {estimate.overLimit && <p className="text-destructive">{scheduleErrorText('too_many_recipients', l)}</p>}
+      {estimate.recipients === 0 && <p className="text-amber-700 dark:text-amber-400">{l('Сейчас подходящих получателей нет. Если они не появятся к отправке, письма не уйдут.', 'There are no eligible recipients now. If none appear by the sending time, nothing is sent.', 'Pašlaik nav piemērotu saņēmēju. Ja līdz sūtīšanai tādi neparādīsies, nekas netiks nosūtīts.')}</p>}
+    </>}
   </div>
 }
 
-export function useScheduleEstimate(scenario: MailScenario, content: MailDraftContent, audience: ScheduledAudience): {
-  current?: Estimate; valid: boolean; estimate: () => Promise<void>; estimating: boolean; estimateError: string
-} {
-  const body = { scenario, content: scheduledSnapshot(content, audience), audience }
-  const key = JSON.stringify(body)
-  const [stored, setStored] = useState<{ key: string; estimate: Estimate }>()
-  const [estimating, setEstimating] = useState(false)
-  const [estimateError, setEstimateError] = useState('')
-  const valid = !('ids' in audience) || audience.ids.length > 0
-  async function estimate() {
-    setEstimating(true)
-    setEstimateError('')
-    try {
-      const result = await scheduleRequest<{ estimate: Estimate }>('/estimate', jsonBody('POST', body))
-      setStored({ key, estimate: result.estimate })
-    } catch (error) {
-      setEstimateError(error instanceof ScheduleApiError ? error.code : 'internal_error')
-    } finally { setEstimating(false) }
-  }
-  return { current: stored?.key === key ? stored.estimate : undefined, valid, estimate, estimating, estimateError }
-}
-
-export function CreateSchedule({ draft, disabled, setBusy }: {
+export function CreateSchedule({ draft, disabled, confirmed = true, setBusy }: {
   draft: DraftPersistence; disabled: boolean; setBusy: (busy: boolean) => void
+  /** «Это служебное сообщение, а не реклама»; a marketing mailing has no such step. */
+  confirmed?: boolean
 }): React.ReactElement {
   const { l } = useAdminLocale()
-  const [audience, setAudience] = useState(() => defaultAudience(draft.content, draft.scenario))
+  const reasonsId = useId()
+  // The audience starts as chosen in the form above and follows later changes there.
+  const formAudience = defaultAudience(draft.content, draft.scenario)
+  const formKey = JSON.stringify(formAudience)
+  const [followed, setFollowed] = useState(formKey)
+  const [audience, setAudience] = useState(formAudience)
   const [result, setResult] = useState<Schedule>()
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  if (followed !== formKey) {
+    setFollowed(formKey)
+    setAudience(formAudience)
+    setError('')
+  }
   const date = useScheduleTime()
-  const preview = useScheduleEstimate(draft.scenario, draft.content, audience)
+  const content = scheduledSnapshot(draft.content, audience)
+  const preview = useScheduleEstimate(draft.scenario, content, audience, !draft.readonly && !result)
   const blocked = disabled || draft.readonly || submitting
+  const blockers = mailingBlockers({
+    content: contentProblems({
+      channel: content.channel, letter: letterProblems(content.subject, documentForSend(content.document)), card: content.card, scheduled: true,
+    }),
+    audience: audienceBlocker(preview.chosen, preview.count, true), confirmed, time: date.resolved,
+  })
   async function create() {
     setSubmitting(true)
     setBusy(true)
@@ -118,27 +127,25 @@ export function CreateSchedule({ draft, disabled, setBusy }: {
         </LocalizedLink>
       </p>
     </div> : <>
-      <ScheduleAudienceFields audience={audience} onChange={setAudience} disabled={blocked || preview.estimating} />
-      <p className="text-sm">{l('Каналы', 'Channels', 'Kanāli')} · {channelLabel(scheduledSnapshot(draft.content, audience).channel, l)}</p>
+      <ScheduleAudienceFields audience={audience} onChange={setAudience} disabled={blocked} />
+      <ScheduleAudienceCount preview={preview} />
+      <p className="text-sm">{l('Каналы', 'Channels', 'Kanāli')} · {channelLabel(content.channel, l)}</p>
       <ScheduleTimeFields value={date} disabled={blocked} />
       <p className="text-xs text-muted-foreground">{l(
         'Изображения из библиотеки доступны по ссылке и до отправки.',
         'Library images are reachable by link even before sending.',
         'Bibliotēkas attēli ir pieejami pēc saites arī pirms nosūtīšanas.'
       )}</p>
-      <Button type="button" variant="outline" disabled={blocked || preview.estimating || !preview.valid} onClick={() => void preview.estimate()}>
-        {l('Проверить аудиторию', 'Check audience', 'Pārbaudīt auditoriju')}
-      </Button>
-      {preview.current && <EstimateSummary estimate={preview.current} />}
-      <div>
-        <Button type="button" disabled={blocked || preview.estimating || !preview.current || preview.current.overLimit || !date.resolved || 'error' in date.resolved}
+      <div className="space-y-2">
+        <Button type="button" disabled={blocked || blockers.length > 0} aria-describedby={reasonsId}
           onClick={() => void create()}>{l('Запланировать отправку', 'Schedule mailing', 'Ieplānot nosūtīšanu')}</Button>
+        <MailingBlockers id={reasonsId} blockers={blocked ? [] : blockers} title={l('Чтобы запланировать отправку:', 'To schedule the mailing:', 'Lai ieplānotu nosūtīšanu:')} />
       </div>
     </>}
-    {(error || preview.estimateError) && <p role="alert" className="text-sm text-destructive">
+    {error && <p role="alert" className="text-sm text-destructive">
       {error === 'schedule_network'
         ? l('Ответ потерян. Проверьте вкладку «Запланированные».', 'The response was lost. Check the Scheduled tab.', 'Atbilde tika zaudēta. Pārbaudiet cilni «Ieplānotās».')
-        : scheduleErrorText(error || preview.estimateError, l)}
+        : scheduleErrorText(error, l)}
     </p>}
   </section>
 }

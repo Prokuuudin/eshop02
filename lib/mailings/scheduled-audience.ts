@@ -9,11 +9,13 @@ import type { ExtendedTransactionClient } from '@/lib/prisma'
 import { SAVED_MAIL_LIMITS, type MailDraftContent } from './saved-mail'
 import type { ScheduledAudience } from './scheduled-input'
 
+/** What of a mailing decides who receives it, besides the audience; the letter's content does not. */
+export type AudienceDelivery = Pick<MailDraftContent, 'type' | 'channel'>
 export type ScheduledEstimate = { recipients: number; email: number; app: number; overLimit: boolean }
 const limit = SAVED_MAIL_LIMITS.recipients
 
 export async function estimateScheduledAudience(
-  db: ExtendedTransactionClient, audience: ScheduledAudience, content: MailDraftContent,
+  db: ExtendedTransactionClient, audience: ScheduledAudience, content: AudienceDelivery,
 ): Promise<ScheduledEstimate> {
   if (audience.kind === 'subscribers_manual') {
     const rows = await getScheduledSubscriptions(db, { ids: audience.ids })
@@ -33,7 +35,7 @@ export async function estimateScheduledAudience(
 export async function resolveScheduledAccounts(
   db: ExtendedTransactionClient,
   audience: Extract<ScheduledAudience, { kind: 'accounts_all' | 'accounts_segment' | 'accounts_manual' }>,
-  content: MailDraftContent,
+  content: AudienceDelivery,
 ): Promise<ScheduledEstimate & { ids: string[] }> {
   const resolved: string[] = []
   const emails = new Set<string>()

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -14,7 +14,8 @@ import { MarketingAudienceSummary } from './MarketingAudienceSummary';
 import { MAILING_SEGMENTS, PROMO_FILTERS, marketingAudiences, type MarketingAudienceChoice, type MarketingSegmentChoice } from './mailing-model';
 import type { MarketingEmailComposerState } from './useMarketingEmailComposer';
 import { MailContentFields } from './editor/MailContentFields';
-import { errorBlockIndex, mailErrorMessage } from './editor/mail-editor-model';
+import { errorBlockIndex } from './editor/mail-editor-model';
+import { AudienceCountFailed, MailingBlockers } from './MailingBlockers';
 import { AccountChannelField, AccountRecipientPicker } from './AccountRecipientPicker';
 import { AccountCardFields, AccountSendResultView, AttachmentsField } from './AccountCardFields';
 import { SendErrorNotice, SendResultNotice } from './SendFeedback';
@@ -73,7 +74,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
     const shownError = s.sendError ?? null;
     const errorBlock = errorBlockIndex(shownError?.path);
     const letters = a.preview ? (a.preview.emailAddresses ?? a.preview.email) : 0;
-    const accountHint = s.validation ?? (a.nothingDelivered ? { error: 'channel_empty' } : null);
+    const reasonsId = useId();
 
     return (
         <div className="mailing-marketing space-y-5">
@@ -126,6 +127,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
                         </Select>
                     </div>
                 )}
+                {!s.viaAccounts && s.audience !== null && s.countFailed && <AudienceCountFailed onRetry={s.retryCount} />}
                 {canMarketingEmail && s.summary && (
                     <div>
                         <Button type="button" size="sm" variant="link" className="h-auto p-0 text-xs" aria-expanded={statsOpen} onClick={() => setStatsOpen((open) => !open)}>
@@ -214,7 +216,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
             )}
 
             {!s.viaAccounts || a.sendsEmail ? (
-                <MailContentFields draft={s.draft} idPrefix="mailing-marketing" disabled={locked} errorBlock={errorBlock}
+                <MailContentFields draft={s.draft} idPrefix="mailing-marketing" disabled={locked} errorBlock={errorBlock} markProblems
                     accent={s.viaAccounts ? NOTIFICATION_ACCENT.promo : undefined} unsubscribe />
             ) : (
                 <p className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
@@ -225,7 +227,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
             {s.viaAccounts && <AttachmentsField state={a} disabled={locked} />}
 
             {when}
-            {!planned && <div className="flex flex-wrap items-center gap-3">
+            {!planned && <div className="space-y-2">
                 {!needsHistoryCheck(shownError?.error) && <ConfirmActionDialog
                     title={l('Подтвердите рассылку', 'Confirm the mailing', 'Apstipriniet izsūtni')}
                     description={s.viaAccounts ? l(
@@ -241,7 +243,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
                     cancelLabel={l('Отмена', 'Cancel', 'Atcelt')}
                     onConfirm={() => void s.send()}
                     trigger={
-                        <Button disabled={!s.canSend || locked}>
+                        <Button disabled={!s.canSend || locked} aria-describedby={reasonsId}>
                             {s.busy
                                 ? l('Отправка…', 'Sending…', 'Sūta…')
                                 : s.viaAccounts
@@ -250,16 +252,7 @@ export function MarketingEmailComposer({ state, canMarketingEmail, canNotify, lo
                         </Button>
                     }
                 />}
-                {!shownError && (s.viaAccounts ? accountHint : s.validation) && (
-                    <span className="text-xs text-muted-foreground">{mailErrorMessage((s.viaAccounts ? accountHint : s.validation)!, l)}</span>
-                )}
-                {!s.viaAccounts && s.recipientCount > BROADCAST_MAX_RECIPIENTS && (
-                    <span className="text-xs text-amber-700 dark:text-amber-400">
-                        {s.audience === 'manual'
-                            ? l(`В одной рассылке допустимо не более ${BROADCAST_MAX_RECIPIENTS} получателей. Снимите часть отметок.`, `A broadcast can have at most ${BROADCAST_MAX_RECIPIENTS} recipients. Unpick some addresses.`, `Vienā izsūtnē drīkst būt ne vairāk kā ${BROADCAST_MAX_RECIPIENTS} saņēmēju. Noņemiet daļu atzīmju.`)
-                            : l(`В одной рассылке допустимо не более ${BROADCAST_MAX_RECIPIENTS} получателей. Выберите более узкую аудиторию.`, `A broadcast can have at most ${BROADCAST_MAX_RECIPIENTS} recipients. Select a narrower audience.`, `Vienā izsūtnē drīkst būt ne vairāk kā ${BROADCAST_MAX_RECIPIENTS} saņēmēju. Izvēlieties šaurāku auditoriju.`)}
-                    </span>
-                )}
+                <MailingBlockers id={reasonsId} blockers={locked || needsHistoryCheck(shownError?.error) ? [] : s.blockers} title={l('Чтобы отправить рассылку:', 'To send the mailing:', 'Lai nosūtītu izsūtni:')} />
             </div>}
 
             {shownError && <SendErrorNotice error={shownError} />}

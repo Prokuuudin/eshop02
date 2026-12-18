@@ -148,8 +148,8 @@ export function getAdminDashboardCards({ t, l, tl }: DashboardCardTranslations):
             adminOnly: true,
             bg: 'bg-rose-50 dark:bg-rose-950/20',
             border: 'border-l-rose-500',
-            title: l('Аналитика промо', 'Promo analytics', 'Reklāmas analītika'),
-            description: l('Статистика использования промокодов, конверсия и эффективность скидок', 'Promo code usage stats, conversion and discount effectiveness', 'Promokodu izmantošanas statistika, konversija un atlaižu efektivitāte'),
+            title: l('Аналитика промокодов', 'Promo code analytics', 'Promokodu analītika'),
+            description: l('Оплаченные заказы с промокодами: выручка и скидки по каждому коду', 'Paid orders with promo codes: revenue and discounts by code', 'Apmaksātie pasūtījumi ar promokodiem: ieņēmumi un atlaides pēc koda'),
             linkText: l('Открыть', 'Open', 'Atvērt'),
         },
         {
@@ -169,7 +169,7 @@ export function getAdminDashboardCards({ t, l, tl }: DashboardCardTranslations):
             bg: 'bg-sky-50 dark:bg-sky-950/20',
             border: 'border-l-sky-500',
             title: l('Аналитика: товары', 'Product analytics', 'Produktu analītika'),
-            description: l('Топ-10 товаров, топ бренды, динамика выручки по категориям', 'Top products, top brands, revenue by category', 'Populārākie produkti un zīmoli, ieņēmumi pēc kategorijām'),
+            description: l('Топ-10 товаров, топ бренды, стоимость проданных товаров по категориям', 'Top products, top brands, value of goods sold by category', 'Populārākie produkti un zīmoli, pārdoto preču vērtība pēc kategorijām'),
             linkText: l('Открыть', 'Open', 'Atvērt'),
         },
         {

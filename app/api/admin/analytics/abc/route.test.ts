@@ -1,72 +1,63 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { NextRequest } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 
-const { queryRawMock, requireAdminPermissionMock } = vi.hoisted(() => ({
-  queryRawMock: vi.fn(), requireAdminPermissionMock: vi.fn(),
+const { getAbcAnalysis, requireAdminPermission } = vi.hoisted(() => ({
+  getAbcAnalysis: vi.fn(),
+  requireAdminPermission: vi.fn(),
 }))
 
-vi.mock('server-only', () => ({}))
-vi.mock('@/lib/prisma', () => ({ prisma: { $queryRaw: queryRawMock } }))
-vi.mock('@/lib/server-auth', () => ({ requireAdminPermission: requireAdminPermissionMock }))
+vi.mock('@/lib/admin/analytics-metrics', () => ({ getAbcAnalysis }))
+vi.mock('@/lib/server-auth', () => ({ requireAdminPermission }))
+vi.mock('@/lib/observability', () => ({ logApiError: vi.fn() }))
 
 import { GET } from './route'
 
+// The figures themselves are tested on real SQL in lib/admin/analytics-metrics.test.ts.
+const get = (query = ''): Promise<Response> => GET(new NextRequest(`http://localhost/api/admin/analytics/abc${query}`))
+
 beforeEach(() => {
   vi.clearAllMocks()
-  requireAdminPermissionMock.mockResolvedValue({ id: 'admin-1', platformRole: 'admin' })
+  requireAdminPermission.mockResolvedValue({ id: 'admin-1' })
 })
 
 describe('GET /api/admin/analytics/abc', () => {
-  it('returns a paginated page and full-dataset summary', async () => {
-    queryRawMock.mockResolvedValueOnce([{
-      rows: [{ id: 'p26', title: 'Mask', brand: 'Brand', qty: 2, revenue: 30, revenuePct: 0.1, cumPct: 0.9, grade: 'B', xyzGrade: 'Y', variationCoeff: 0.2 }],
-      total: 31,
-      summary: { A: { count: 8, revenue: 800 }, B: { count: 5, revenue: 150 } },
-      matrix: { BY: { count: 5, revenue: 150 } },
-    }])
-
-    const response = await GET(new NextRequest('http://localhost/api/admin/analytics/abc?page=2&pageSize=25&grade=B&search=mask'))
-    const body = await response.json()
-
-    expect(response.status).toBe(200)
-    expect(body).toMatchObject({ page: 2, pageSize: 25, total: 31 })
-    expect(body.rows).toHaveLength(1)
-    expect(body.matrix.BY.count).toBe(5)
-    expect(body.summary).toEqual({ A: { count: 8, revenue: 800 }, B: { count: 5, revenue: 150 }, C: { count: 0, revenue: 0 } })
-    expect(queryRawMock).toHaveBeenCalledTimes(1)
+  it('requires orders.read before reading any sales', async () => {
+    requireAdminPermission.mockResolvedValue(NextResponse.json({ error: 'forbidden' }, { status: 403 }))
+    expect((await get()).status).toBe(403)
+    expect(requireAdminPermission).toHaveBeenCalledWith('orders.read')
+    expect(getAbcAnalysis).not.toHaveBeenCalled()
   })
 
-  it('caps page size at 100', async () => {
-    queryRawMock.mockResolvedValueOnce([{ rows: [], total: 0, summary: {} }])
-    const response = await GET(new NextRequest('http://localhost/api/admin/analytics/abc?pageSize=999'))
-    expect((await response.json()).pageSize).toBe(100)
+  it('passes the filters and the page on, and caps the page size', async () => {
+    getAbcAnalysis.mockResolvedValue({ rows: [], total: 31 })
+    const response = await get('?period=90d&page=2&pageSize=999&grade=B&xyz=Y&search=%20mask%20')
+    expect(await response.json()).toEqual({ rows: [], total: 31, page: 2, pageSize: 100, period: '90d' })
+    expect(getAbcAnalysis).toHaveBeenCalledWith({ period: '90d', grade: 'B', xyz: 'Y', search: 'mask', limit: 100, offset: 100 })
   })
 
-  it('classifies a row by the cumulative share before that row', async () => {
-    queryRawMock.mockResolvedValueOnce([{ rows: [], total: 0, summary: {}, matrix: {} }])
-    await GET(new NextRequest('http://localhost/api/admin/analytics/abc'))
-    const sql = queryRawMock.mock.calls[0][0]
-    expect(sql.strings.join(' ')).toContain('"cumPct" - "revenuePct" < 0.8')
+  it('falls back to all time without filters', async () => {
+    getAbcAnalysis.mockResolvedValue({ rows: [], total: 0 })
+    await get('?period=toString&grade=D&xyz=none&page=-3')
+    expect(getAbcAnalysis).toHaveBeenCalledWith({ period: 'all', grade: null, xyz: null, search: '', limit: 25, offset: 0 })
   })
 
-  it('includes zero-demand buckets and standard XYZ coefficient thresholds', async () => {
-    queryRawMock.mockResolvedValueOnce([{ rows: [], total: 0, summary: {}, matrix: {} }])
-    await GET(new NextRequest('http://localhost/api/admin/analytics/abc?xyz=X'))
-    const sql = queryRawMock.mock.calls[0][0]
-    const text = sql.strings.join(' ')
-    expect(text).toContain('CROSS JOIN xyz_buckets')
-    expect(text).toContain('STDDEV_POP(COALESCE(s.qty, 0))')
-    expect(text).toContain('variation_coeff <= 0.10')
-    expect(text).toContain('date_trunc(\'month\', now())')
-    expect(text).toContain('o."createdAt" <')
-    expect(sql.values).toContain('X')
-  })
-
-  it('exports the filtered report as UTF-8 CSV', async () => {
-    queryRawMock.mockResolvedValueOnce([{ rows: [{ id: 'p1', title: 'Mask', brand: 'Brand', qty: 2, revenue: 30, revenuePct: 1, cumPct: 1, grade: 'A', xyzGrade: 'X', variationCoeff: 0.05 }], total: 1, summary: { A: { count: 1, revenue: 30 } }, matrix: { AX: { count: 1, revenue: 30 } } }])
-    const response = await GET(new NextRequest('http://localhost/api/admin/analytics/abc?period=30d&export=csv'))
+  it('exports all filtered rows as UTF-8 CSV and names a missing XYZ group', async () => {
+    const row = { id: 'p1', title: 'Mask "Gold"', brand: 'Brand', qty: 2, goodsValue: 30.5, share: 1, cumShare: 1, grade: 'A', xyzGrade: null, variationCoeff: null }
+    getAbcAnalysis.mockResolvedValue({ rows: [row, { ...row, id: 'p2', xyzGrade: 'X', variationCoeff: 0.05 }], total: 2 })
+    const response = await get('?period=30d&page=3&export=csv')
     expect(response.headers.get('content-type')).toContain('text/csv')
     expect(response.headers.get('content-disposition')).toContain('abc-analysis-30d.csv')
-    expect(await response.text()).toContain('Mask')
+    const lines = (await response.text()).split('\r\n')
+    expect(lines[0]).toContain('"Goods value, EUR"')
+    expect(lines[1]).toBe('"p1","Mask ""Gold""","Brand","2","30.5","1","1","A","insufficient data",""')
+    expect(lines[2]).toContain('"X","0.05"')
+    expect(getAbcAnalysis).toHaveBeenCalledWith(expect.objectContaining({ limit: 100_000, offset: 0 }))
+  })
+
+  it('answers 500, not zeroes, when the figures cannot be read', async () => {
+    getAbcAnalysis.mockRejectedValue(new Error('db down'))
+    const response = await get()
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({ error: 'server_error' })
   })
 })

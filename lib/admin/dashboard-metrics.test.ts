@@ -20,7 +20,8 @@ beforeAll(async () => {
   pg = new PGlite()
   await pg.exec(`
     CREATE TABLE "Order" (id text PRIMARY KEY, "createdAt" timestamp(3) NOT NULL, items jsonb NOT NULL, total numeric(12,2) NOT NULL,
-      "paymentMethod" text NOT NULL, "paymentProvider" text, "paymentStatus" text NOT NULL DEFAULT 'unpaid', email text NOT NULL);
+      "paymentMethod" text NOT NULL, "paymentProvider" text, "paymentStatus" text NOT NULL DEFAULT 'unpaid', email text NOT NULL,
+      "userId" text, "promoCode" text, subtotal numeric(12,2) NOT NULL DEFAULT 0, discount numeric(12,2) NOT NULL DEFAULT 0, delivery numeric(12,2) NOT NULL DEFAULT 0, "bonusSpent" double precision);
     CREATE TABLE "OrderStatusRecord" ("orderId" text PRIMARY KEY, status text NOT NULL);
     CREATE TABLE "ReturnRequest" (id text PRIMARY KEY, "orderId" text NOT NULL, status text NOT NULL, items jsonb NOT NULL, "refundAmount" numeric(12,2) NOT NULL);
     CREATE TABLE "User" (id text PRIMARY KEY, "platformRole" text NOT NULL DEFAULT 'customer', "teamRole" text, "superAdmin" boolean NOT NULL DEFAULT false,

@@ -17,8 +17,8 @@ type Tab = 'abc' | 'cohort' | 'seo';
 export default function AdminAnalyticsPage(): React.ReactElement {
     const { l } = useAdminLocale();
     const tabs: { value: Tab; label: string; desc: string }[] = [
-        { value: 'abc', label: l('ABC/XYZ-анализ', 'ABC/XYZ analysis', 'ABC/XYZ analīze'), desc: l('Ценность товаров и стабильность спроса', 'Product value and demand stability', 'Produktu vērtība un pieprasījuma stabilitāte') },
-        { value: 'cohort', label: l('Когортный анализ', 'Cohort analysis', 'Kohortu analīze'), desc: l('Удержание клиентов по месяцам', 'Monthly customer retention', 'Klientu noturēšana pa mēnešiem') },
+        { value: 'abc', label: l('ABC/XYZ-анализ', 'ABC/XYZ analysis', 'ABC/XYZ analīze'), desc: l('Стоимость проданных товаров и стабильность спроса', 'Value of goods sold and demand stability', 'Pārdoto preču vērtība un pieprasījuma stabilitāte') },
+        { value: 'cohort', label: l('Когортный анализ', 'Cohort analysis', 'Kohortu analīze'), desc: l('Повторные покупки по месяцам первого оплаченного заказа', 'Repeat purchases by month of the first paid order', 'Atkārtoti pirkumi pēc pirmā apmaksātā pasūtījuma mēneša') },
         { value: 'seo', label: l('SEO-отчёт', 'SEO report', 'SEO pārskats'), desc: l('Товары с пробелами в метаданных', 'Products with missing metadata', 'Produkti ar trūkstošiem metadatiem') },
     ];
     const [tab, setTab] = useState<Tab>('abc');

@@ -170,7 +170,7 @@ export default function SalesAnalyticsPage(): React.ReactElement {
                     <div className="rounded-xl border border-border bg-card">
                         <div className="border-b border-border px-4 py-3">
                             <h2 className="text-sm font-semibold text-foreground">
-                                {l('Топ товаров по выручке', 'Top products by revenue', 'Populārākie produkti pēc ieņēmumiem')}
+                                {l('Топ товаров по стоимости', 'Top products by goods value', 'Populārākie produkti pēc preču vērtības')}
                             </h2>
                             <p className="mt-0.5 text-xs text-muted-foreground">{linesNote}</p>
                         </div>
@@ -197,7 +197,7 @@ export default function SalesAnalyticsPage(): React.ReactElement {
                     <div className="rounded-xl border border-border bg-card">
                         <div className="border-b border-border px-4 py-3">
                             <h2 className="text-sm font-semibold text-foreground">
-                                {l('Выручка по категориям', 'Revenue by category', 'Ieņēmumi pa kategorijām')}
+                                {l('Стоимость товаров по категориям', 'Goods value by category', 'Preču vērtība pa kategorijām')}
                             </h2>
                             <p className="mt-0.5 text-xs text-muted-foreground">{linesNote}</p>
                         </div>

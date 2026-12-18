@@ -43,7 +43,7 @@ const articles: KnowledgeArticle[] = [
         icon: '📊',
         title: 'Аналитика: ABC и когорты',
         description:
-            'ABC-анализ: товары автоматически делятся на группы A (80% выручки), B и C — помогает понять что держать в запасе. Когортный анализ: retention клиентов по месяцу первой покупки. SEO-отчёт: товары без metaTitle, metaDescription или изображения.',
+            'ABC-анализ: товары оплаченных заказов делятся на группы A (80% стоимости проданных товаров), B и C. Группы XYZ показывают стабильность спроса и появляются, когда накопится достаточно истории и покупок. Когортный анализ: повторные покупки по месяцу первого оплаченного заказа в Hairshop Pro. Заказы старого магазина в эти отчёты не входят. SEO-отчёт: товары без metaTitle, metaDescription или изображения.',
         href: '/admin/analytics',
         linkLabel: 'Открыть аналитику',
     },
@@ -51,7 +51,7 @@ const articles: KnowledgeArticle[] = [
         icon: '📈',
         title: 'Аналитика продаж',
         description:
-            'Выручка по дням, заказы по периодам, средний чек. Отдельный раздел: топ-10 товаров по выручке, топ бренды, динамика продаж по категориям в виде stacked bar chart. Переключение между выручкой и количеством.',
+            'Выручка по дням, заказы по периодам, средний чек. Отдельный раздел: топ-10 товаров, топ бренды и динамика по категориям с переключением между стоимостью товаров и количеством. Стоимость товаров — это цены позиций без скидок на заказ, баллов и доставки, поэтому она отличается от выручки.',
         href: '/admin/sales/analytics',
         linkLabel: 'Аналитика продаж',
     },
@@ -187,7 +187,7 @@ const articles: KnowledgeArticle[] = [
         icon: '📣',
         title: 'Промо-кампании',
         description:
-            'Создание маркетинговых кампаний с привязкой к категориям товаров. Задайте название, период действия и целевые категории. Кампании отображаются в аналитике промо — можно видеть какие из них приносят больше заказов. Используются совместно с промокодами для комплексных акций.',
+            'Создание маркетинговых кампаний с привязкой к категориям товаров. Задайте название, период действия и целевые категории. Если к корзине подходят и кампания, и промокод, применяется та скидка, которая больше. В аналитику промокодов скидки кампаний не входят: заказ не хранит, какая кампания дала скидку.',
         href: '/admin/marketing/campaigns',
         linkLabel: 'Открыть кампании',
     },
@@ -266,12 +266,12 @@ const articlesEn: ArticleTranslation[] = [
     ],
     [
         'Analytics: ABC and cohorts',
-        'Use ABC analysis to identify key revenue products, cohort analysis to track retention, and the SEO report to find incomplete product cards.',
+        'Use ABC analysis to find the products with the largest share of goods sold, XYZ groups for demand stability once there are enough orders, cohort analysis for repeat purchases after the first paid Hairshop Pro order, and the SEO report for incomplete product cards. Orders of the old shop are not included.',
         'Open analytics',
     ],
     [
         'Sales analytics',
-        'Track daily revenue, orders, average order value, top products and brands, and category sales trends.',
+        'Track daily revenue, orders and average order value. A separate section shows top products, brands and category trends by goods value or quantity. Goods value is at line prices, without order discounts, points and delivery, so it differs from revenue.',
         'Open sales analytics',
     ],
     [
@@ -356,7 +356,7 @@ const articlesEn: ArticleTranslation[] = [
     ],
     [
         'Promotional campaigns',
-        'Create dated campaigns for product categories and compare their order performance in promotional analytics.',
+        'Create dated campaigns for product categories. If both a campaign and a promo code fit the cart, the larger discount applies. Campaign discounts are not part of promo code analytics: an order does not store which campaign gave the discount.',
         'Open campaigns',
     ],
     [
@@ -414,12 +414,12 @@ const articlesLv: ArticleTranslation[] = [
     ],
     [
         'Analītika: ABC un kohortas',
-        'ABC analīze parāda svarīgākos produktus, kohortas — klientu noturēšanu, bet SEO pārskats — nepilnīgas produktu kartītes.',
+        'ABC analīze parāda produktus ar lielāko daļu pārdoto preču vērtībā, XYZ grupas — pieprasījuma stabilitāti, kad ir pietiekami daudz pasūtījumu, kohortas — atkārtotus pirkumus pēc pirmā apmaksātā Hairshop Pro pasūtījuma, bet SEO pārskats — nepilnīgas produktu kartītes. Vecā veikala pasūtījumi netiek iekļauti.',
         'Atvērt analītiku',
     ],
     [
         'Pārdošanas analītika',
-        'Sekojiet ieņēmumiem, pasūtījumiem, vidējai pirkuma summai, populārākajiem produktiem, zīmoliem un kategorijām.',
+        'Sekojiet ieņēmumiem, pasūtījumiem un vidējai pirkuma summai. Atsevišķa sadaļa rāda populārākos produktus, zīmolus un kategorijas pēc preču vērtības vai daudzuma. Preču vērtība ir pēc pozīciju cenām, bez pasūtījuma atlaidēm, punktiem un piegādes, tāpēc tā atšķiras no ieņēmumiem.',
         'Atvērt pārdošanas analītiku',
     ],
     [
@@ -504,7 +504,7 @@ const articlesLv: ArticleTranslation[] = [
     ],
     [
         'Reklāmas kampaņas',
-        'Veidojiet kampaņas produktu kategorijām un salīdziniet to pasūtījumu rezultātus reklāmas analītikā.',
+        'Veidojiet kampaņas produktu kategorijām ar derīguma termiņu. Ja grozam der gan kampaņa, gan promokods, tiek piemērota lielākā atlaide. Promokodu analītikā kampaņu atlaides neietilpst: pasūtījumā netiek glabāts, kura kampaņa deva atlaidi.',
         'Atvērt kampaņas',
     ],
     [

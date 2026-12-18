@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 
 const {
   productFindManyMock,
@@ -706,6 +706,76 @@ describe('recomputeOrderPricing — second_item_discount campaigns', () => {
     const r = await recomputeOrderPricing({ items: [{ id: 'a', quantity: 1 }, { id: 'b', quantity: 1 }], deliveryMethod: 'pickup', userBonusBalance: null })
     expect(r.discount).toBe(0.01)
     expect(r.total).toBe(19.99)
+  })
+})
+
+describe('recomputeOrderPricing — buy_x_get_y campaigns', () => {
+  const row = (id: string, price: number, extra: Record<string, unknown> = {}) => ({
+    id, price, oldPrice: null, brand: 'Kallos', category: 'hair', bulkPricingTiers: null, bonusRate: 0,
+    isActive: true, isDeleted: false, externalId: null, erpPriceMissing: false, manualPriceApproved: false, manualApprovedPrice: null, ...extra,
+  })
+  const gift = {
+    id: 'plex', name: 'Plex 2+1', description: '', type: 'buy_x_get_y', giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, maxApplications: null,
+    discountPercent: 0, active: true, startDate: '2020-01-01', endDate: '2099-12-31', targetCategories: [], targetSubcategories: [], targetBrands: ['Kallos'],
+    minOrderAmount: 0, createdAt: '', updatedAt: '',
+  }
+  const campaigns = (...value: unknown[]) => keyValueSettingFindUniqueMock.mockImplementation(
+    async ({ where }: { where: { key: string } }) => (where.key === 'promo-campaigns' ? { value } : null),
+  )
+  const promo = (discount: number) => ({
+    id: 'promo', code: 'SALE', active: true, discount, discountType: 'percentage', discountValue: null, maxDiscount: null,
+    minOrder: 0, minEligibleAmount: 0, maxUses: null, perUserLimit: null, usedCount: 0, startsAt: null, expiresAt: null,
+    appliesTo: 'all', productIds: [], brands: [], categories: [], subcategories: [], excludedProductIds: [],
+    excludeSaleItems: false, firstOrderOnly: false,
+  })
+
+  beforeEach(() => { vi.stubEnv('BUY_X_GET_Y_ENABLED', 'true') })
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it('keeps the normal price, takes the free unit off as a discount and extracts VAT from what is paid', async () => {
+    productFindManyMock.mockResolvedValue([row('a', 10), row('b', 6)])
+    promoCodeFindFirstMock.mockResolvedValue(null)
+    campaigns(gift)
+    const r = await recomputeOrderPricing({ items: [{ id: 'a', quantity: 2, price: 0.01 }, { id: 'b', quantity: 1, price: 0.01 }], deliveryMethod: 'pickup', userBonusBalance: null })
+    expect(r).toMatchObject({ subtotal: 26, discount: 6, total: 20, tax: 3.47, campaignApplied: true, campaignName: 'Plex 2+1' })
+    expect(r.items.map((item) => item.price)).toEqual([10, 6])
+    expect(r.lineDiscounts).toEqual([{ index: 1, campaignId: 'plex', discountedUnits: 1, discount: 6 }])
+  })
+
+  it('uses the bulk-tier price of the line', async () => {
+    productFindManyMock.mockResolvedValue([row('a', 10, { bulkPricingTiers: [{ quantity: 3, pricePerUnit: 8 }] })])
+    promoCodeFindFirstMock.mockResolvedValue(null)
+    campaigns(gift)
+    const r = await recomputeOrderPricing({ items: [{ id: 'a', quantity: 3 }], deliveryMethod: 'pickup', userBonusBalance: null })
+    expect(r).toMatchObject({ subtotal: 24, discount: 8, total: 16 })
+  })
+
+  it.each([[50, 15, true], [10, 10, false]])('with a %i%% promo code only the better option applies', async (percent, discount, promoApplied) => {
+    productFindManyMock.mockResolvedValue([row('a', 10)])
+    promoCodeFindFirstMock.mockResolvedValue(promo(percent))
+    campaigns(gift)
+    const r = await recomputeOrderPricing({ items: [{ id: 'a', quantity: 3 }], promoCode: 'SALE', deliveryMethod: 'pickup', userBonusBalance: null })
+    expect(r).toMatchObject({ discount, promoApplied })
+  })
+
+  it('separates the variants of one product for identical products', async () => {
+    productFindManyMock.mockResolvedValue([row('a', 10)])
+    promoCodeFindFirstMock.mockResolvedValue(null)
+    campaigns({ ...gift, giftMechanic: 'same_product' })
+    const price = (blueKey: string) => recomputeOrderPricing({
+      items: [{ id: 'a', quantity: 2, variantKey: 'a::Color=Red' }, { id: 'a', quantity: 1, variantKey: blueKey }], deliveryMethod: 'pickup', userBonusBalance: null,
+    })
+    expect((await price('a::Color=Blue')).discount).toBe(0)
+    expect((await price('a::Color=Red')).discount).toBe(10)
+  })
+
+  it('changes nothing while the switch is off', async () => {
+    vi.stubEnv('BUY_X_GET_Y_ENABLED', undefined)
+    productFindManyMock.mockResolvedValue([row('a', 10)])
+    promoCodeFindFirstMock.mockResolvedValue(null)
+    campaigns(gift)
+    const r = await recomputeOrderPricing({ items: [{ id: 'a', quantity: 3 }], deliveryMethod: 'pickup', userBonusBalance: null })
+    expect(r).toMatchObject({ discount: 0, total: 30, campaignApplied: false })
   })
 })
 

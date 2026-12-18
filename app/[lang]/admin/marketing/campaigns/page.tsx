@@ -11,8 +11,10 @@ import { PromoMultiSelect, usePromoCatalogOptions } from '@/components/admin/pro
 import { PromoProductsPreview } from '@/components/admin/promo/PromoProductsPreview'
 import { PromoProductPicker } from '@/components/admin/promo/PromoProductPicker'
 import { useAdminLocale } from '@/lib/use-admin-locale'
+import type { GiftMechanic } from '@/lib/buy-x-get-y'
+import BuyXGetYFields from './BuyXGetYFields'
 
-type CampaignType = 'discount' | 'gift' | 'bundle' | 'free_shipping' | 'second_item_discount'
+type CampaignType = 'discount' | 'gift' | 'bundle' | 'free_shipping' | 'second_item_discount' | 'buy_x_get_y'
 
 type PromoCampaign = {
   id: string
@@ -29,11 +31,17 @@ type PromoCampaign = {
   targetBrands: string[]
   targetBrandLineIds: string[]
   minOrderAmount: number
-  /** second_item_discount only */
+  /** second_item_discount and buy_x_get_y */
   productIds?: string[]
   excludedProductIds?: string[]
   excludeSaleItems?: boolean
+  /** second_item_discount only */
   maxPairs?: number | null
+  /** buy_x_get_y only */
+  giftMechanic?: GiftMechanic
+  buyQuantity?: number
+  getQuantity?: number
+  maxApplications?: number | null
   createdAt: string
   updatedAt: string
 }
@@ -55,7 +63,11 @@ const emptyForm = (): Omit<PromoCampaign, 'id' | 'createdAt' | 'updatedAt'> => (
   productIds: [],
   excludedProductIds: [],
   excludeSaleItems: false,
-  maxPairs: null
+  maxPairs: null,
+  giftMechanic: 'cheapest',
+  buyQuantity: 2,
+  getQuantity: 1,
+  maxApplications: null
 })
 
 type Localize = (ru: string, en: string, lv: string) => string
@@ -68,6 +80,14 @@ function saveErrorMessage(code: unknown, l: Localize): string {
     case 'overlapping_second_item_campaign': return l('Для этого бренда уже есть акция «второй товар» в пересекающиеся даты', 'This brand already has a second-item campaign with overlapping dates', 'Šim zīmolam jau ir otrās preces akcija ar pārklājošiem datumiem')
     case 'products_required': return l('Выберите хотя бы один товар или переключите на «Все товары бренда»', 'Select at least one product or switch to “All products of the brand”', 'Izvēlieties vismaz vienu preci vai pārslēdziet uz “Visas zīmola preces”')
     case 'products_not_in_brand': return l('Выбранные или исключённые товары должны относиться к бренду акции', 'Selected or excluded products must belong to the campaign brand', 'Izvēlētajām vai izslēgtajām precēm jāpieder akcijas zīmolam')
+    case 'invalid_buy_quantity': return l('Покупаемых товаров — целое число от 1 до 99', 'Paid items must be a whole number from 1 to 99', 'Pērkamās preces — vesels skaitlis no 1 līdz 99')
+    case 'invalid_get_quantity': return l('Подарочных товаров — целое число от 1 до 99', 'Free items must be a whole number from 1 to 99', 'Dāvanu preces — vesels skaitlis no 1 līdz 99')
+    case 'invalid_max_applications': return l('Максимум повторов — целое число от 1 до 999 или пусто', 'Maximum repeats must be a whole number from 1 to 999 or empty', 'Maksimālais atkārtojumu skaits — vesels skaitlis no 1 līdz 999 vai tukšs')
+    case 'targets_required': return l('Выберите бренд, линейку или категорию либо укажите товары', 'Select a brand, line or category, or list the products', 'Izvēlieties zīmolu, līniju vai kategoriju vai norādiet preces')
+    case 'gift_products_required': return l('Выберите хотя бы один товар', 'Select at least one product', 'Izvēlieties vismaz vienu preci')
+    case 'unknown_products': return l('Часть выбранных товаров удалена из каталога — уберите их из списка', 'Some selected products no longer exist — remove them from the list', 'Dažas izvēlētās preces vairs neeksistē — noņemiet tās no saraksta')
+    case 'variant_parent_products': return l('Вместо общей карточки с вариантами выберите конкретные варианты', 'Select the specific variants instead of the shared product card', 'Kopējās kartītes vietā izvēlieties konkrētus variantus')
+    case 'buy_x_get_y_disabled': return l('Акцию «Товар в подарок» пока нельзя включить, она сохраняется как черновик', 'The “Buy X, get Y free” campaign cannot be activated yet, it is saved as a draft', 'Akciju “Prece dāvanā” vēl nevar ieslēgt, tā tiek saglabāta kā melnraksts')
     case 'invalid_dates': return l('Проверьте даты', 'Check the dates', 'Pārbaudiet datumus')
     default: return l('Ошибка сохранения', 'Failed to save', 'Saglabāšanas kļūda')
   }
@@ -98,7 +118,8 @@ export default function AdminCampaignsPage(): React.ReactElement {
   const typeLabels: Record<CampaignType, string> = {
     discount: l('Скидка', 'Discount', 'Atlaide'), gift: l('Подарок', 'Gift', 'Dāvana'),
     bundle: l('Набор', 'Bundle', 'Komplekts'), free_shipping: l('Бесплатная доставка', 'Free delivery', 'Bezmaksas piegāde'),
-    second_item_discount: l('Скидка на второй товар', 'Second item discount', 'Atlaide otrajai precei')
+    second_item_discount: l('Скидка на второй товар', 'Second item discount', 'Atlaide otrajai precei'),
+    buy_x_get_y: l('Товар в подарок', 'Buy X, get Y free', 'Prece dāvanā')
   }
   const confirmAction = useAdminConfirm()
   const [items, setItems] = useState<PromoCampaign[]>([])
@@ -111,6 +132,7 @@ export default function AdminCampaignsPage(): React.ReactElement {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const catalogOptions = usePromoCatalogOptions()
+  const isDraftOnly = (type: CampaignType) => type === 'buy_x_get_y' && !catalogOptions.buyXGetYEnabled
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -162,7 +184,11 @@ export default function AdminCampaignsPage(): React.ReactElement {
       productIds: item.productIds ?? [],
       excludedProductIds: item.excludedProductIds ?? [],
       excludeSaleItems: item.excludeSaleItems === true,
-      maxPairs: item.maxPairs ?? null
+      maxPairs: item.maxPairs ?? null,
+      giftMechanic: item.giftMechanic ?? 'cheapest',
+      buyQuantity: item.buyQuantity ?? 2,
+      getQuantity: item.getQuantity ?? 1,
+      maxApplications: item.maxApplications ?? null
     })
     setSelectedProductsOnly((item.productIds?.length ?? 0) > 0)
     setFormCollapsed(false)
@@ -192,7 +218,18 @@ export default function AdminCampaignsPage(): React.ReactElement {
       setError(saveErrorMessage('products_required', l))
       return
     }
-    const payload = isSecondItem
+    const isGift = form.type === 'buy_x_get_y'
+    if (isGift && selectedProductsOnly && (form.productIds?.length ?? 0) === 0) {
+      setError(saveErrorMessage('gift_products_required', l))
+      return
+    }
+    const giftPayload = {
+      ...form,
+      active: form.active && !isDraftOnly(form.type),
+      productIds: selectedProductsOnly ? form.productIds : [],
+      excludedProductIds: selectedProductsOnly ? [] : form.excludedProductIds
+    }
+    const payload = isGift ? giftPayload : isSecondItem
       ? { ...form, productIds: selectedProductsOnly ? form.productIds : [], targetCategories: [], targetSubcategories: [], targetBrandLineIds: [] }
       : form
     setSaving(true)
@@ -311,6 +348,7 @@ export default function AdminCampaignsPage(): React.ReactElement {
                     <SelectItem value="discount">{l('Скидка', 'Discount', 'Atlaide')}</SelectItem>
                     <SelectItem value="free_shipping">{l('Бесплатная доставка', 'Free delivery', 'Bezmaksas piegāde')}</SelectItem>
                     <SelectItem value="second_item_discount">{typeLabels.second_item_discount}</SelectItem>
+                    <SelectItem value="buy_x_get_y">{typeLabels.buy_x_get_y}</SelectItem>
                   </SelectContent>
                 </Select>
               </label>
@@ -356,7 +394,14 @@ export default function AdminCampaignsPage(): React.ReactElement {
                   onChange={(e) => setForm((f) => ({ ...f, minOrderAmount: Number(e.target.value) }))}
                 />
               </label>
-              {isScheduled(form.startDate) ? (
+              {isDraftOnly(form.type) ? (
+                <div className="space-y-1">
+                  <span className="text-sm text-muted-foreground">{l('Статус', 'Status', 'Statuss')}</span>
+                  <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground">
+                    {l('Черновик — этот тип акции пока нельзя включить', 'Draft — this campaign type cannot be activated yet', 'Melnraksts — šo akcijas veidu vēl nevar ieslēgt')}
+                  </p>
+                </div>
+              ) : isScheduled(form.startDate) ? (
                 <div className="space-y-1">
                   <span className="text-sm text-muted-foreground">{l('Статус', 'Status', 'Statuss')}</span>
                   <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground">
@@ -377,7 +422,15 @@ export default function AdminCampaignsPage(): React.ReactElement {
                   </Select>
                 </label>
               )}
-              {form.type === 'second_item_discount' ? (
+              {form.type === 'buy_x_get_y' ? (
+                <BuyXGetYFields
+                  form={form}
+                  onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+                  selectedProductsOnly={selectedProductsOnly}
+                  onSelectedProductsOnlyChange={setSelectedProductsOnly}
+                  catalogOptions={catalogOptions}
+                />
+              ) : form.type === 'second_item_discount' ? (
                 <div className="sm:col-span-2 lg:col-span-4 space-y-4 rounded-lg border border-border p-4">
                   <p className="text-sm text-muted-foreground">{l(
                     'Товары выбранного бренда в корзине сортируются по цене и объединяются в пары; скидка применяется к более дешёвому товару каждой пары. Скидка не суммируется с промокодом и другими акциями — применяется наиболее выгодная.',
@@ -431,7 +484,9 @@ export default function AdminCampaignsPage(): React.ReactElement {
               )}
               {form.type === 'second_item_discount'
                 ? <PromoProductsPreview appliesTo={selectedProductsOnly ? 'products' : 'brands'} brands={form.targetBrands.slice(0, 1)} productIds={selectedProductsOnly ? form.productIds : []} excludedProductIds={form.excludedProductIds} excludeSaleItems={form.excludeSaleItems === true} />
-                : <PromoProductsPreview appliesTo="rules" categories={form.targetCategories} subcategories={form.targetSubcategories} brands={form.targetBrands} brandLineIds={form.targetBrandLineIds} />}
+                : form.type === 'buy_x_get_y'
+                  ? <PromoProductsPreview appliesTo={selectedProductsOnly ? 'products' : 'rules'} categories={form.targetCategories} subcategories={form.targetSubcategories} brands={form.targetBrands} brandLineIds={form.targetBrandLineIds} productIds={selectedProductsOnly ? form.productIds : []} excludedProductIds={selectedProductsOnly ? [] : form.excludedProductIds} excludeSaleItems={form.excludeSaleItems === true} />
+                  : <PromoProductsPreview appliesTo="rules" categories={form.targetCategories} subcategories={form.targetSubcategories} brands={form.targetBrands} brandLineIds={form.targetBrandLineIds} />}
             </div>
             </div>
             </div>
@@ -472,6 +527,8 @@ export default function AdminCampaignsPage(): React.ReactElement {
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground mt-2">
                         {item.discountPercent > 0 && <span>{item.type === 'second_item_discount' ? l('2-й товар:', '2nd item:', '2. prece:') + ' −' : l('Скидка:', 'Discount:', 'Atlaide:') + ' '}{item.discountPercent}%</span>}
                         {item.type === 'second_item_discount' && <span>{l('Пар в заказе:', 'Pairs per order:', 'Pāri pasūtījumā:')} {item.maxPairs ?? l('без ограничения', 'no limit', 'bez ierobežojuma')}</span>}
+                        {item.type === 'buy_x_get_y' && <span>{item.buyQuantity}+{item.getQuantity}, {item.giftMechanic === 'same_product' ? l('такой же товар бесплатно', 'same product free', 'tāda pati prece bez maksas') : l('самый дешёвый бесплатно', 'cheapest free', 'lētākā bez maksas')}</span>}
+                        {item.type === 'buy_x_get_y' && <span>{l('Повторов в заказе:', 'Repeats per order:', 'Atkārtojumi pasūtījumā:')} {item.maxApplications ?? l('без ограничения', 'no limit', 'bez ierobežojuma')}</span>}
                         {(item.productIds?.length ?? 0) > 0 && <span>{l('Товаров:', 'Products:', 'Preces:')} {item.productIds?.length}</span>}
                         {(item.excludedProductIds?.length ?? 0) > 0 && <span>{l('Исключено:', 'Excluded:', 'Izslēgtas:')} {item.excludedProductIds?.length}</span>}
                         {item.excludeSaleItems && <span>{l('Без акционных товаров', 'Sale items excluded', 'Bez akcijas precēm')}</span>}
@@ -490,6 +547,7 @@ export default function AdminCampaignsPage(): React.ReactElement {
                         <Button
                           size="sm"
                           variant="outline"
+                          disabled={!item.active && isDraftOnly(item.type)}
                           onClick={() => handleToggle(item)}
                           className={item.active ? 'text-amber-600 border-amber-300 hover:bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:hover:bg-amber-900/20' : 'text-green-600 border-green-300 hover:bg-green-50 dark:text-green-400 dark:border-green-700 dark:hover:bg-green-900/20'}
                         >

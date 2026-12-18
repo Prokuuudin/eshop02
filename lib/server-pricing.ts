@@ -33,7 +33,8 @@ type BulkTier = { quantity: number; pricePerUnit: number }
 
 type CatalogPrice = { price: number; oldPrice: number | null; brand: string; category: string; bulkPricingTiers?: BulkTier[]; bonusRate: number }
 
-export type LineItemInput = { id: string; quantity: number; price?: number }
+/** variantKey tells the variants of one product apart (cart lineKey); it never affects the price. */
+export type LineItemInput = { id: string; quantity: number; price?: number; variantKey?: string }
 export type ResolvedLineItem = {
   id: string
   quantity: number
@@ -43,6 +44,7 @@ export type ResolvedLineItem = {
   brand?: string
   category?: string
   subcategory?: string
+  variantKey?: string
   fromCatalog: boolean
 }
 
@@ -156,6 +158,7 @@ export async function resolveLineItems(items: LineItemInput[], db: PricingDb = p
         brand: catalog.brand,
         category: catalog.category,
         subcategory: SUBCATEGORY_BY_PRODUCT_ID[item.id],
+        ...(typeof item.variantKey === 'string' && item.variantKey ? { variantKey: item.variantKey } : {}),
         fromCatalog: true,
       }
     }
@@ -269,7 +272,7 @@ export type RecomputedPricing = {
   promoApplied: boolean
   campaignApplied?: boolean
   campaignName?: string
-  /** Per-line split of `discount` when it comes from second-item campaigns; indexes match `items`. */
+  /** Per-line split of `discount` when it comes from second-item or buy_x_get_y campaigns; indexes match `items`. */
   lineDiscounts?: CampaignLineDiscount[]
 }
 

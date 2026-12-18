@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { requireAdmin } from '@/lib/server-auth'
 import { getCategoriesConfigFromStore } from '@/lib/categories-server-store'
 import { getBrandsConfigFromStore } from '@/lib/brands-server-store'
+import { isBuyXGetYEnabled } from '@/lib/promo-campaigns'
 
 export const runtime = 'nodejs'
 
@@ -36,6 +37,7 @@ export async function GET(): Promise<Response> {
       label: `${category.labels.ru || category.id} → ${subcategory.labels.ru || subcategory.slug}`,
     }))),
     brandLines: brandLineOptions(lines, new Map(brandsConfig.brands.map((brand) => [brand.id, brand.name]))),
+    buyXGetYEnabled: isBuyXGetYEnabled(),
   })
 }
 

@@ -18,7 +18,6 @@ import { formatEuro, getLocaleFromLanguage } from '@/lib/utils';
 import { useToast } from '@/lib/toast-context';
 import { canPlaceOrders, getCurrentUser, syncBonusBalanceFromServer } from '@/lib/auth';
 import { calculatePrice, getWholesaleOrderGuard } from '@/lib/customer-segmentation';
-import { calcOrderBonus } from '@/lib/bonus-program';
 import { useInvoicesStore } from '@/lib/invoices-store';
 import { logAuditAction } from '@/lib/audit-log-store';
 import { useCompanyStore } from '@/lib/company-store';
@@ -469,7 +468,6 @@ function useCheckoutPageState() {
         quantity: item.quantity,
         bonusRate: item.bonusRate,
     }));
-    const bonusToEarn = calcOrderBonus(earnItems, bonusProgram.earnRatePercent);
     const bonusApplicable = bonusProgram.enabled && !!currentUser && userBonusBalance > 0;
     const {
         discount,
@@ -482,6 +480,7 @@ function useCheckoutPageState() {
         bonusSpentPoints,
         bonusDiscount,
         finalGrandTotal,
+        bonusToEarn,
         adjustedBonusToEarn,
     } = calculateCheckoutTotals({
         subtotal,
@@ -496,7 +495,6 @@ function useCheckoutPageState() {
         bonusApplied,
         bonusBalance: userBonusBalance,
         maxBonusSpendPercent: bonusProgram.maxSpendPercent,
-        bonusToEarn,
         earnItems,
         earnConfig: bonusProgram,
     });

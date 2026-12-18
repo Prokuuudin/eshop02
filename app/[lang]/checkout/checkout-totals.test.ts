@@ -12,7 +12,6 @@ const base = {
     bonusApplied: false,
     bonusBalance: 0,
     maxBonusSpendPercent: 20,
-    bonusToEarn: 50,
     earnItems: [{ price: 100, quantity: 1 }],
     earnConfig: { enabled: true, earnRatePercent: 0.5, minOrderForEarn: 0, maxEarnPerOrder: 0 },
 };

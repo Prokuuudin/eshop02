@@ -30,6 +30,8 @@ import { pointsToEuros } from '@/lib/bonus-program';
 import { getLocalizedCartItemTitle } from '@/lib/cart-localization';
 import { getCartDrawerSummary } from '@/lib/cart-drawer-summary';
 import { useCartCampaignOffer } from '@/hooks/useCartCampaignOffer';
+import { GiftHints, GiftNote } from '@/components/GiftNote';
+import { giftLine } from '@/lib/gift-offer-text';
 import { usePresence } from '@/hooks/usePresence';
 
 type CartDrawerProps = {
@@ -188,7 +190,8 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps): React.
                         items.map((item) => {
                             const minQuantity = getMinimumOrderQuantity(item);
                             const localizedTitle = getLocalizedCartItemTitle(item, language, t);
-                            const isSelected = selectedItemIds.includes(item.lineKey);
+                            const offerIndex = selectedItemIds.indexOf(item.lineKey);
+                            const isSelected = offerIndex >= 0;
                             return (
                                 <div
                                     key={item.lineKey}
@@ -293,6 +296,12 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps): React.
                                                 </TooltipProvider>
                                             </div>
                                         </div>
+                                        {isSelected && (
+                                            <>
+                                                <GiftNote gift={giftLine(campaignOffer, offerIndex)} />
+                                                <GiftHints hints={campaignOffer.giftHints?.filter((hint) => hint.index === offerIndex)} />
+                                            </>
+                                        )}
                                         {minQuantity > 1 && (
                                             <p className="text-xs text-muted-foreground mt-1">
                                                 {t('common.min')} {minQuantity} {t('product.pcs')}
@@ -315,6 +324,8 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps): React.
                                 formatCurrency={formatCurrency}
                             />
                         )}
+
+                        <GiftHints hints={campaignOffer.giftHints?.filter((hint) => hint.index === undefined)} />
 
                         {/* Разбивка */}
                         <div className="space-y-1 text-sm text-foreground">

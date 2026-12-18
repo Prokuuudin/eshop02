@@ -37,7 +37,8 @@ import { type CheckoutFormData } from './CheckoutFormSections';
 import { validateCheckoutForm } from './checkout-validation';
 import { createCheckoutOrder, checkoutOrderFailureMessage } from './checkout-order-api';
 import { calculateCheckoutTotals } from './checkout-totals';
-import { evaluateCampaignOffer, validatePromoCode, type CampaignOffer } from './checkout-promo-api';
+import { validatePromoCode } from './checkout-promo-api';
+import { useCartCampaignOffer } from '@/hooks/useCartCampaignOffer';
 import { GA4_READY_EVENT, trackBeginCheckout } from '@/lib/analytics';
 import { getLocalizedCartItemTitle } from '@/lib/cart-localization';
 
@@ -147,7 +148,9 @@ function useCheckoutPageState() {
     const [promoCode, setPromoCode] = useState('');
     const [appliedPromo, setAppliedPromo] = useState<string | undefined>(undefined);
     const [appliedPromoDiscountPct, setAppliedPromoDiscountPct] = useState<number | null>(null);
-    const [campaignOffer, setCampaignOffer] = useState<CampaignOffer>({ discount: 0, freeShipping: false });
+    /** The server refused the order because it costs something else now; the customer decides. */
+    const [changedTotal, setChangedTotal] = useState<{ shown: number; current: number } | null>(null);
+    const [offerRevision, setOfferRevision] = useState(0);
     const [bonusApplied, setBonusApplied] = useState(false);
     const [termsAccepted, setTermsAccepted] = useState(false);
     const [promoError, setPromoError] = useState('');
@@ -213,17 +216,7 @@ function useCheckoutPageState() {
         return () => window.removeEventListener(GA4_READY_EVENT, attempt);
     }, [checkoutItems, language, subtotal, t]);
 
-    React.useEffect(() => {
-        let cancelled = false;
-        const controller = new AbortController();
-        void evaluateCampaignOffer(
-            checkoutItems.map(({ id, quantity }) => ({ id, quantity })),
-            controller.signal
-        ).then((result) => {
-            if (!cancelled && result) setCampaignOffer(result);
-        }).catch(() => undefined);
-        return () => { cancelled = true; controller.abort(); };
-    }, [checkoutItems]);
+    const campaignOffer = useCartCampaignOffer(checkoutItems, true, offerRevision);
 
     // Оплата при получении возможна только в офисе (Rencēnu 10A) —
     // требуется самовывоз именно из «Рига Офис».
@@ -285,6 +278,13 @@ function useCheckoutPageState() {
 
     const handleSubmit = async (e: React.FormEvent): Promise<void> => {
         e.preventDefault();
+        // Free units were promised for this amount. Other orders keep the server total without a question.
+        await placeOrder(campaignOffer.giftRules ? finalGrandTotal : undefined);
+    };
+
+    /** `expectedTotal` is the amount the customer agreed to; the server refuses any other one. */
+    const placeOrder = async (expectedTotal: number | undefined): Promise<void> => {
+        setChangedTotal(null);
         if (!shippingSettings.shippingReady || !isDeliveryAvailable(deliveryMethod, formData.country ?? 'LV', shippingSettings, { city: formData.city })) {
             showToast(t('checkout.deliveryUnavailable', 'Delivery is unavailable. Select another method.'), 'error');
             return;
@@ -359,6 +359,7 @@ function useCheckoutPageState() {
             promoCode: appliedPromo,
             discount,
             total: finalGrandTotal,
+            expectedTotal,
             bonusSpent: bonusSpentPoints > 0 ? bonusSpentPoints : undefined,
             paymentStatus: 'unpaid' as import('@/lib/orders-store').PaymentStatus,
             paymentProvider: 'manual' as const,
@@ -371,8 +372,12 @@ function useCheckoutPageState() {
         // notification) — checkout must stop here rather than fake a success screen.
         const createResult = await createCheckoutOrder(orderData, turnstileToken);
         if (!createResult.ok) {
-            const message = checkoutOrderFailureMessage(createResult.reason, t);
-            showToast(message, 'error');
+            if (createResult.reason === 'order_total_changed') {
+                setChangedTotal({ shown: finalGrandTotal, current: createResult.total });
+                setOfferRevision((revision) => revision + 1);
+            } else {
+                showToast(checkoutOrderFailureMessage(createResult.reason, t), 'error');
+            }
             if (createResult.reason !== 'invalid_response') resetTurnstile();
             setIsSubmitting(false);
             return;
@@ -562,6 +567,9 @@ function useCheckoutPageState() {
         handleChange,
         handleApplyPromo,
         handleSubmit,
+        placeOrder,
+        changedTotal,
+        setChangedTotal,
         discount,
         subtotalAfterDiscount,
         deliveryFee,

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('server-only', () => ({}))
 
-import { attachCampaignOffers, attachCampaignOffersFromDb, campaignActiveFlag, evaluatePromoCampaigns, isCampaignActive, type PromoCampaign } from './promo-campaigns'
+import { attachCampaignOffers, attachCampaignOffersFromDb, campaignActiveFlag, evaluateGiftCampaigns, evaluatePromoCampaigns, isCampaignActive, type PromoCampaign } from './promo-campaigns'
 import type { Product } from '@/data/products'
 
 const item = (category: string, price = 100) => ({
@@ -305,10 +305,40 @@ describe('buy_x_get_y campaigns', () => {
     expect(isCampaignActive(gift(), new Date('2026-12-31T22:30:00Z'))).toBe(true)
   })
 
-  it('adds no storefront offer yet', () => {
+  it('returns the rule of every line that takes part, paid or free, for the order snapshot', async () => {
+    const result = await evaluatePromoCampaigns([unit('a', 10), unit('x', 3, 1, { brand: 'Other' }), unit('b', 7, 2)], db([gift({ minOrderAmount: 5 })]), now)
+    const rule = { campaignId: 'plex-2-1', name: 'Plex 2+1', giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, maxApplications: null, minOrderAmount: 5 }
+    expect(result.giftRules).toEqual([{ index: 0, rules: [rule] }, { index: 2, rules: [rule] }])
+    expect((await evaluatePromoCampaigns([unit('a', 10, 3)], db([gift(), percent(50)]), now)).giftRules).toBeUndefined()
+  })
+
+  it('hints at the missing units unless another discount is already better', async () => {
+    const hint = { campaignId: 'plex-2-1', name: 'Plex 2+1', giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, missingUnits: 1 }
+    expect((await evaluatePromoCampaigns([unit('a', 10, 2)], db([gift()]), now)).giftHints).toEqual([hint])
+    expect((await evaluatePromoCampaigns([unit('a', 10, 5)], db([gift()]), now)).giftHints).toEqual([hint])
+    expect((await evaluatePromoCampaigns([unit('a', 10, 3)], db([gift()]), now)).giftHints).toBeUndefined()
+    expect((await evaluatePromoCampaigns([unit('a', 10, 2)], db([gift(), percent(10)]), now)).giftHints).toBeUndefined()
+    vi.stubEnv('BUY_X_GET_Y_ENABLED', 'false')
+    expect(await evaluatePromoCampaigns([unit('a', 10, 2)], db([gift()]), now)).toEqual({ discount: 0, eligibleAmount: 0, freeShipping: false })
+  })
+
+  it('adds a storefront offer to the participating products only while the switch is on', () => {
     const product: Product = { id: 'a', title: 'a', price: 10, category: 'hair', brand: 'Kallos', rating: 0, stock: 1 }
-    const [decorated] = attachCampaignOffers([product], [gift()], now)
+    const other: Product = { ...product, id: 'o', brand: 'Other' }
+    const [decorated, plain] = attachCampaignOffers([product, other], [gift()], now)
+    expect(decorated.giftOffers).toEqual([{ id: 'plex-2-1', name: 'Plex 2+1', giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, minOrderAmount: 0 }])
     expect(decorated.campaignOffers).toEqual([])
-    expect(decorated).not.toHaveProperty('secondItemOffers')
+    expect(plain.giftOffers).toEqual([])
+    vi.stubEnv('BUY_X_GET_Y_ENABLED', 'false')
+    expect(attachCampaignOffers([product], [gift()], now)[0]).not.toHaveProperty('giftOffers')
+  })
+
+  it('evaluates only gift campaigns for staff orders, at the prices staff typed', async () => {
+    const items = [unit('a', 4, 3)]
+    expect(await evaluateGiftCampaigns(items, db([gift(), percent(90)]), now)).toMatchObject({ discount: 4, lineDiscounts: [{ index: 0, discountedUnits: 1, discount: 4 }] })
+    vi.stubEnv('BUY_X_GET_Y_ENABLED', 'false')
+    const database = db([gift()])
+    expect(await evaluateGiftCampaigns(items, database, now)).toEqual({ discount: 0, eligibleAmount: 0, freeShipping: false })
+    expect((database as { keyValueSetting: { findUnique: ReturnType<typeof vi.fn> } }).keyValueSetting.findUnique).not.toHaveBeenCalled()
   })
 })

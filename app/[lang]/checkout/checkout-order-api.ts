@@ -15,7 +15,9 @@ export function checkoutOrderFailureMessage(reason: CheckoutOrderFailure, t: (ke
 }
 export type CheckoutOrderResult =
     | { ok: true; orderId: string; order: import('@/lib/orders-data-types').ServerOrder; paymentUrl?: string; deliveryLocation?: import('@/lib/delivery-locations').DeliveryLocation }
-    | { ok: false; reason: CheckoutOrderFailure };
+    | { ok: false; reason: CheckoutOrderFailure }
+    /** Nothing was ordered: the customer has to agree to the new total first. */
+    | { ok: false; reason: 'order_total_changed'; total: number };
 
 const pendingCheckoutKeys = new Map<string, string>();
 
@@ -43,7 +45,10 @@ export async function createCheckoutOrder(
 
         if (!response.ok) {
             pendingCheckoutKeys.delete(fingerprint);
-            const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+            const payload = (await response.json().catch(() => null)) as { error?: string; total?: unknown } | null;
+            if (payload?.error === 'order_total_changed' && typeof payload.total === 'number') {
+                return { ok: false, reason: 'order_total_changed', total: payload.total };
+            }
             return {
                 ok: false,
                 reason: payload?.error === 'insufficient_stock' || payload?.error === 'product_unavailable' || payload?.error === 'payment_gateway_error' || payload?.error === 'checkout_maintenance'

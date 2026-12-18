@@ -317,6 +317,7 @@ const lvAccount: Record<string, string> = {
   'returns.comment': 'Komentārs (nav obligāts)',
   'returns.commentPlaceholder': 'Aprakstiet problēmu sīkāk...',
   'returns.refundPreview': 'Paredzamā atmaksas summa',
+  'returns.refundPaidHint': 'Tiek atmaksāts ne vairāk par faktiski samaksāto: atlaide un bezmaksas preces tiek pārrēķinātas precēm, kas paliek pie jums.',
   'returns.submitting': 'Nosūta...',
   'returns.submit': 'Nosūtīt pieteikumu',
   'account.bonus.balance': 'Bonusu bilance',

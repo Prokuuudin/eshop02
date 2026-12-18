@@ -1,13 +1,14 @@
+import type { CampaignResult } from '@/lib/promo-campaigns';
+
 type CheckoutPromoItem = {
     id: string;
     quantity: number;
+    /** Identical products are counted by product and variant, see buildVariantKey. */
+    variantKey?: string;
 };
 
-export type CampaignOffer = {
-    discount: number;
-    freeShipping: boolean;
-    campaignName?: string;
-};
+/** Indexes in the gift fields refer to the evaluated items. */
+export type CampaignOffer = Pick<CampaignResult, 'discount' | 'freeShipping' | 'campaignName' | 'lineDiscounts' | 'giftRules' | 'giftHints'>;
 
 export type PromoValidation = {
     valid: boolean;
@@ -32,6 +33,9 @@ export async function evaluateCampaignOffer(
         discount: Math.max(0, Number(result.discount) || 0),
         freeShipping: result.freeShipping === true,
         campaignName: result.campaignName,
+        ...(Array.isArray(result.lineDiscounts) ? { lineDiscounts: result.lineDiscounts } : {}),
+        ...(Array.isArray(result.giftRules) ? { giftRules: result.giftRules } : {}),
+        ...(Array.isArray(result.giftHints) ? { giftHints: result.giftHints } : {}),
     };
 }
 

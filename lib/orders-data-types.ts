@@ -19,11 +19,14 @@ export type ServerOrderItem = {
   /** Variant options validated against the product's own variant groups at checkout.
    *  A type literal (not the SelectedVariant interface) so it stays assignable to Prisma Json. */
   selectedVariants?: Array<{ groupName: string; value: string; priceAdjustment?: number }>
-  /** Second-item campaign share of Order.discount on this line (euros, line total). Informational:
+  /** Second-item or gift campaign share of Order.discount on this line (euros, line total). Informational:
    *  `price` stays the undiscounted unit price and Order.discount remains the amount charged off. */
   promotionDiscount?: number
   promotionDiscountedUnits?: number
   promotionId?: string
+  /** Conditions of the applied "buy X, get Y free" campaigns, also on paid lines that took part.
+   *  An edit or a return of the order is recalculated from them, not from the current campaign. */
+  promotionRules?: import('@/lib/buy-x-get-y').BuyXGetYRule[]
 }
 
 export type ServerOrderLegalDetails =

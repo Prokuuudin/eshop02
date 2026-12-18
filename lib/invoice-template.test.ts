@@ -286,4 +286,19 @@ describe('buildInvoiceHtml payer block', () => {
     expect(html).not.toContain('<img src=x onerror')
     expect(html).toContain('&lt;img src=x onerror')
   })
+
+  it('shows a free unit at its normal price with a 100% discount and leaves the totals alone', () => {
+    const rule = { campaignId: 'g', giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, maxApplications: null, minOrderAmount: 0 }
+    const item = { ...order.items[0], promotionRules: [rule] }
+    const gift = {
+      ...order, subtotal: 58, discount: 8, total: 55,
+      items: [item, { ...item, id: 'gift', sku: 'G-1', price: 8, quantity: 1, promotionDiscount: 8, promotionDiscountedUnits: 1 }],
+    } as unknown as Order
+    const lv = buildInvoiceHtml(gift)
+    expect(lv.match(/t\. sk\. dāvanā: 1 gab\., atlaide 100%: −8\.00 €/g)).toHaveLength(1)
+    expect(lv).toContain('<td>8.00 €</td><td>1</td><td>8.00 €</td>')
+    expect(lv).toContain('<tr><td>Atlaide</td><td>−8.00 €</td></tr>')
+    expect(buildInvoiceHtml(gift, undefined, 'en')).toContain('incl. gift: 1 pc, 100% discount: −8.00 €')
+    expect(buildInvoiceHtml({ ...gift, items: [{ ...item, promotionRules: undefined, promotionDiscount: 4, promotionDiscountedUnits: 1 }] } as unknown as Order)).not.toContain('dāvanā')
+  })
 })

@@ -10,8 +10,10 @@ import {
 } from '@/lib/returns-store';
 import type { ServerOrder } from '@/lib/orders-data-store';
 import { useAdminLocale } from '@/lib/use-admin-locale';
-import { adminFetchJson, reportAdminError } from '@/lib/admin-ui-errors';
+import { AdminHttpError, adminFetchJson, reportAdminError } from '@/lib/admin-ui-errors';
 import { logAdminAction } from '@/lib/admin-log-store';
+import { useReturnRefundPreview } from '@/hooks/useReturnRefundPreview';
+import { localizeVariantLabel } from '@/lib/variant-group-label';
 
 const STATUS_LIST: ReturnStatus[] = ['pending', 'approved', 'rejected', 'refunded', 'completed'];
 
@@ -82,10 +84,7 @@ function useAdminReturnsPageState() {
         () => returns.reduce((sum, r) => sum + r.refundAmount, 0),
         [returns]
     );
-    const formRefund = useMemo(
-        () => formItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
-        [formItems]
-    );
+    const formRefund = useReturnRefundPreview(foundOrder?.id, formItems.filter((item) => item.quantity > 0));
 
     const filtered = useMemo(() => {
         const q = search.toLowerCase();
@@ -140,7 +139,9 @@ function useAdminReturnsPageState() {
         const result = await setReturnStatus(ret.id, status, resolutionDraft[ret.id]);
         if (!result.ok) {
             reportAdminError(
-                new Error(result.error ?? 'return_update_failed'),
+                result.error === 'quantity_exceeds_order'
+                    ? new AdminHttpError(409, l('По другим возвратам этого заказа уже приняты эти товары — количество превышает купленное.', 'Other returns of this order already cover these items — the quantity exceeds what was bought.', 'Citi šī pasūtījuma atgriešanas pieteikumi jau ietver šīs preces — daudzums pārsniedz nopirkto.'))
+                    : new Error(result.error ?? 'return_update_failed'),
                 l('Возвраты', 'Returns', 'Atgriešana')
             );
             return;
@@ -175,7 +176,8 @@ function useAdminReturnsPageState() {
                 setFormItems(
                     order.items.map((item) => ({
                         productId: item.id,
-                        title: item.title,
+                        lineKey: item.lineKey,
+                        title: item.variantLabel ? `${item.title} (${localizeVariantLabel(item.variantLabel, language)})` : item.title,
                         quantity: 1,
                         price: item.price,
                         image: item.image,
@@ -218,7 +220,7 @@ function useAdminReturnsPageState() {
             reason: formReason,
             comment: formComment || undefined,
             items: activeItems,
-            refundAmount: formRefund,
+            refundAmount: formRefund?.ok ? formRefund.refundAmount : 0,
             firstName: formFirstName,
             lastName: formLastName,
             email: formEmail,

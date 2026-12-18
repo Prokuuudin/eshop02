@@ -26,6 +26,7 @@ const DELIVERY_OPTIONS = checkoutDeliveryMethodIds.map(id => ({ id, labelKey: DE
 
 import { useCheckoutPage } from './useCheckoutPage';
 import { CheckoutSummary } from './CheckoutSummary';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ORDER_CUSTOMER_COMMENT_MAX_LENGTH } from '@/lib/order-customer-comment';
 export default function CheckoutPage(): React.ReactElement {
     const checkoutPage = useCheckoutPage();
@@ -63,6 +64,9 @@ export default function CheckoutPage(): React.ReactElement {
             cashUnavailable,
             handleChange,
             handleSubmit,
+            placeOrder,
+            changedTotal,
+            setChangedTotal,
             subtotalAfterDiscount,
             wholesaleGuard,
           } = checkoutState;
@@ -385,6 +389,32 @@ export default function CheckoutPage(): React.ReactElement {
                     </div>
                 </CheckoutSummary>
             </div>
+            <Dialog open={changedTotal !== null} onOpenChange={(open) => { if (!open) setChangedTotal(null); }}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>{t('checkout.totalChanged.title')}</DialogTitle>
+                        <DialogDescription>{t('checkout.totalChanged.description')}</DialogDescription>
+                    </DialogHeader>
+                    {changedTotal && (
+                        <p className="checkout__changed-total text-lg font-bold text-foreground">
+                            <s className="mr-2 text-base font-normal text-muted-foreground">{formatCurrency(changedTotal.shown)}</s>
+                            {formatCurrency(changedTotal.current)}
+                        </p>
+                    )}
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setChangedTotal(null)}>
+                            {t('checkout.totalChanged.back')}
+                        </Button>
+                        <Button
+                            type="button"
+                            disabled={isSubmitting || (turnstileEnabled && !turnstileToken)}
+                            onClick={() => { if (changedTotal) void placeOrder(changedTotal.current); }}
+                        >
+                            {t('checkout.totalChanged.confirm')}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </main>
     );
 }

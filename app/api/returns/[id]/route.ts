@@ -4,6 +4,9 @@ import { prisma } from '@/lib/prisma'
 import { getServerUser } from '@/lib/server-auth'
 import { appendServerAudit } from '@/lib/server-audit'
 import { releaseOrderStock, StockLedgerError } from '@/lib/stock-ledger'
+import { toNum } from '@/lib/decimal'
+import type { ExtendedTransactionClient } from '@/lib/prisma'
+import { evaluateReturn, type RefundOrderItem, type ReturnRow } from '@/lib/return-refund'
 
 export const runtime = 'nodejs'
 
@@ -20,6 +23,36 @@ class ReturnStockRestoreError extends Error {
   constructor(readonly productId: string) {
     super(`Unable to restore stock for ${productId}`)
   }
+}
+
+class ReturnDecisionError extends Error {
+  constructor(readonly error: string, readonly productId: string) {
+    super(error)
+  }
+}
+
+const DECIDED_STATUSES = ['approved', 'refunded', 'completed']
+
+/**
+ * The amount of a request is an estimate that assumed every other open request would be accepted.
+ * The decision fixes it from the returns accepted so far, under the order lock: whatever is
+ * rejected or reopened meanwhile, the accepted returns never add up to more than was paid.
+ * Null when the order no longer exists.
+ */
+async function decideRefundAmount(tx: ExtendedTransactionClient, ret: { id: string; orderId: string; items: unknown }): Promise<number | null> {
+  await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${ret.orderId} FOR UPDATE`
+  const order = await tx.order.findUnique({ where: { id: ret.orderId }, select: { items: true, discount: true, delivery: true, total: true } })
+  if (!order) return null
+  const decided = await tx.returnRequest.findMany({
+    where: { orderId: ret.orderId, id: { not: ret.id }, status: { in: DECIDED_STATUSES } }, select: { items: true, refundAmount: true },
+  })
+  const evaluated = evaluateReturn(
+    { items: order.items as RefundOrderItem[], discount: toNum(order.discount), delivery: toNum(order.delivery), total: toNum(order.total) },
+    ret.items as ReturnRow[],
+    decided.map((other) => ({ items: other.items, refundAmount: toNum(other.refundAmount) })),
+  )
+  if (!evaluated.ok) throw new ReturnDecisionError(evaluated.error, evaluated.productId)
+  return evaluated.refundAmount
 }
 
 export async function GET(
@@ -87,6 +120,10 @@ export async function PATCH(
     const updated = await prisma.$transaction(async (tx) => {
       let after
       let changed = true
+      if (requestedStatus && DECIDED_STATUSES.includes(requestedStatus) && !DECIDED_STATUSES.includes(ret.status)) {
+        const refundAmount = await decideRefundAmount(tx, ret)
+        if (refundAmount !== null) data.refundAmount = refundAmount
+      }
       if (requestedStatus && STOCK_RESTORE_STATUSES.has(requestedStatus)) {
         const transitioned = await tx.returnRequest.updateMany({
           where: { id, status: { notIn: [...STOCK_RESTORE_STATUSES] } },
@@ -132,6 +169,9 @@ export async function PATCH(
       return: { ...updated, createdAt: updated.createdAt.toISOString(), resolvedAt: updated.resolvedAt?.toISOString() ?? null },
     })
   } catch (e) {
+    if (e instanceof ReturnDecisionError) {
+      return NextResponse.json({ error: e.error, productId: e.productId }, { status: 409 })
+    }
     if (e instanceof ReturnStockRestoreError) {
       return NextResponse.json({ error: 'return_stock_restore_failed', productId: e.productId }, { status: 409 })
     }

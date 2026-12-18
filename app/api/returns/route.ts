@@ -5,11 +5,10 @@ import { prisma } from '@/lib/prisma'
 import { getServerUser } from '@/lib/server-auth'
 import { parseOffsetPagination } from '@/lib/pagination'
 import { returnRequestSchema } from '@/lib/api-schemas'
+import { toNum } from '@/lib/decimal'
+import { evaluateReturn, type RefundOrderItem, type ReturnRow } from '@/lib/return-refund'
 
 export const runtime = 'nodejs'
-
-type ReturnItem = { productId: string; quantity: number }
-type OrderItem = { id: string; price: number; quantity: number }
 
 class ReturnValidationError extends Error {
   constructor(readonly error: string, readonly status: number, readonly productId?: string) {
@@ -52,14 +51,14 @@ export async function GET(req: NextRequest): Promise<Response> {
       ? await prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, items: true } })
       : []
     const orderItemsById = new Map(orders.map((order) => [
-      order.id,
-      new Map((Array.isArray(order.items) ? order.items as Array<Record<string, unknown>> : []).map((item) => [String(item.id ?? ''), item])),
+      order.id, Array.isArray(order.items) ? order.items as Array<Record<string, unknown>> : [],
     ]))
     return NextResponse.json({
       returns: returns.map((item) => ({
         ...item,
         items: (Array.isArray(item.items) ? item.items as Array<Record<string, unknown>> : []).map((returnItem) => {
-          const orderItem = orderItemsById.get(item.orderId)?.get(String(returnItem.productId ?? ''))
+          const orderLines = orderItemsById.get(item.orderId)?.filter((line) => line.id === returnItem.productId) ?? []
+          const orderItem = orderLines.find((line) => line.lineKey === returnItem.lineKey) ?? orderLines[0]
           return {
             ...returnItem,
             ...(orderItem && typeof orderItem.title === 'string' ? { title: orderItem.title } : {}),
@@ -88,11 +87,12 @@ export async function POST(req: NextRequest): Promise<Response> {
     const body = parsed.data
 
     // Combining duplicate rows closes the `same product twice in one request` bypass.
-    const requested = new Map<string, number>()
-    for (const item of body.items) {
-      requested.set(item.productId, (requested.get(item.productId) ?? 0) + item.quantity)
+    const requested = new Map<string, ReturnRow>()
+    for (const { productId, lineKey, quantity } of body.items) {
+      const key = JSON.stringify([productId, lineKey ?? ''])
+      requested.set(key, { productId, ...(lineKey ? { lineKey } : {}), quantity: (requested.get(key)?.quantity ?? 0) + quantity })
     }
-    const items = [...requested].map(([productId, quantity]) => ({ productId, quantity }))
+    const items = [...requested.values()]
 
     const result = await withSerializableRetry(() => prisma.$transaction(async (tx) => {
       const order = await tx.order.findUnique({ where: { id: body.orderId! } })
@@ -101,31 +101,19 @@ export async function POST(req: NextRequest): Promise<Response> {
         throw new ReturnValidationError('forbidden', 403)
       }
 
-      const orderByProduct = new Map((order.items as OrderItem[]).map((item) => [item.id, item]))
       const priorReturns = await tx.returnRequest.findMany({
         where: { orderId: body.orderId, status: { not: 'rejected' } },
-        select: { items: true },
+        select: { items: true, refundAmount: true },
       })
-      const reserved = new Map<string, number>()
-      for (const prior of priorReturns) {
-        for (const item of prior.items as ReturnItem[]) {
-          if (item.productId && Number.isInteger(item.quantity) && item.quantity > 0) {
-            reserved.set(item.productId, (reserved.get(item.productId) ?? 0) + item.quantity)
-          }
-        }
-      }
+      // The decision on the request calculates the amount again, see app/api/returns/[id].
+      const evaluated = evaluateReturn({
+        items: order.items as RefundOrderItem[], discount: toNum(order.discount), delivery: toNum(order.delivery), total: toNum(order.total), paymentStatus: order.paymentStatus,
+      }, items, priorReturns.map((prior) => ({ items: prior.items, refundAmount: toNum(prior.refundAmount) })))
+      if (!evaluated.ok) throw new ReturnValidationError(evaluated.error, 400, evaluated.productId)
+      const { refundAmount } = evaluated
+      if (body.preview) return { refundAmount }
 
-      let refundAmount = 0
-      for (const item of items) {
-        const ordered = orderByProduct.get(item.productId)
-        if (!ordered) throw new ReturnValidationError('item_not_in_order', 400, item.productId)
-        if ((reserved.get(item.productId) ?? 0) + item.quantity > ordered.quantity) {
-          throw new ReturnValidationError('quantity_exceeds_order', 400, item.productId)
-        }
-        refundAmount += ordered.price * item.quantity
-      }
-
-      return tx.returnRequest.create({
+      const created = await tx.returnRequest.create({
         data: {
           id: randomUUID(), orderId: body.orderId!, reason: body.reason!, items, refundAmount,
           comment: typeof body.comment === 'string' ? body.comment : null,
@@ -136,9 +124,11 @@ export async function POST(req: NextRequest): Promise<Response> {
           status: 'pending',
         },
       })
+      return { returnId: created.id, refundAmount }
     }, { isolationLevel: 'Serializable' }))
 
-    return NextResponse.json({ returnId: result.id }, { status: 201 })
+    if (!('returnId' in result)) return NextResponse.json(result)
+    return NextResponse.json(result, { status: 201 })
   } catch (error) {
     if (error instanceof ReturnValidationError) {
       return NextResponse.json(

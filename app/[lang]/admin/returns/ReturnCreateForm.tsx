@@ -118,7 +118,10 @@ export default function ReturnCreateForm({ state, reasonLabels }: Props): React.
                         </SelectContent>
                     </Select>
                     <div className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground">
-                        {l('Рассчитано по заказу:', 'Calculated from order:', 'Aprēķināts no pasūtījuma:')} {formatEuro(formRefund, locale)}
+                        {l('Рассчитано по заказу:', 'Calculated from order:', 'Aprēķināts no pasūtījuma:')} {!formRefund ? '…' : formRefund.ok ? formatEuro(formRefund.refundAmount, locale)
+                            : formRefund.error === 'quantity_exceeds_order'
+                                ? l('количество превышает купленное', 'the quantity exceeds what was bought', 'daudzums pārsniedz nopirkto')
+                                : l('не удалось рассчитать', 'could not be calculated', 'neizdevās aprēķināt')}
                     </div>
                     <Input
                         value={formComment}

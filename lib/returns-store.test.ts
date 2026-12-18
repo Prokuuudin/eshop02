@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { useReturnsStore, type ReturnRequest } from './returns-store'
+import { previewReturnRefund, useReturnsStore, type ReturnRequest } from './returns-store'
 
 const draft: ReturnRequest = {
   id: 'local-temp',
@@ -19,6 +19,28 @@ const draft: ReturnRequest = {
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn())
   useReturnsStore.setState({ returns: [] })
+})
+
+describe('refund amount', () => {
+  it('is asked from the server for the chosen lines without creating a request', async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: true, status: 200, json: async () => ({ refundAmount: 2 }) } as Response)
+    await expect(previewReturnRefund('order_1', [{ productId: 'p1', lineKey: 'p1::Size=S', quantity: 1 }])).resolves.toEqual({ ok: true, refundAmount: 2 })
+    const [url, init] = vi.mocked(fetch).mock.calls[0]
+    expect(url).toBe('/api/returns')
+    expect(JSON.parse(String(init?.body))).toEqual({ orderId: 'order_1', reason: 'other', items: [{ productId: 'p1', lineKey: 'p1::Size=S', quantity: 1 }], preview: true })
+  })
+
+  it('reports why it is not known', async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: false, status: 400, json: async () => ({ error: 'quantity_exceeds_order' }) } as Response)
+    await expect(previewReturnRefund('order_1', [])).resolves.toEqual({ ok: false, error: 'quantity_exceeds_order' })
+  })
+
+  it('of a created request is the one the server calculated', async () => {
+    vi.mocked(fetch).mockResolvedValue({ ok: true, status: 201, json: async () => ({ returnId: 'srv_1', refundAmount: 2 }) } as Response)
+    await useReturnsStore.getState().addReturn({ ...draft, items: [{ ...draft.items[0], lineKey: 'p1::Size=S' }] })
+    expect(useReturnsStore.getState().returns[0]).toMatchObject({ id: 'srv_1', refundAmount: 2 })
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body)).items).toEqual([{ productId: 'p1', lineKey: 'p1::Size=S', quantity: 1 }])
+  })
 })
 
 describe('addReturn', () => {

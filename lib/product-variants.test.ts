@@ -333,3 +333,21 @@ describe('shade availability and initial selection', () => {
     expect(getInitialVariantSelection(undefined, offers, 'child-1')).toEqual([])
   })
 })
+
+describe('buildVariantKey', () => {
+  it('does not depend on the order in which the options were chosen', async () => {
+    const { buildVariantKey } = await import('./product-variants')
+    const colour = { groupName: 'Colour', value: 'Red' }
+    const size = { groupName: 'Size', value: 'L' }
+    expect(buildVariantKey([colour, size])).toBe(buildVariantKey([size, colour]))
+    expect(buildVariantKey([colour, size])).not.toBe(buildVariantKey([{ ...colour, value: 'Blue' }, size]))
+    expect(buildVariantKey([{ groupName: 'a=1,b', value: '2' }])).not.toBe(buildVariantKey([{ groupName: 'a', value: '1' }, { groupName: 'b', value: '2' }]))
+  })
+
+  it('ignores the price adjustment and has no key without options', async () => {
+    const { buildVariantKey } = await import('./product-variants')
+    expect(buildVariantKey([{ groupName: 'Size', value: 'L', priceAdjustment: 3 } as { groupName: string; value: string }])).toBe(buildVariantKey([{ groupName: 'Size', value: 'L' }]))
+    expect(buildVariantKey([])).toBeUndefined()
+    expect(buildVariantKey(undefined)).toBeUndefined()
+  })
+})

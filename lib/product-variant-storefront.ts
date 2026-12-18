@@ -91,12 +91,14 @@ export async function attachVariantSummary(
 function summarizeVariantParent(parent: Product, offers: Product[], withOffers: boolean, dbGroupsJson: string | undefined): Product {
     const {
         sku: _sku, barcode: _barcode, oldPrice: _oldPrice, bulkPricingTiers: _tiers, priceUnavailable: _unavailable,
-        campaignOffers: _campaignOffers, secondItemOffers: _secondItemOffers, variantOffers: _offers, ...rest
+        campaignOffers: _campaignOffers, secondItemOffers: _secondItemOffers, giftOffers: _giftOffers, variantOffers: _offers, ...rest
     } = parent
     const sellable = offers.filter((offer) => !offer.priceUnavailable)
     const inStock = sellable.filter((offer) => offer.stock > 0)
     const cheapest = (inStock.length ? inStock : sellable)
         .reduce<Product | undefined>((min, offer) => (!min || offer.price < min.price ? offer : min), undefined)
+    // A gift campaign may cover only some of the variants, and other variants may count towards it.
+    const giftOffers = [...new Map(sellable.flatMap((offer) => offer.giftOffers ?? []).map((gift) => [gift.id, gift])).values()]
     const summary: Product = cheapest
         ? {
             ...rest,
@@ -104,6 +106,7 @@ function summarizeVariantParent(parent: Product, offers: Product[], withOffers: 
             stock: sellable.reduce((sum, offer) => sum + offer.stock, 0),
             ...(cheapest.campaignOffers ? { campaignOffers: cheapest.campaignOffers } : {}),
             ...(cheapest.secondItemOffers ? { secondItemOffers: cheapest.secondItemOffers } : {}),
+            ...(giftOffers.length ? { giftOffers } : {}),
         }
         : { ...rest, priceUnavailable: true, stock: 0 }
     if (dbGroupsJson) summary.technicalSpecs = { ...summary.technicalSpecs, [VARIANT_GROUPS_KEY]: dbGroupsJson }

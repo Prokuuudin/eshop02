@@ -317,6 +317,7 @@ const ruAccount: Record<string, string> = {
   'returns.comment': 'Комментарий (необязательно)',
   'returns.commentPlaceholder': 'Опишите проблему подробнее...',
   'returns.refundPreview': 'Ориентировочная сумма возврата',
+  'returns.refundPaidHint': 'Возвращается не больше фактически оплаченного: скидка и бесплатные товары пересчитываются по тем товарам, которые остаются у вас.',
   'returns.submitting': 'Отправка...',
   'returns.submit': 'Отправить заявку',
   'account.bonus.balance': 'Бонусный баланс',

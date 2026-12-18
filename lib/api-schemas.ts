@@ -25,8 +25,13 @@ export const adminOrderCreateSchema = z.object({
   paymentStatus: z.enum(['unpaid', 'paid']).optional().default('unpaid'),
   promoCode: z.string().trim().max(64).optional(),
   discount: z.number().finite().min(0).max(1_000_000).optional().default(0),
+  /** Free units shown to staff; a different amount at saving time is reported instead of applied. */
+  expectedGiftDiscount: z.number().finite().min(0).max(1_000_000).optional(),
   notes: z.string().trim().max(2_000).optional(),
 }).strict()
+
+/** Free units of a staff order before it is saved. */
+export const adminOrderGiftPreviewSchema = adminOrderCreateSchema.pick({ items: true })
 
 export const adminOrderUpdateSchema = z.object({
   orderId: z.string().trim().min(1).max(100),
@@ -57,6 +62,10 @@ export const returnRequestSchema = z.object({
   phone: z.string().trim().max(50).optional(),
   items: z.array(z.object({
     productId: z.string().trim().min(1).max(200),
+    /** Order line of the product; tells its variants apart. */
+    lineKey: z.string().min(1).max(10_000).optional(),
     quantity: z.number().int().min(1).max(10_000),
   }).strict()).min(1).max(500),
+  /** Only calculate the refund, create nothing. */
+  preview: z.literal(true).optional(),
 }).strict()

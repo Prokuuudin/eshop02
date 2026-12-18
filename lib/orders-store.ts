@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { CartItem } from './cart-store'
+import type { ServerOrderItem } from './orders-data-types'
 
 export type DeliveryMethod = import('@/lib/delivery').CheckoutDeliveryMethod
 export type PaymentStatus = 'unpaid' | 'pending' | 'paid' | 'refunded' | 'failed'
@@ -18,12 +19,15 @@ export type OrderLegalDetails =
       iban: string
     }
 
+/** A cart line plus the campaign split the server stored with the order. */
+export type OrderItem = CartItem & Pick<ServerOrderItem, 'promotionDiscount' | 'promotionDiscountedUnits' | 'promotionId' | 'promotionRules'>
+
 export interface Order {
   id: string
   /** Server-authoritative fulfilment status. Missing legacy rows are pending. */
   status?: OrderStatus
   createdAt: Date
-  items: CartItem[]
+  items: OrderItem[]
   subtotal: number
   tax: number
   delivery: number

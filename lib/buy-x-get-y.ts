@@ -134,8 +134,8 @@ export function calculateBuyXGetY(settings: BuyXGetYSettings, lines: readonly Bu
  */
 export function calculateBuyXGetYCampaigns(
   campaigns: ReadonlyArray<{ id: string; settings: BuyXGetYSettings; lines: readonly BuyXGetYLine[] }>,
-): { discountCents: number; eligibleCents: number; lines: Array<BuyXGetYLineDiscount & { campaignId: string }>; campaignIds: string[] } {
-  const result: ReturnType<typeof calculateBuyXGetYCampaigns> = { discountCents: 0, eligibleCents: 0, lines: [], campaignIds: [] }
+): { discountCents: number; eligibleCents: number; lines: Array<BuyXGetYLineDiscount & { campaignId: string }>; campaignIds: string[]; usedBy: Array<{ index: number; campaignId: string }> } {
+  const result: ReturnType<typeof calculateBuyXGetYCampaigns> = { discountCents: 0, eligibleCents: 0, lines: [], campaignIds: [], usedBy: [] }
   const used = new Set<number>()
   let waiting = [...campaigns]
   while (waiting.length > 0) {
@@ -144,7 +144,10 @@ export function calculateBuyXGetYCampaigns(
     }))
     const best = evaluated.reduce((top, entry) => (entry.own.discountCents > top.own.discountCents ? entry : top))
     if (best.own.discountCents <= 0) break
-    best.own.usedIndexes.forEach((index) => used.add(index))
+    best.own.usedIndexes.forEach((index) => {
+      used.add(index)
+      result.usedBy.push({ index, campaignId: best.campaign.id })
+    })
     result.discountCents += best.own.discountCents
     result.eligibleCents += best.own.eligibleCents
     result.lines.push(...best.own.lines.map((line) => ({ ...line, campaignId: best.campaign.id })))
@@ -153,6 +156,54 @@ export function calculateBuyXGetYCampaigns(
   }
   result.lines.sort((a, b) => a.index - b.index)
   return result
+}
+
+/** How many units complete the next group; index is set when only that product counts. */
+export function buyXGetYHints(settings: BuyXGetYSettings, lines: readonly BuyXGetYLine[]): Array<{ index?: number; missingUnits: number }> {
+  if (settings.maxApplications != null && calculateBuyXGetY(settings, lines).applications >= settings.maxApplications) return []
+  const size = settings.buyQuantity + settings.getQuantity
+  const pools = new Map<string, { index: number; units: number }>()
+  for (const line of lines) {
+    if (!Number.isSafeInteger(line.quantity) || line.quantity <= 0 || toCents(line.price) <= 0) continue
+    const key = settings.giftMechanic === 'same_product' ? line.key : ''
+    const pool = pools.get(key)
+    if (pool) pool.units += line.quantity
+    else pools.set(key, { index: line.index, units: line.quantity })
+  }
+  return [...pools.values()].flatMap(({ index, units }) => units % size === 0 ? []
+    : [{ ...(settings.giftMechanic === 'same_product' ? { index } : {}), missingUnits: size - (units % size) }])
+}
+
+/**
+ * Conditions of an applied campaign, stored with every order line that took part, paid or free.
+ * An edited order and a return are calculated from this copy, not from the current campaign.
+ * A type literal so that it stays assignable to Prisma Json.
+ */
+export type BuyXGetYRule = {
+  campaignId: string
+  name?: string
+  giftMechanic: GiftMechanic
+  buyQuantity: number
+  getQuantity: number
+  maxApplications: number | null
+  minOrderAmount: number
+}
+
+export type BuyXGetYRuleLine = BuyXGetYLine & { rules?: readonly BuyXGetYRule[] }
+
+/** Free units of an order whose lines carry their rules; `lines` must be all lines of the order. */
+export function recalculateGiftRules(lines: readonly BuyXGetYRuleLine[]): ReturnType<typeof calculateBuyXGetYCampaigns> {
+  const subtotalCents = lines.reduce((sum, line) => sum + toCents(line.price) * line.quantity, 0)
+  const campaigns = new Map<string, { id: string; settings: BuyXGetYRule; lines: BuyXGetYLine[] }>()
+  for (const { rules, ...line } of lines) {
+    for (const rule of rules ?? []) {
+      if (subtotalCents < toCents(rule.minOrderAmount)) continue
+      const campaign = campaigns.get(rule.campaignId)
+      if (campaign) campaign.lines.push(line)
+      else campaigns.set(rule.campaignId, { id: rule.campaignId, settings: rule, lines: [line] })
+    }
+  }
+  return calculateBuyXGetYCampaigns([...campaigns.values()])
 }
 
 export type BuyXGetYTargets = {

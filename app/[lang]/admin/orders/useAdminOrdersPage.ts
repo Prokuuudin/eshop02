@@ -423,6 +423,7 @@ function useAdminOrdersPageState() {
             paymentLabels: PAYMENT_LABELS,
             title: l('Заказы', 'Orders', 'Pasūtījumi'),
             totalLabel: l('Итого', 'Total', 'Kopā'),
+            language,
         }));
         win.document.close();
         win.focus();

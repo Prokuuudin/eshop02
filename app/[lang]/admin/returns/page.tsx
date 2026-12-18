@@ -401,6 +401,11 @@ export default function AdminReturnsPage(): React.ReactElement {
                                                     <span className="text-emerald-700 dark:text-emerald-400">
                                                         {formatEuro(ret.refundAmount, locale)}
                                                     </span>
+                                                    {ret.refundAmount < ret.items.reduce((sum, item) => sum + item.price * item.quantity, 0) - 0.005 && (
+                                                        <span className="block text-xs font-normal text-muted-foreground">
+                                                            {l('с учётом скидки и бесплатных товаров заказа', 'after the discount and free items of the order', 'ņemot vērā pasūtījuma atlaidi un bezmaksas preces')}
+                                                        </span>
+                                                    )}
                                                 </p>
                                             </div>
                                         </div>

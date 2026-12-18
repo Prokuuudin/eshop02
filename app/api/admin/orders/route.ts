@@ -25,6 +25,9 @@ import { scheduleImmediateAdminOrderNotification } from '@/lib/order-admin-notif
 import { ORDER_BONUS_SHORTFALL, readOrderBonusShortfalls } from '@/lib/order-bonus'
 import { getInvoiceCustomerNumbers } from '@/lib/invoice-customer-number'
 import { NEW_SHOP_ORDER_WHERE } from '@/lib/order-origin'
+import { withCampaignSplit } from '@/lib/orders-data-mapping'
+import { toCents } from '@/lib/second-item-discount'
+import { evaluateStaffOrderGifts } from '@/lib/staff-order-gifts'
 
 const ORDER_STATUS_VALUES = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] as const
 
@@ -167,7 +170,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     })
 
     const subtotal = Math.round(items.reduce((s, i) => s + i.price * i.quantity, 0) * 100) / 100
-    const discount = Math.min(input.discount, subtotal)
+    // The same gift campaigns as in the shop. Like a promo code there, the manual discount does
+    // not add up with a gift: the larger one applies.
+    const gift = await evaluateStaffOrderGifts(input.items)
+    if (input.expectedGiftDiscount !== undefined && toCents(input.expectedGiftDiscount) !== toCents(gift.discount)) {
+      return NextResponse.json({ error: 'gift_discount_changed', discount: gift.discount }, { status: 409 })
+    }
+    const manualDiscount = Math.min(input.discount, subtotal)
+    const giftApplies = gift.discount > manualDiscount
+    const discount = giftApplies ? gift.discount : manualDiscount
     const shippingSettings = await getShippingSettings()
     const destination = validateOrderDelivery(input, shippingSettings)
     const delivery = calcDeliveryFee(input.deliveryMethod, subtotal - discount, input.country, shippingSettings)
@@ -181,12 +192,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     const orderBase: Omit<ServerOrder, 'id'> = {
       createdAt: new Date().toISOString(),
-      items,
+      items: giftApplies ? items.map((item, index) => withCampaignSplit(item, index, gift)) : items,
       subtotal,
       tax: 0,
       delivery,
       paymentMethod: input.paymentMethod,
-      promoCode: input.promoCode,
+      promoCode: giftApplies ? undefined : input.promoCode,
       discount,
       total,
       firstName: input.firstName,

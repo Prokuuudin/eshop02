@@ -56,6 +56,9 @@ vi.mock('@/lib/prisma', () => ({
   },
 }))
 
+vi.mock('@/lib/staff-order-gifts', () => ({ evaluateStaffOrderGifts: vi.fn(async () => ({ discount: 0, eligibleAmount: 0, freeShipping: false })) }))
+
+import { evaluateStaffOrderGifts } from '@/lib/staff-order-gifts'
 import { requireAdminPermission } from '@/lib/server-auth'
 import { prisma } from '@/lib/prisma'
 import { createServerOrder, InsufficientStockError, PromoCodeUsageLimitError } from '@/lib/orders-data-store'
@@ -325,6 +328,44 @@ describe('POST /api/admin/orders', () => {
     // Status starts 'confirmed' (staff already processed this sale) and it's
     // written in the same transaction as the audit entry.
     expect(txMock).toHaveBeenCalledTimes(1)
+  })
+
+  describe('gift campaigns', () => {
+    const rules = [{ campaignId: 'g', giftMechanic: 'cheapest' as const, buyQuantity: 1, getQuantity: 1, maxApplications: null, minOrderAmount: 0 }]
+    beforeEach(() => {
+      vi.mocked(requireAdminPermission).mockResolvedValue(ADMIN_USER as never)
+      vi.mocked(prisma.product.findMany).mockResolvedValue([CATALOG_PRODUCT] as never)
+      vi.mocked(prisma.user.findFirst).mockResolvedValue(null as never)
+      vi.mocked(createServerOrder).mockImplementation(async (order) => ({ ...order, id: '1050' }))
+      vi.mocked(evaluateStaffOrderGifts).mockResolvedValueOnce({
+        discount: 25, eligibleAmount: 50, freeShipping: false, campaignName: '1+1',
+        lineDiscounts: [{ index: 0, campaignId: 'g', discountedUnits: 1, discount: 25 }], giftRules: [{ index: 0, rules }],
+      })
+    })
+
+    it('gives the same free units as the shop and drops the weaker promo code', async () => {
+      const res = await POST(makeRequest({ ...VALID_BODY, discount: 5, promoCode: 'SALE', expectedGiftDiscount: 25 }))
+      expect(res.status).toBe(201)
+      const order = vi.mocked(createServerOrder).mock.calls[0][0]
+      expect(order).toMatchObject({ subtotal: 50, discount: 25, delivery: 10, total: 35 })
+      expect(order.promoCode).toBeUndefined()
+      expect(order.items[0]).toMatchObject({ price: 25, promotionDiscount: 25, promotionDiscountedUnits: 1, promotionId: 'g', promotionRules: rules })
+      expect(evaluateStaffOrderGifts).toHaveBeenCalledWith(VALID_BODY.items)
+    })
+
+    it('keeps a larger manual discount alone', async () => {
+      await POST(makeRequest({ ...VALID_BODY, discount: 30, promoCode: 'SALE' }))
+      const order = vi.mocked(createServerOrder).mock.calls[0][0]
+      expect(order).toMatchObject({ discount: 30, promoCode: 'SALE' })
+      expect(order.items[0]).not.toHaveProperty('promotionRules')
+    })
+
+    it('does not create the order when the gift differs from the one staff saw', async () => {
+      const res = await POST(makeRequest({ ...VALID_BODY, expectedGiftDiscount: 0 }))
+      expect(res.status).toBe(409)
+      expect(await res.json()).toEqual({ error: 'gift_discount_changed', discount: 25 })
+      expect(createServerOrder).not.toHaveBeenCalled()
+    })
   })
 
   it('clamps a discount larger than the subtotal instead of producing a negative total', async () => {

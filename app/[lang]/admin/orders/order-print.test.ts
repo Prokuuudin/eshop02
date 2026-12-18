@@ -15,7 +15,10 @@ describe('order print model', () => {
             createdAt: '2026-01-10T12:00:00.000Z',
             paymentStatus: 'paid',
             total: 24,
-            items: [{ title: 'Repair "Mask"', price: 12, quantity: 2 }],
+            items: [
+                { title: 'Repair "Mask"', price: 12, quantity: 2 },
+                { title: 'Comb', price: 8, quantity: 1, promotionDiscount: 8, promotionDiscountedUnits: 1, promotionRules: [{ campaignId: 'g', giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, maxApplications: null, minOrderAmount: 0 }] },
+            ],
         } as unknown as Order;
 
         const html = buildOrdersPrintHtml({
@@ -32,6 +35,7 @@ describe('order print model', () => {
             paymentLabels: { paid: 'Paid' },
             title: 'Orders',
             totalLabel: 'Total',
+            language: 'en',
         });
 
         expect(html).toContain('<title>Orders</title>');
@@ -40,6 +44,8 @@ describe('order print model', () => {
         expect(html).toContain('Repair &quot;Mask&quot;');
         expect(html).toContain('Confirmed');
         expect(html).toContain('Paid');
+        expect(html.match(/1 pc free/g)).toHaveLength(1);
+        expect(html).toContain('−€8.00');
         expect(html).not.toContain('<Anna>');
     });
 });

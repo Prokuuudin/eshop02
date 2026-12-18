@@ -33,6 +33,8 @@ export function getReturnReasonLabels(language: 'ru' | 'en' | 'lv'): Record<Retu
 
 export interface ReturnItem {
   productId: string
+  /** Order line of the product; tells its variants apart. */
+  lineKey?: string
   title: string
   quantity: number
   price: number
@@ -64,6 +66,31 @@ type ReturnsStore = {
   setReturns: (returns: ReturnRequest[]) => void
 }
 
+const toRequestItem = ({ productId, lineKey, quantity }: Pick<ReturnItem, 'productId' | 'lineKey' | 'quantity'>) => (
+  { productId, ...(lineKey ? { lineKey } : {}), quantity })
+
+/** What the server would refund for these lines now; creates nothing. */
+export async function previewReturnRefund(
+  orderId: string,
+  items: ReadonlyArray<Pick<ReturnItem, 'productId' | 'lineKey' | 'quantity'>>,
+  signal?: AbortSignal,
+): Promise<{ ok: true; refundAmount: number } | { ok: false; error?: string }> {
+  try {
+    const response = await fetch('/api/returns', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      // The reason is required by the request format and does not change the amount.
+      body: JSON.stringify({ orderId, reason: 'other', items: items.map(toRequestItem), preview: true }),
+      signal,
+    })
+    const body = (await response.json().catch(() => null)) as { refundAmount?: unknown; error?: string } | null
+    return response.ok && typeof body?.refundAmount === 'number'
+      ? { ok: true, refundAmount: body.refundAmount } : { ok: false, error: body?.error }
+  } catch {
+    return { ok: false }
+  }
+}
+
 export const useReturnsStore = create<ReturnsStore>()((set, get) => ({
   returns: [],
 
@@ -79,7 +106,7 @@ export const useReturnsStore = create<ReturnsStore>()((set, get) => ({
           orderId: r.orderId,
           reason: r.reason,
           comment: r.comment,
-          items: r.items.map((i) => ({ productId: i.productId, quantity: i.quantity })),
+          items: r.items.map(toRequestItem),
           firstName: r.firstName,
           lastName: r.lastName,
           phone: r.phone,
@@ -92,10 +119,11 @@ export const useReturnsStore = create<ReturnsStore>()((set, get) => ({
       }
       // Swap the optimistic entry's temp id for the server-assigned one so
       // admin PATCHes and detail lookups hit the real record.
-      const body = (await res.json().catch(() => null)) as { returnId?: string } | null
+      const body = (await res.json().catch(() => null)) as { returnId?: string; refundAmount?: number } | null
       if (body?.returnId) {
         set((state) => ({
-          returns: state.returns.map((item) => (item.id === r.id ? { ...item, id: body.returnId! } : item)),
+          returns: state.returns.map((item) => (item.id === r.id
+            ? { ...item, id: body.returnId!, refundAmount: body.refundAmount ?? item.refundAmount } : item)),
         }))
       }
       return { ok: true }
@@ -182,6 +210,7 @@ export function mapServerReturn(row: ServerReturnRow): ReturnRequest {
     comment: row.comment ?? undefined,
     items: rawItems.map((i) => ({
       productId: String(i.productId ?? ''),
+      lineKey: typeof i.lineKey === 'string' ? i.lineKey : undefined,
       title: typeof i.title === 'string' ? i.title : String(i.productId ?? ''),
       quantity: typeof i.quantity === 'number' ? i.quantity : 0,
       price: typeof i.price === 'number' ? i.price : 0,

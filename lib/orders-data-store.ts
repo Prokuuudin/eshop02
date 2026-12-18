@@ -18,7 +18,10 @@ import { pointsToEuros } from '@/lib/bonus-program'
 import type { AdminOrderUpdateInput, PrepareOrder, ServerOrder, ServerOrderItem, ServerPaymentStatus } from '@/lib/orders-data-types'
 import { AdminOrderUpdateError, ExistingCheckoutOrderError, InsufficientBonusPointsError, InsufficientStockError, PromoCodeUsageLimitError } from '@/lib/orders-data-types'
 import { buildOrderData, buildOrderItemSnapshot, mapDbToServerOrder, withPromotionDiscount } from '@/lib/orders-data-mapping'
-import { isSecondItemCampaign, readPromoCampaigns, sortSecondItemCampaigns } from '@/lib/promo-campaigns'
+import { findGiftCampaignProducts, isSecondItemCampaign, readPromoCampaigns, sortSecondItemCampaigns } from '@/lib/promo-campaigns'
+import { buyXGetYGroupKey, recalculateGiftRules } from '@/lib/buy-x-get-y'
+import { buildVariantKey } from '@/lib/product-variants'
+import { resolveLineItems } from '@/lib/server-pricing'
 import { calculateSecondItemCampaigns } from '@/lib/second-item-discount'
 import { getValidOldPrice } from '@/lib/product-campaign-price'
 import {
@@ -498,10 +501,11 @@ export async function updateServerOrderByAdmin(
         price: toNum(product.price),
         lineKey: item.lineKey,
         variantLabel: item.variantLabel,
+        selectedVariants: item.lineKey ? currentItems.find((before) => before.id === item.id && before.lineKey === item.lineKey)?.selectedVariants : undefined,
       })
     })
     const subtotal = Math.round(rebuiltItems.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100) / 100
-    // The per-line second-item split is only still true while the lines and their prices are
+    // The per-line campaign split is only still true while the lines and their prices are
     // exactly the ones it was computed for (e.g. a delivery-only edit).
     const linesUnchanged = rebuiltItems.length === currentItems.length && rebuiltItems.every((item, index) => {
       const before = currentItems[index]
@@ -509,15 +513,35 @@ export async function updateServerOrderByAdmin(
         && (before.lineKey ?? '') === (item.lineKey ?? '') && before.price === item.price
     })
     const secondItemCampaignIds = [...new Set(currentItems.flatMap((item) => (item.promotionId ? [item.promotionId] : [])))]
+    const giftRules = new Map(currentItems.flatMap((item) => (item.promotionRules ?? []).map((rule) => [rule.campaignId, rule] as const)))
     let items = rebuiltItems
-    let secondItemDiscount: number | undefined
+    let campaignDiscount: number | undefined
     if (linesUnchanged) {
       items = rebuiltItems.map((item, index) => {
         const before = currentItems[index]
         return withPromotionDiscount(item, before.promotionId && typeof before.promotionDiscount === 'number'
           ? { campaignId: before.promotionId, discountedUnits: before.promotionDiscountedUnits ?? 0, discount: before.promotionDiscount }
-          : undefined)
+          : undefined, before.promotionRules)
       })
+    } else if (giftRules.size > 0) {
+      // The conditions come from the order itself, so an ended, changed or deleted campaign does
+      // not matter. Only a newly added product has to be looked up in the stored campaign.
+      const orderedIds = new Set(currentItems.map((item) => item.id))
+      const added = rebuiltItems.filter((item) => !orderedIds.has(item.id))
+      const eligible = added.length > 0
+        ? await findGiftCampaignProducts(await resolveLineItems(added.map(({ id, quantity }) => ({ id, quantity })), tx), [...giftRules.keys()], tx)
+        : new Map<string, Set<string>>()
+      const rulesOf = (id: string) => [...giftRules.values()].filter((rule) => orderedIds.has(id)
+        ? currentItems.some((item) => item.id === id && item.promotionRules?.some((own) => own.campaignId === rule.campaignId))
+        : eligible.get(rule.campaignId)?.has(id))
+      const result = recalculateGiftRules(rebuiltItems.map((item, index) => ({
+        index, key: buyXGetYGroupKey(item.id, buildVariantKey(item.selectedVariants)), quantity: item.quantity, price: item.price, rules: rulesOf(item.id),
+      })))
+      items = rebuiltItems.map((item, index) => {
+        const line = result.lines.find((entry) => entry.index === index)
+        return withPromotionDiscount(item, line && { campaignId: line.campaignId, discountedUnits: line.discountedUnits, discount: line.discountCents / 100 }, rulesOf(item.id))
+      })
+      campaignDiscount = result.discountCents / 100
     } else if (secondItemCampaignIds.length > 0) {
       // The whole discount of such an order is its second-item split. Scaling it would keep a
       // discount for a removed pair, so it is recalculated for the edited lines with the same
@@ -538,7 +562,7 @@ export async function updateServerOrderByAdmin(
         const line = result.lines.find((entry) => entry.index === index)
         return withPromotionDiscount(item, line && { campaignId: line.campaignId, discountedUnits: line.discountedUnits, discount: line.discountCents / 100 })
       })
-      secondItemDiscount = result.discountCents / 100
+      campaignDiscount = result.discountCents / 100
     }
 
     const oldSubtotal = toNum(current.subtotal)
@@ -546,7 +570,7 @@ export async function updateServerOrderByAdmin(
     // Manual/campaign discounts have no promoCode; a destination-only edit must
     // retain their economic value just as it retains a promo discount.
     const discountRate = oldSubtotal > 0 ? oldDiscount / oldSubtotal : 0
-    const discount = secondItemDiscount ?? Math.round(subtotal * discountRate * 100) / 100
+    const discount = campaignDiscount ?? Math.round(subtotal * discountRate * 100) / 100
     const shippingSettings = await getShippingSettings(tx)
     let destination: ReturnType<typeof validateOrderDelivery>
     try {

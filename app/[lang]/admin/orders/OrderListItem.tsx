@@ -22,6 +22,8 @@ import type { OrderStatus } from '@/lib/admin-store';
 import { OrderQuickActions } from './OrderQuickActions';
 import { useToast } from '@/lib/toast-context';
 import { StockAcknowledgment } from './StockAcknowledgment';
+import { GiftNote } from '@/components/GiftNote';
+import { giftUnitsOf } from '@/lib/gift-offer-text';
 import { Check, Copy, MessageSquareText } from 'lucide-react';
 
 type OrdersState = ReturnType<typeof useAdminOrdersPage>;
@@ -418,6 +420,7 @@ export function OrderListItem({ order, state }: { order: Order; state: OrdersSta
                                                                 locale
                                                             )}
                                                         </p>
+                                                        <GiftNote gift={giftUnitsOf(item)} />
                                                     </div>
                                                 </div>
                                             ))}

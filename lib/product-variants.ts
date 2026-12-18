@@ -23,6 +23,16 @@ export function getMissingRequiredGroups(
   )
 }
 
+/**
+ * Identity of a variant choice for promotions: the same options always give the same key,
+ * in whatever order they were chosen. Cart line keys keep the click order and are not changed.
+ */
+export function buildVariantKey(selected: ReadonlyArray<Pick<SelectedVariant, 'groupName' | 'value'>> | undefined | null): string | undefined {
+  if (!selected?.length) return undefined
+  return JSON.stringify(selected.map(({ groupName, value }) => [groupName, value])
+    .sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0)))
+}
+
 const MAX_SELECTED_VARIANTS = 20
 const MAX_VARIANT_TEXT_LENGTH = 200
 

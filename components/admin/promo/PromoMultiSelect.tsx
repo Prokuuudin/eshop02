@@ -104,18 +104,23 @@ export function usePromoCatalogOptions(): {
     categories: PromoOption[];
     subcategories: PromoOption[];
     brandLines: PromoOption[];
-    /** Whether "buy X, get Y" campaigns may be activated (server switch). */
-    buyXGetYEnabled: boolean;
+    /** Whether "buy X, get Y" campaigns may be activated (server switch); undefined until known. */
+    buyXGetYEnabled: boolean | undefined;
+    loadFailed: boolean;
 } {
     const { language, locale } = useAdminLocale();
     const [brands, setBrands] = useState<PromoOption[]>([]);
     const [categories, setCategories] = useState<PromoOption[]>([]);
     const [subcategories, setSubcategories] = useState<PromoOption[]>([]);
     const [brandLineRows, setBrandLineRows] = useState<PromoBrandLineOption[]>([]);
-    const [buyXGetYEnabled, setBuyXGetYEnabled] = useState(false);
+    const [buyXGetYEnabled, setBuyXGetYEnabled] = useState<boolean>();
+    const [loadFailed, setLoadFailed] = useState(false);
     useEffect(() => {
         fetch('/api/admin/promo-options')
-            .then((response) => response.json())
+            .then((response) => {
+                if (!response.ok) throw new Error(`promo options: ${response.status}`);
+                return response.json();
+            })
             .then((data) => {
                 setBrands(data.brands ?? []);
                 setCategories(data.categories ?? []);
@@ -123,11 +128,11 @@ export function usePromoCatalogOptions(): {
                 setBrandLineRows(data.brandLines ?? []);
                 setBuyXGetYEnabled(data.buyXGetYEnabled === true);
             })
-            .catch(() => undefined);
+            .catch(() => setLoadFailed(true));
     }, []);
     const brandLines = useMemo(
         () => localizeBrandLineOptions(brandLineRows, language, locale),
         [brandLineRows, language, locale]
     );
-    return { brands, categories, subcategories, brandLines, buyXGetYEnabled };
+    return { brands, categories, subcategories, brandLines, buyXGetYEnabled, loadFailed };
 }

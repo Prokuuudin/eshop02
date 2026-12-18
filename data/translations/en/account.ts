@@ -317,6 +317,7 @@ const enAccount: Record<string, string> = {
   'returns.comment': 'Comment (optional)',
   'returns.commentPlaceholder': 'Describe the issue in more detail...',
   'returns.refundPreview': 'Estimated refund amount',
+  'returns.refundPaidHint': 'No more than you actually paid is refunded: the discount and free items are recalculated for the goods you keep.',
   'returns.submitting': 'Submitting...',
   'returns.submit': 'Submit request',
   'account.bonus.balance': 'Bonus balance',

@@ -7,7 +7,9 @@ const current = {
   createdAt: new Date('2026-01-01'), resolvedAt: null,
 }
 const tx = {
-  returnRequest: { updateMany: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
+  $queryRaw: vi.fn(),
+  order: { findUnique: vi.fn() },
+  returnRequest: { updateMany: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn(), findMany: vi.fn(async () => [] as unknown[]) },
   product: { updateMany: vi.fn() },
 }
 
@@ -89,6 +91,45 @@ describe('PATCH /api/returns/:id stock restoration', () => {
     expect(response.status).toBe(409)
     expect(await response.json()).toEqual({ error: 'return_stock_restore_failed', productId: 'missing' })
     expect(appendServerAudit).not.toHaveBeenCalled()
+  })
+
+  describe('refund amount fixed by the decision', () => {
+    const order = { items: [{ id: 'p1', price: 10, quantity: 3 }], discount: 0, delivery: 0, total: 30, paymentStatus: 'paid' }
+    const decide = (status: string) => PATCH(new NextRequest('http://localhost/api/returns/r1', {
+      method: 'PATCH', body: JSON.stringify({ status }),
+    }), { params: Promise.resolve({ id: 'r1' }) })
+    beforeEach(() => {
+      vi.mocked(prisma.returnRequest.findUnique).mockResolvedValue({ ...current, status: 'pending' } as never)
+      tx.order.findUnique.mockResolvedValue(order)
+      tx.returnRequest.updateMany.mockResolvedValue({ count: 1 })
+      tx.product.updateMany.mockResolvedValue({ count: 1 })
+    })
+
+    it('is calculated again from the returns already decided', async () => {
+      tx.returnRequest.findMany.mockResolvedValueOnce([{ items: [{ productId: 'p1', quantity: 1 }], refundAmount: 25 }])
+      expect((await decide('approved')).status).toBe(200)
+      expect(tx.returnRequest.findMany).toHaveBeenCalledWith({
+        where: { orderId: 'o1', id: { not: 'r1' }, status: { in: ['approved', 'refunded', 'completed'] } }, select: { items: true, refundAmount: true },
+      })
+      expect(tx.returnRequest.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'approved', refundAmount: 5 } }))
+    })
+
+    it('refuses a rejected request whose units were returned meanwhile', async () => {
+      vi.mocked(prisma.returnRequest.findUnique).mockResolvedValue({ ...current, status: 'rejected' } as never)
+      tx.returnRequest.findMany.mockResolvedValueOnce([{ items: [{ productId: 'p1', quantity: 2 }], refundAmount: 20 }])
+      const response = await decide('approved')
+      expect(response.status).toBe(409)
+      expect(await response.json()).toEqual({ error: 'quantity_exceeds_order', productId: 'p1' })
+      expect(tx.returnRequest.updateMany).not.toHaveBeenCalled()
+      expect(tx.product.updateMany).not.toHaveBeenCalled()
+    })
+
+    it('does not touch the amount when an approved return becomes refunded', async () => {
+      vi.mocked(prisma.returnRequest.findUnique).mockResolvedValue({ ...current, status: 'approved' } as never)
+      tx.returnRequest.updateMany.mockResolvedValue({ count: 0 })
+      await decide('refunded')
+      expect(tx.order.findUnique).not.toHaveBeenCalled()
+    })
   })
 
   it('hides another customer return on reads', async () => {

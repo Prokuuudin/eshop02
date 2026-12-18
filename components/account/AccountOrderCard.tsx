@@ -8,6 +8,8 @@ import { formatDate, formatEuro } from '@/lib/utils'
 import { pointsToEuros } from '@/lib/bonus-program'
 import type { Order } from '@/lib/orders-store'
 import { SaveAsTemplateDialog } from '@/components/SaveAsTemplateDialog'
+import { GiftNote } from '@/components/GiftNote'
+import { giftUnitsOf } from '@/lib/gift-offer-text'
 
 type Props = {
   order: Order
@@ -94,8 +96,8 @@ export default function AccountOrderCard({
         </div>
         <div className="space-y-1.5">
         {order.items.map((item) => (
-          <div key={item.id} className="flex items-start justify-between gap-4 text-sm">
-            <p className="min-w-0 text-foreground">{item.title}</p>
+          <div key={item.lineKey || item.id} className="flex items-start justify-between gap-4 text-sm">
+            <div className="min-w-0 text-foreground">{item.title}<GiftNote gift={giftUnitsOf(item)} /></div>
             <span className="shrink-0 font-medium text-muted-foreground">× {item.quantity}</span>
           </div>
         ))}

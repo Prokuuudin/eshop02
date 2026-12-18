@@ -10,7 +10,7 @@ import { calcDeliveryFee } from '@/lib/delivery'
 import { getBonusProgramConfig } from '@/lib/bonus-config-server-store'
 import { toNum } from '@/lib/decimal'
 import productSubcategories from '@/data/product-subcategories.json'
-import { evaluatePromoCampaigns, type CampaignLineDiscount } from '@/lib/promo-campaigns'
+import { evaluatePromoCampaigns, type CampaignLineDiscount, type GiftLineRules } from '@/lib/promo-campaigns'
 import { getValidOldPrice } from '@/lib/product-campaign-price'
 import { isPurchasable, PURCHASABLE_PRODUCT_WHERE } from '@/lib/product-sellability'
 import { loadEffectiveBrandLines, selectionMatches } from '@/lib/brand-lines/brand-line-membership'
@@ -33,7 +33,7 @@ type BulkTier = { quantity: number; pricePerUnit: number }
 
 type CatalogPrice = { price: number; oldPrice: number | null; brand: string; category: string; bulkPricingTiers?: BulkTier[]; bonusRate: number }
 
-/** variantKey tells the variants of one product apart (cart lineKey); it never affects the price. */
+/** variantKey tells the variants of one product apart (see buildVariantKey); it never affects the price. */
 export type LineItemInput = { id: string; quantity: number; price?: number; variantKey?: string }
 export type ResolvedLineItem = {
   id: string
@@ -274,6 +274,8 @@ export type RecomputedPricing = {
   campaignName?: string
   /** Per-line split of `discount` when it comes from second-item or buy_x_get_y campaigns; indexes match `items`. */
   lineDiscounts?: CampaignLineDiscount[]
+  /** Rules of the applied buy_x_get_y campaigns per participating line; stored with the order. */
+  giftRules?: GiftLineRules[]
 }
 
 /** Recompute an order's money fields authoritatively from the catalog. */
@@ -340,5 +342,6 @@ export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb
     campaignApplied: campaign.freeShipping || (!usePromo && campaign.discount > 0),
     campaignName: campaign.campaignName,
     ...(!usePromo && campaign.lineDiscounts?.length ? { lineDiscounts: campaign.lineDiscounts } : {}),
+    ...(!usePromo && campaign.giftRules?.length ? { giftRules: campaign.giftRules } : {}),
   }
 }

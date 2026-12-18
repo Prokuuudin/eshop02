@@ -10,7 +10,7 @@ import { pointsToEuros } from '@/lib/bonus-program';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
-import { PAYMENT_COLORS, STATUS_COLORS, STATUS_SURFACES, availableOrderStatuses } from './order-config';
+import { PAYMENT_COLORS, STATUS_COLORS, STATUS_SURFACES, availableOrderStatuses, paymentStatusLabels } from './order-config';
 
 import type { useAdminOrdersPage } from './useAdminOrdersPage';
 import { OrderEditForm } from './OrderEditForm';
@@ -36,11 +36,7 @@ export function OrderListItem({ order, state }: { order: Order; state: OrdersSta
         shipped: l('Отправлен', 'Shipped', 'Nosūtīts'), delivered: l('Доставлен', 'Delivered', 'Piegādāts'),
         cancelled: l('Отменён', 'Cancelled', 'Atcelts'),
     };
-    const PAYMENT_LABELS: Record<string, string> = {
-        unpaid: l('Не оплачен', 'Unpaid', 'Nav apmaksāts'), pending: l('Ожидает оплаты', 'Awaiting payment', 'Gaida apmaksu'),
-        paid: l('Оплачен', 'Paid', 'Apmaksāts'), refunded: l('Возвращён', 'Refunded', 'Atmaksāts'),
-        failed: l('Ошибка оплаты', 'Payment failed', 'Maksājuma kļūda'),
-    };
+    const PAYMENT_LABELS = paymentStatusLabels(l);
     const DELIVERY_LABELS = Object.fromEntries(acceptedDeliveryMethodIds.map(id => [id, t(DELIVERY_METHOD_LABEL_KEYS[id])]));
     const PAYMENT_METHOD_LABELS: Record<string, string> = {
         bank: l('Банковский перевод', 'Bank transfer', 'Bankas pārskaitījums'),

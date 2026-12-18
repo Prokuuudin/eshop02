@@ -21,6 +21,9 @@ import {
     ClipboardList,
 } from 'lucide-react';
 import { type User } from '@/lib/auth';
+import { formatEuro } from '@/lib/utils';
+import { PENDING_CARD_REQUESTS_URL } from '@/lib/admin/card-requests';
+import type { DashboardSummary, OrderMetrics } from '@/lib/admin/dashboard-metrics';
 import UnansweredCustomerRequests from '@/components/admin/UnansweredCustomerRequests';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 
@@ -163,10 +166,6 @@ const NAV_SECTIONS: NavSection[] = [
     },
 ];
 
-function formatMoney(v: number, locale: string) {
-    return v.toLocaleString(locale, { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
-}
-
 function KpiCard({
     icon: Icon,
     label,
@@ -225,56 +224,26 @@ export default function AdminAccountDashboard({ user }: { user: User }): React.R
         'Резервные копии': l('Резервные копии', 'Backups', 'Rezerves kopijas'), 'Помощь': l('Помощь', 'Help', 'Palīdzība'),
         'База знаний': l('База знаний', 'Knowledge base', 'Zināšanu bāze'), 'Онбординг': l('Онбординг', 'Onboarding', 'Ievadapmācība'),
     };
-    const [statsTimestamp] = useState(Date.now);
-    const [lowStockCount, setLowStockCount] = useState<number | null>(null);
-    const [totalCustomers, setTotalCustomers] = useState<number>(0);
-    const [newCustomers7d, setNewCustomers7d] = useState<number>(0);
+    // null = not loaded: a figure that could not be read is never shown as zero.
+    const [summary, setSummary] = useState<DashboardSummary | null>(null);
+    const [orderStats, setOrderStats] = useState<OrderMetrics | null>(null);
     const [pendingRequestCount, setPendingRequestCount] = useState<number>(0);
-    const [orderStats, setOrderStats] = useState({ ordersToday: 0, revenue7d: 0, totalOrders: 0 });
 
     useEffect(() => {
         // Заявки на карту — из Neon: клиенты подают их со своих браузеров,
         // в localStorage админа их нет
-        fetch('/api/admin/access-requests?status=pending')
-            .then((r) => r.json())
-            .then((json: { total?: number }) => setPendingRequestCount(json.total ?? 0))
+        const load = <T,>(url: string): Promise<T> =>
+            fetch(url, { cache: 'no-store' }).then((r) => (r.ok ? (r.json() as Promise<T>) : Promise.reject(new Error(`HTTP ${r.status}`))));
+        load<{ total?: number }>(PENDING_CARD_REQUESTS_URL)
+            .then((json) => setPendingRequestCount(json.total ?? 0))
             .catch(() => reportAdminPartial(l('Счётчик заявок недоступен.', 'Application count is unavailable.', 'Pieteikumu skaits nav pieejams.'), 'Dashboard'));
-        fetch('/api/admin/products')
-            .then((r) => r.json())
-            .then((products: { stock: number }[]) => {
-                if (Array.isArray(products)) {
-                    setLowStockCount(products.filter((p) => p.stock <= 5).length);
-                }
-            })
-            .catch(() => reportAdminPartial(l('Счётчик низких остатков недоступен.', 'Low-stock count is unavailable.', 'Zemu krājumu skaits nav pieejams.'), 'Dashboard'));
-        const sevenDaysAgo = new Date(statsTimestamp - 7 * 86400000).toISOString();
-        Promise.all([
-            fetch('/api/admin/users?role=customer&take=1', { cache: 'no-store' }),
-            fetch(`/api/admin/users?role=customer&take=1&createdSince=${encodeURIComponent(sevenDaysAgo)}`, { cache: 'no-store' }),
-        ])
-            .then(async ([all, recent]) => {
-                if (!all.ok || !recent.ok) return;
-                const [allData, recentData] = await Promise.all([all.json(), recent.json()]) as [{ total?: number }, { total?: number }];
-                setTotalCustomers(allData.total ?? 0);
-                setNewCustomers7d(recentData.total ?? 0);
-            })
-            .catch(() => reportAdminPartial(l('Статистика клиентов недоступна.', 'Customer statistics are unavailable.', 'Klientu statistika nav pieejama.'), 'Dashboard'));
-        // Order KPIs are computed server-side instead of scanning the entire
-        // admin order table in the browser (see /api/admin/orders/stats).
-        fetch('/api/admin/orders/stats', { cache: 'no-store' })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((json: { todayOrderCount?: number; last7DaysRevenue?: number; totalOrderCount?: number } | null) => {
-                if (!json) return;
-                setOrderStats({
-                    ordersToday: json.todayOrderCount ?? 0,
-                    revenue7d: json.last7DaysRevenue ?? 0,
-                    totalOrders: json.totalOrderCount ?? 0,
-                });
-            })
+        load<DashboardSummary>('/api/admin/dashboard/summary')
+            .then(setSummary)
+            .catch(() => reportAdminPartial(l('Статистика клиентов и остатков недоступна.', 'Customer and stock statistics are unavailable.', 'Klientu un krājumu statistika nav pieejama.'), 'Dashboard'));
+        load<OrderMetrics>('/api/admin/orders/stats')
+            .then(setOrderStats)
             .catch(() => reportAdminPartial(l('Статистика заказов недоступна.', 'Order statistics are unavailable.', 'Pasūtījumu statistika nav pieejama.'), 'Dashboard'));
-    }, [l, statsTimestamp]);
-
-    const stats = orderStats;
+    }, [l]);
 
     const now = new Date();
     const hour = now.getHours();
@@ -362,37 +331,56 @@ export default function AdminAccountDashboard({ user }: { user: User }): React.R
                     <KpiCard
                         icon={ClipboardList}
                         label={l('Заказов сегодня', 'Orders today', 'Pasūtījumi šodien')}
-                        value={String(stats.ordersToday)}
-                        sub={l(`Всего: ${stats.totalOrders}`, `Total: ${stats.totalOrders}`, `Kopā: ${stats.totalOrders}`)}
+                        value={orderStats ? String(orderStats.todayOrderCount) : '…'}
+                        sub={l('Без отменённых', 'Cancelled excluded', 'Bez atceltajiem')}
                         href="/admin/orders"
                         tone="emerald"
                     />
                     <KpiCard
                         icon={TrendingUp}
-                        label={l('Выручка за 7 дней', 'Revenue for 7 days', 'Ieņēmumi par 7 dienām')}
-                        value={formatMoney(stats.revenue7d, locale)}
+                        label={l('Оплаченная выручка за 7 дней', 'Paid revenue for 7 days', 'Apmaksātie ieņēmumi par 7 dienām')}
+                        value={orderStats ? formatEuro(orderStats.last7DaysRevenue, locale) : '…'}
+                        sub={l(
+                            'Включая сегодня, по дате заказа, с НДС и доставкой. Суммы частичных возвратов не вычтены',
+                            'Today included, by order date, incl. VAT and delivery. Partial return amounts not deducted',
+                            'Ieskaitot šodienu, pēc pasūtījuma datuma, ar PVN un piegādi. Daļējas atgriešanas summas nav atskaitītas'
+                        )}
                         href="/admin/sales/analytics"
                         tone="blue"
                     />
                     <KpiCard
                         icon={AlertTriangle}
-                        label={l('Мало на складе (≤5)', 'Low stock (≤5)', 'Mazs atlikums (≤5)')}
-                        value={lowStockCount === null ? '...' : String(lowStockCount)}
-                        sub={l('Требуют внимания', 'Needs attention', 'Jāpievērš uzmanība')}
+                        label={l('Активные товары: нет в наличии / 1–5 шт.', 'Active products: out of stock / 1–5 units', 'Aktīvās preces: nav noliktavā / 1–5 gab.')}
+                        value={summary ? `${summary.stock.outOfStock} / ${summary.stock.lowStock}` : '…'}
+                        sub={summary && summary.stock.unconfirmedLow > 0
+                            ? l(
+                                `Не учтены без связи с GrinS: ${summary.stock.unconfirmedLow} (условный остаток)`,
+                                `Not counted, no GrinS link: ${summary.stock.unconfirmedLow} (conditional stock)`,
+                                `Nav ieskaitītas bez GrinS saites: ${summary.stock.unconfirmedLow} (nosacīts atlikums)`
+                            )
+                            : undefined}
                         href="/admin/stock-alerts"
                         tone="amber"
                     />
                     <KpiCard
                         icon={Package}
-                        label={l('Всего заказов', 'Total orders', 'Pasūtījumi kopā')}
-                        value={String(stats.totalOrders)}
+                        label={l('Заказы без отменённых', 'Orders, cancelled excluded', 'Pasūtījumi bez atceltajiem')}
+                        value={orderStats ? String(orderStats.orderCount) : '…'}
+                        sub={l('За всё время, интернет-магазин', 'All time, online shop', 'Visā laikā, interneta veikals')}
                         href="/admin/orders"
                         tone="violet"
                     />
                     <KpiCard
                         icon={Users}
-                        label={l('Новые клиенты за 7 дней / Всего', 'New customers in 7 days / Total', 'Jaunie klienti 7 dienās / Kopā')}
-                        value={`${newCustomers7d} / ${totalCustomers}`}
+                        label={l('Активированные клиенты: новые за 7 дней / всего', 'Activated customers: new in 7 days / total', 'Aktivizētie klienti: jauni 7 dienās / kopā')}
+                        value={summary ? `${summary.customers.newLast7Days} / ${summary.customers.activated}` : '…'}
+                        sub={summary && summary.customers.activationDateUnknown > 0
+                            ? l(
+                                `Дата первой активации неизвестна: ${summary.customers.activationDateUnknown}`,
+                                `First activation date unknown: ${summary.customers.activationDateUnknown}`,
+                                `Pirmās aktivizācijas datums nav zināms: ${summary.customers.activationDateUnknown}`
+                            )
+                            : undefined}
                         href="/admin/client-barcodes"
                         tone="pink"
                     />

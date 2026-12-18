@@ -18,6 +18,8 @@ export function getRevenueChartGeometry(data: RevenuePoint[]): RevenueChartGeome
 
 export default function RevenueBarChart({ data, locale }: { data: RevenuePoint[]; locale: string }): React.ReactElement {
   const { max, height, barWidth, gap, width } = getRevenueChartGeometry(data)
+  // Bars of a long period are narrower than their labels: name every n-th day, counted from the last one.
+  const labelStep = data.length > 31 ? Math.ceil(data.length / 15) : 1
 
   return (
     <div className="overflow-x-auto">
@@ -34,23 +36,25 @@ export default function RevenueBarChart({ data, locale }: { data: RevenuePoint[]
           )
         })}
         {data.map((point, index) => {
-          const barHeight = Math.max(2, (point.value / max) * (height - 16))
+          const barHeight = point.value > 0 ? Math.max(2, (point.value / max) * (height - 16)) : 0
           const x = 32 + index * (barWidth + gap)
           const y = height - barHeight + 8
           return (
             <g key={`${point.label}-${index}`}>
               <title>€{point.value.toLocaleString(locale, { minimumFractionDigits: 2 })}</title>
               <rect x={x} y={y} width={barWidth} height={barHeight} rx={3} fill="#6366f1" opacity={0.85} />
-              <text
-                x={x + barWidth / 2}
-                y={height + 24}
-                textAnchor="middle"
-                fontSize={9}
-                fill="#6b7280"
-                transform={data.length > 10 ? `rotate(-35,${x + barWidth / 2},${height + 24})` : undefined}
-              >
-                {point.label}
-              </text>
+              {(data.length - 1 - index) % labelStep === 0 && (
+                <text
+                  x={x + barWidth / 2}
+                  y={height + 24}
+                  textAnchor="middle"
+                  fontSize={9}
+                  fill="#6b7280"
+                  transform={data.length > 10 ? `rotate(-35,${x + barWidth / 2},${height + 24})` : undefined}
+                >
+                  {point.label}
+                </text>
+              )}
             </g>
           )
         })}

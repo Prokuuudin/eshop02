@@ -121,7 +121,8 @@ suite('admin order list without imported nopCommerce history (isolated Postgres)
   it('counts only new-shop orders in the dashboard and sales figures', async () => {
     const after = await figures()
     expect(after.statsTotal - before.statsTotal).toBe(3)
-    expect(after.statsRevenue - before.statsRevenue).toBeCloseTo(24.95 + 10 + 5, 2)
+    // Revenue is paid orders only: the new orders are unpaid, the imported ones are paid but not new-shop.
+    expect(after.statsRevenue - before.statsRevenue).toBeCloseTo(0, 2)
     expect(after.sales30 - before.sales30).toBe(3)
     expect(after.salesAll - before.salesAll).toBe(3)
     expect(after.breakdownAll - before.breakdownAll).toBe(3)

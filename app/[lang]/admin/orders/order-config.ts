@@ -33,6 +33,11 @@ export const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   cancelled: ['pending'],
 }
 
+/** Status filter a link to the order list asks for (?status=pending); anything else means all orders. */
+export function parseStatusFilter(value: string | null): OrderStatus | 'all' {
+  return STATUS_LIST.find((status) => status === value) ?? 'all'
+}
+
 export function availableOrderStatuses(current: OrderStatus): OrderStatus[] {
   return [current, ...ALLOWED_STATUS_TRANSITIONS[current]]
 }
@@ -60,6 +65,16 @@ export const PAYMENT_COLORS: Record<string, string> = {
   paid: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-200',
   refunded: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-200',
   failed: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-200',
+}
+
+export function paymentStatusLabels(l: (ru: string, en: string, lv: string) => string): Record<string, string> {
+  return {
+    unpaid: l('Не оплачен', 'Unpaid', 'Nav apmaksāts'),
+    pending: l('Ожидает оплаты', 'Awaiting payment', 'Gaida apmaksu'),
+    paid: l('Оплачен', 'Paid', 'Apmaksāts'),
+    refunded: l('Возвращён', 'Refunded', 'Atmaksāts'),
+    failed: l('Ошибка оплаты', 'Payment failed', 'Maksājuma kļūda'),
+  }
 }
 
 export const EDIT_DELIVERY_COSTS: Record<string, number> = { courier: 10, pickup: 0, post: 4, venipak: 3 }

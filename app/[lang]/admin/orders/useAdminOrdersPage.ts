@@ -7,7 +7,7 @@ import { useAdminStore, type OrderStatus } from '@/lib/admin-store';
 import { acceptedDeliveryMethodIds, DELIVERY_METHOD_LABEL_KEYS } from '@/lib/delivery';
 import { useTranslation } from '@/lib/use-translation';
 import { reportAdminError } from '@/lib/admin-ui-errors';
-import { ALLOWED_STATUS_TRANSITIONS, ORDERS_PAGE_SIZE, STATUS_LIST, type CatalogProduct, type EditItem, type SortDir, type SortField } from './order-config';
+import { ALLOWED_STATUS_TRANSITIONS, ORDERS_PAGE_SIZE, STATUS_LIST, parseStatusFilter, paymentStatusLabels, type CatalogProduct, type EditItem, type SortDir, type SortField } from './order-config';
 import { buildOrdersQuery, toOrder, type OrdersPageResponse } from './orders-query';
 import { useOrdersCsvExport } from './useOrdersCsvExport';
 import { addProductToEditItems, orderToEditItems, updateEditItemQuantity } from './order-edit-model';
@@ -225,13 +225,7 @@ function useAdminOrdersPageState() {
         delivered: l('Доставлен', 'Delivered', 'Piegādāts'),
         cancelled: l('Отменён', 'Cancelled', 'Atcelts'),
     };
-    const PAYMENT_LABELS: Record<string, string> = {
-        unpaid: l('Не оплачен', 'Unpaid', 'Nav apmaksāts'),
-        pending: l('Ожидает оплаты', 'Awaiting payment', 'Gaida apmaksu'),
-        paid: l('Оплачен', 'Paid', 'Apmaksāts'),
-        refunded: l('Возвращён', 'Refunded', 'Atmaksāts'),
-        failed: l('Ошибка оплаты', 'Payment failed', 'Maksājuma kļūda'),
-    };
+    const PAYMENT_LABELS = paymentStatusLabels(l);
     const DELIVERY_LABELS = Object.fromEntries(acceptedDeliveryMethodIds.map(id => [id, t(DELIVERY_METHOD_LABEL_KEYS[id])]));
 
     const searchParams = useSearchParams();
@@ -250,7 +244,7 @@ function useAdminOrdersPageState() {
         return () => clearTimeout(t);
     }, [search]);
 
-    const [statusFilter, setStatusFilter] = useState<OrderStatus | 'all'>('all');
+    const [statusFilter, setStatusFilter] = useState<OrderStatus | 'all'>(() => parseStatusFilter(searchParams.get('status')));
     const [paymentFilter, setPaymentFilter] = useState('all');
     const [deliveryFilter, setDeliveryFilter] = useState('all');
     const [sortField, setSortField] = useState<SortField>('date');

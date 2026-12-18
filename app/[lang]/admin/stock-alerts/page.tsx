@@ -9,10 +9,8 @@ import Link from '@/components/LocalizedLink';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import StickyTableHead from '@/components/admin/StickyTableHead';
 import { Info } from 'lucide-react';
-import {
-    fetchStockAlerts,
-    type StockAlertRow,
-} from './stockAlertsData';
+import type { StockGroup } from '@/lib/admin/dashboard-metrics';
+import { fetchStockAlerts, type StockAlertsResponse } from './stockAlertsData';
 
 const STORAGE_KEY = 'admin-stock-threshold';
 const DEFAULT_THRESHOLD = 5;
@@ -20,7 +18,7 @@ const PAGE_SIZE = 50;
 
 function StockBadge({ stock, threshold }: { stock: number; threshold: number }) {
     const { l } = useAdminLocale();
-    if (stock === 0) {
+    if (stock <= 0) {
         return (
             <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700 dark:bg-red-900/40 dark:text-red-300">
                 {l('Нет в наличии', 'Out of stock', 'Nav noliktavā')}
@@ -57,12 +55,13 @@ function SyncBadge({ synced }: { synced: boolean }) {
 
 export default function StockAlertsPage(): React.ReactElement {
     const { l, locale } = useAdminLocale();
-    const [products, setProducts] = useState<StockAlertRow[]>([]);
+    // null until the first answer and after a failure: unknown counts are never shown as zeros.
+    const [data, setData] = useState<StockAlertsResponse | null>(null);
     const [loading, setLoading] = useState(true);
     const [threshold, setThreshold] = useState(DEFAULT_THRESHOLD);
     const [thresholdInput, setThresholdInput] = useState(String(DEFAULT_THRESHOLD));
     const [search, setSearch] = useState('');
-    const [filter, setFilter] = useState<'all' | 'low' | 'out'>('low');
+    const [filter, setFilter] = useState<StockGroup>('low');
     const [hideUnconfirmed, setHideUnconfirmed] = useState(false);
     const [showCaveat, setShowCaveat] = useState(true);
     const [alertEmail, setAlertEmail] = useState('');
@@ -70,12 +69,13 @@ export default function StockAlertsPage(): React.ReactElement {
     const [alertResult, setAlertResult] = useState<{ ok: boolean; sent?: number } | null>(null);
     const [lastSent, setLastSent] = useState<string | null>(null);
     const [page, setPage] = useState(1);
-    const [total, setTotal] = useState(0);
-    const [totalPages, setTotalPages] = useState(1);
-    const [productCount, setProductCount] = useState(0);
-    const [outCount, setOutCount] = useState(0);
-    const [lowCount, setLowCount] = useState(0);
-    const [unconfirmedCount, setUnconfirmedCount] = useState(0);
+    const { products = [], total = 0, totalPages = 1, unconfirmedCount = 0 } = data ?? {};
+    const unknown = loading ? '…' : '—';
+    const outCount = data?.outCount ?? unknown;
+    const lowCount = data?.lowCount ?? unknown;
+    const unlinkedLowCount = data?.unlinkedLowCount ?? unknown;
+    const productCount = data?.productCount ?? unknown;
+    const reportCount = data ? data.outCount + data.lowCount + data.unlinkedLowCount : unknown;
 
     useEffect(() => {
         queueMicrotask(() => {
@@ -102,17 +102,9 @@ export default function StockAlertsPage(): React.ReactElement {
                 page, limit: PAGE_SIZE, threshold, search, filter, hideUnconfirmed,
                 signal: controller.signal,
             })
-                .then((data) => {
-                    setProducts(data.products);
-                    setTotal(data.total);
-                    setTotalPages(data.totalPages);
-                    setProductCount(data.productCount);
-                    setOutCount(data.outCount);
-                    setLowCount(data.lowCount);
-                    setUnconfirmedCount(data.unconfirmedCount);
-                })
+                .then(setData)
                 .catch((error: unknown) => {
-                    if (!(error instanceof DOMException && error.name === 'AbortError')) setProducts([]);
+                    if (!(error instanceof DOMException && error.name === 'AbortError')) setData(null);
                 })
                 .finally(() => {
                     if (!controller.signal.aborted) setLoading(false);
@@ -168,7 +160,11 @@ export default function StockAlertsPage(): React.ReactElement {
                             {l('Алерты низкого остатка', 'Low-stock alerts', 'Zema atlikuma brīdinājumi')}
                         </h1>
                         <p className="mt-1 text-sm text-muted-foreground">
-                            {l('Товары с критически низким или нулевым остатком', 'Products with critically low or zero stock', 'Produkti ar kritiski zemu vai nulles atlikumu')}
+                            {l(
+                                'Активные товары со связью с GrinS: нулевой и низкий остаток. У товаров с оттенками учитываются оттенки. На дашборде низкий остаток — 1–5 шт.',
+                                'Active products linked to GrinS: zero and low stock. Products with shades are counted by shade. The dashboard counts 1–5 units as low stock',
+                                'Aktīvās preces ar GrinS saiti: nulles un zems atlikums. Precēm ar toņiem tiek skaitīti toņi. Informācijas panelī zems atlikums ir 1–5 gab.',
+                            )}
                         </p>
                     </div>
                     <div className="flex items-center gap-2 rounded-xl border border-border bg-card p-3">
@@ -222,15 +218,15 @@ export default function StockAlertsPage(): React.ReactElement {
                             disabled={alertSending || !alertEmail || loading}
                             className="rounded-md bg-amber-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-40 whitespace-nowrap"
                         >
-                            {alertSending ? l('Отправка...', 'Sending...', 'Nosūtīšana...') : `${l('Отправить отчёт', 'Send report', 'Nosūtīt pārskatu')} (${outCount + lowCount} ${l('позиций', 'items', 'pozīcijas')})`}
+                            {alertSending ? l('Отправка...', 'Sending...', 'Nosūtīšana...') : `${l('Отправить отчёт', 'Send report', 'Nosūtīt pārskatu')} (${reportCount} ${l('позиций', 'items', 'pozīcijas')})`}
                         </button>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                        {l('Письмо содержит все товары с нулевым остатком и остатком ≤', 'The email includes all products with zero stock or stock ≤', 'E-pastā ir visi produkti ar nulles atlikumu vai atlikumu ≤')} {threshold} {l('шт.', 'units.', 'vienībām.')}
+                        {l('Письмо содержит активные товары с нулевым остатком и остатком ≤', 'The email includes active products with zero stock or stock ≤', 'E-pastā ir aktīvās preces ar nulles atlikumu vai atlikumu ≤')} {threshold} {l('шт. Товары без связи с GrinS — отдельным списком.', 'units. Products without a GrinS link are listed separately.', 'gab. Preces bez GrinS saites ir atsevišķā sarakstā.')}
                     </p>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     <div className="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-900/40 dark:bg-red-900/20">
                         <p className="text-xs text-red-600 dark:text-red-400">{l('Нет в наличии', 'Out of stock', 'Nav noliktavā')}</p>
                         <p className="mt-1 text-3xl font-bold text-red-700 dark:text-red-300">{outCount}</p>
@@ -240,7 +236,12 @@ export default function StockAlertsPage(): React.ReactElement {
                         <p className="mt-1 text-3xl font-bold text-amber-700 dark:text-amber-300">{lowCount}</p>
                     </div>
                     <div className="rounded-xl border border-border bg-card p-4">
-                        <p className="text-xs text-muted-foreground">{l('Всего товаров', 'Total products', 'Produkti kopā')}</p>
+                        <p className="text-xs text-muted-foreground">{l('Без связи с GrinS', 'No GrinS link', 'Bez GrinS saites')} (≤ {threshold})</p>
+                        <p className="mt-1 text-3xl font-bold text-foreground">{unlinkedLowCount}</p>
+                        <p className="text-xs text-muted-foreground">{l('Условный остаток, не входит в «Нет» и «Мало»', 'Conditional stock, not in “Out” or “Low”', 'Nosacīts atlikums, nav iekļauts “Nav” un “Maz”')}</p>
+                    </div>
+                    <div className="rounded-xl border border-border bg-card p-4">
+                        <p className="text-xs text-muted-foreground">{l('Активных товаров', 'Active products', 'Aktīvās preces')}</p>
                         <p className="mt-1 text-3xl font-bold text-foreground">{productCount}</p>
                     </div>
                 </div>
@@ -249,7 +250,7 @@ export default function StockAlertsPage(): React.ReactElement {
                     <div className="flex items-start justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800 dark:border-blue-900/40 dark:bg-blue-900/20 dark:text-blue-300">
                         <Info aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
                         <p className="flex-1">
-                            {l(`${unconfirmedCount} из ${productCount} товаров ещё не синхронизированы с ERP — их остаток может быть техническим значением-заглушкой, унаследованным из старого импорта (чаще всего «10000»), а не актуальным складским остатком. Такие строки помечены бейджем «Не подтверждено ERP»; включите переключатель ниже, чтобы скрыть их из таблицы.`, `${unconfirmedCount} of ${productCount} products have not yet been synchronized with ERP. Their stock may be a legacy placeholder value (often “10000”) rather than current inventory. These rows are marked “Not confirmed by ERP”; enable the switch below to hide them.`, `${unconfirmedCount} no ${productCount} produktiem vēl nav sinhronizēti ar ERP. To atlikums var būt mantota tehniska viettura vērtība (bieži “10000”), nevis pašreizējais noliktavas atlikums. Šīs rindas ir atzīmētas ar “ERP nav apstiprinājis”; ieslēdziet zemāk esošo slēdzi, lai tās paslēptu.`)}
+                            {l(`${unconfirmedCount} из ${productCount} активных товаров не связаны с GrinS — их остаток может быть техническим значением-заглушкой, унаследованным из старого импорта (чаще всего «10000»), а не актуальным складским остатком. Такие строки помечены бейджем «Не подтверждено ERP»; они вынесены в отдельный список «Без GrinS», а в списке «Все» их можно скрыть.`, `${unconfirmedCount} of ${productCount} active products are not linked to GrinS. Their stock may be a legacy placeholder value (often “10000”) rather than current inventory. These rows are marked “Not confirmed by ERP”; they have their own “No GrinS” list and can be hidden from the “All” list.`, `${unconfirmedCount} no ${productCount} aktīvajām precēm nav saistītas ar GrinS. To atlikums var būt mantota tehniska viettura vērtība (bieži “10000”), nevis pašreizējais noliktavas atlikums. Šīs rindas ir atzīmētas ar “ERP nav apstiprinājis”; tās ir atsevišķā sarakstā “Bez GrinS”, un sarakstā “Visi” tās var paslēpt.`)}
                         </p>
                         <button
                             type="button"
@@ -275,6 +276,7 @@ export default function StockAlertsPage(): React.ReactElement {
                             [
                                 { value: 'low', label: `${l('Мало', 'Low', 'Maz')} (${lowCount})` },
                                 { value: 'out', label: `${l('Нет', 'Out', 'Nav')} (${outCount})` },
+                                { value: 'unlinked', label: `${l('Без GrinS', 'No GrinS', 'Bez GrinS')} (${unlinkedLowCount})` },
                                 { value: 'all', label: l('Все', 'All', 'Visi') },
                             ] as const
                         ).map((opt) => (
@@ -292,11 +294,13 @@ export default function StockAlertsPage(): React.ReactElement {
                             </button>
                         ))}
                     </div>
-                    <Checkbox
-                        checked={hideUnconfirmed}
-                        onCheckedChange={(checked) => { setHideUnconfirmed(checked); setPage(1); }}
-                        label={`${l('Скрыть неподтверждённые ERP', 'Hide ERP-unconfirmed products', 'Slēpt ERP neapstiprinātos produktus')}${unconfirmedCount ? ` (${unconfirmedCount})` : ''}`}
-                    />
+                    {filter === 'all' && (
+                        <Checkbox
+                            checked={hideUnconfirmed}
+                            onCheckedChange={(checked) => { setHideUnconfirmed(checked); setPage(1); }}
+                            label={`${l('Скрыть неподтверждённые ERP', 'Hide ERP-unconfirmed products', 'Slēpt ERP neapstiprinātos produktus')}${unconfirmedCount ? ` (${unconfirmedCount})` : ''}`}
+                        />
+                    )}
                 </div>
 
                 <div className="overflow-x-auto rounded-xl border border-border bg-card lg:overflow-visible">
@@ -304,12 +308,18 @@ export default function StockAlertsPage(): React.ReactElement {
                         <div className="py-16 text-center text-sm text-muted-foreground">{l('Загрузка...', 'Loading...', 'Ielāde...')}</div>
                     ) : products.length === 0 ? (
                         <div className="py-16 text-center text-sm text-muted-foreground">
-                            {hideUnconfirmed && unconfirmedCount > 0
+                            {!data
+                                ? l('Не удалось загрузить данные', 'Failed to load data', 'Neizdevās ielādēt datus')
+                                : search.trim()
+                                ? l('Ничего не найдено', 'Nothing found', 'Nekas nav atrasts')
+                                : filter === 'all' && hideUnconfirmed && unconfirmedCount > 0
                                 ? l('Нет подтверждённых ERP товаров, подходящих под фильтр', 'No ERP-confirmed products match the filter', 'Filtram neatbilst neviens ERP apstiprināts produkts')
                                 : filter === 'low'
                                   ? l('Нет товаров с низким остатком', 'No low-stock products', 'Nav produktu ar zemu atlikumu')
                                   : filter === 'out'
                                     ? l('Нет товаров с нулевым остатком', 'No out-of-stock products', 'Nav produktu ar nulles atlikumu')
+                                    : filter === 'unlinked'
+                                    ? l('Нет товаров без связи с GrinS с таким остатком', 'No products without a GrinS link at this stock level', 'Nav preču bez GrinS saites ar šādu atlikumu')
                                     : l('Ничего не найдено', 'Nothing found', 'Nekas nav atrasts')}
                         </div>
                     ) : (
@@ -344,7 +354,7 @@ export default function StockAlertsPage(): React.ReactElement {
                                     <tr
                                         key={p.id}
                                         className={`transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50 ${
-                                            p.stock === 0
+                                            p.stock <= 0
                                                 ? 'bg-red-50/30 dark:bg-red-900/10'
                                                 : p.stock <= threshold
                                                   ? 'bg-amber-50/30 dark:bg-amber-900/10'

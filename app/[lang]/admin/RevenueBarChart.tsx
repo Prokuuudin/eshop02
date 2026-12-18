@@ -16,10 +16,19 @@ export function getRevenueChartGeometry(data: RevenuePoint[]): RevenueChartGeome
   return { max, height, barWidth, gap, width }
 }
 
-export default function RevenueBarChart({ data, locale }: { data: RevenuePoint[]; locale: string }): React.ReactElement {
+type RevenueBarChartProps = { data: RevenuePoint[]; locale: string; unit?: 'euro' | 'count'; color?: string }
+
+export default function RevenueBarChart({ data, locale, unit = 'euro', color = '#6366f1' }: RevenueBarChartProps): React.ReactElement {
   const { max, height, barWidth, gap, width } = getRevenueChartGeometry(data)
   // Bars of a long period are narrower than their labels: name every n-th day, counted from the last one.
   const labelStep = data.length > 31 ? Math.ceil(data.length / 15) : 1
+
+  const axisLabel = (value: number): string => {
+    if (unit === 'euro') return value === 0 ? '0' : `€${Math.round(value).toLocaleString(locale)}`
+    return Number.isInteger(value) ? value.toLocaleString(locale) : ''
+  }
+  const pointLabel = (value: number): string =>
+    unit === 'euro' ? `€${value.toLocaleString(locale, { minimumFractionDigits: 2 })}` : value.toLocaleString(locale)
 
   return (
     <div className="overflow-x-auto">
@@ -30,7 +39,7 @@ export default function RevenueBarChart({ data, locale }: { data: RevenuePoint[]
             <g key={fraction}>
               <line x1={32} x2={width - 8} y1={y} y2={y} stroke="#e5e7eb" strokeWidth={1} />
               <text x={28} y={y + 4} textAnchor="end" fontSize={9} fill="#9ca3af">
-                {fraction === 0 ? '0' : `€${Math.round(max * fraction).toLocaleString(locale)}`}
+                {axisLabel(max * fraction)}
               </text>
             </g>
           )
@@ -41,8 +50,8 @@ export default function RevenueBarChart({ data, locale }: { data: RevenuePoint[]
           const y = height - barHeight + 8
           return (
             <g key={`${point.label}-${index}`}>
-              <title>€{point.value.toLocaleString(locale, { minimumFractionDigits: 2 })}</title>
-              <rect x={x} y={y} width={barWidth} height={barHeight} rx={3} fill="#6366f1" opacity={0.85} />
+              <title>{pointLabel(point.value)}</title>
+              <rect x={x} y={y} width={barWidth} height={barHeight} rx={3} fill={color} opacity={0.85} />
               {(data.length - 1 - index) % labelStep === 0 && (
                 <text
                   x={x + barWidth / 2}

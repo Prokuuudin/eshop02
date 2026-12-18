@@ -11,7 +11,7 @@ const h = vi.hoisted(() => ({
   appendServerAudit: vi.fn(),
   requireAdmin: vi.fn(),
   sendEmail: vi.fn(),
-  productFindMany: vi.fn(),
+  getStockReport: vi.fn(),
 }))
 
 vi.mock('server-only', () => ({}))
@@ -19,9 +19,9 @@ vi.mock('@/lib/observability', () => ({ logApiError: vi.fn() }))
 vi.mock('@/lib/server-auth', () => ({ requireAdmin: h.requireAdmin }))
 vi.mock('@/lib/server-audit', () => ({ appendServerAudit: h.appendServerAudit }))
 vi.mock('@/lib/mailer', () => ({ sendEmail: h.sendEmail }))
+vi.mock('@/lib/admin/dashboard-metrics', () => ({ getStockReport: h.getStockReport, LOW_STOCK_MAX: 5 }))
 vi.mock('@/lib/prisma', () => ({
   prisma: {
-    product: { findMany: h.productFindMany },
     $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
       const previous = h.queue
       let release = (): void => undefined
@@ -51,8 +51,8 @@ import { POST } from './route'
 
 const ADMIN = { id: 'admin-1', email: 'Admin@Test.com', platformRole: 'admin' }
 const PRODUCTS = [
-  { id: 'p1', title: 'Secret Shampoo', brand: 'BrandX', sku: 'SKU-001', category: 'hair', stock: 0, price: 12.5 },
-  { id: 'p2', title: 'Rare Mask', brand: 'BrandY', sku: null, category: 'face', stock: 3, price: 20 },
+  { id: 'p1', title: 'Secret Shampoo', brand: 'BrandX', sku: 'SKU-001', category: 'hair', stock: 0, price: 12.5, synced: true },
+  { id: 'p2', title: 'Rare Mask', brand: 'BrandY', sku: null, category: 'face', stock: 3, price: 20, synced: true },
 ]
 const writeAudit = async (tx: { _audits: Audit[] }, _req: NextRequest, actor: { id: string }, input: Omit<Audit, 'actorId'>) => {
   tx._audits.push({ actorId: actor.id, ...input })
@@ -73,7 +73,7 @@ beforeEach(() => {
   h.queue = Promise.resolve()
   h.requireAdmin.mockResolvedValue(ADMIN)
   h.sendEmail.mockResolvedValue(undefined)
-  h.productFindMany.mockResolvedValue(PRODUCTS)
+  h.getStockReport.mockResolvedValue(PRODUCTS)
   h.appendServerAudit.mockImplementation(writeAudit)
 })
 
@@ -81,7 +81,7 @@ describe('POST /api/admin/stock-alerts/send', () => {
   it('rejects non-admins before querying, auditing or sending', async () => {
     h.requireAdmin.mockResolvedValue(NextResponse.json({ error: 'forbidden' }, { status: 403 }))
     expect((await post({ to: 'ops@shop.lv' })).status).toBe(403)
-    expect(h.productFindMany).not.toHaveBeenCalled()
+    expect(h.getStockReport).not.toHaveBeenCalled()
     expect(h.sendEmail).not.toHaveBeenCalled()
     expect(h.audits).toHaveLength(0)
   })
@@ -102,7 +102,28 @@ describe('POST /api/admin/stock-alerts/send', () => {
   it('keeps the threshold rules and the response contract', async () => {
     const res = await post({ to: 'ops@shop.lv', threshold: 3.9 })
     expect(await res.json()).toEqual({ ok: true, sent: 2 })
-    expect(h.productFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { isDeleted: false, stock: { gte: 0, lte: 3 } } }))
+    expect(h.getStockReport).toHaveBeenCalledWith(3)
+  })
+
+  it('reports out-of-stock, low and unlinked products apart, counting a negative stock as none', async () => {
+    h.getStockReport.mockResolvedValue([
+      { ...PRODUCTS[0], id: 'p3', title: 'Oversold Serum', stock: -2 }, ...PRODUCTS,
+      { ...PRODUCTS[1], id: 'p4', title: 'Unlinked Brush', stock: 1, synced: false },
+    ])
+
+    expect(await (await post({ to: 'ops@shop.lv' })).json()).toEqual({ ok: true, sent: 4 })
+
+    const [, subject, html] = h.sendEmail.mock.calls[0] as [string, string, string]
+    expect(subject).toContain('2 нет в наличии, 1 мало, 1 без связи с GrinS')
+    const sections = html.split('<h2').slice(1)
+    expect(sections).toHaveLength(3)
+    expect(sections[0]).toContain('Нет в наличии (2)')
+    expect(sections[0]).toContain('Oversold Serum')
+    expect(sections[1]).toContain('(1)')
+    expect(sections[1]).toContain('Rare Mask')
+    expect(sections[2]).toContain('Без связи с GrinS')
+    expect(sections[2]).toContain('Unlinked Brush')
+    expect(h.audits[0].after).toMatchObject({ products: 4, outOfStock: 2, lowStock: 1, unlinked: 1 })
   })
 
   it('audits counts before SMTP and the outcome after it, without the address or report content', async () => {
@@ -116,7 +137,7 @@ describe('POST /api/admin/stock-alerts/send', () => {
       {
         actorId: 'admin-1', action: 'stock_alert.report_prepared', entityType: 'stock_alert_report',
         entityId: 'stock-alert-report:admin-1:report-key-001', requestId: 'stock-alert-report:admin-1:report-key-001',
-        after: { channel: 'email', threshold: 5, products: 2, outOfStock: 1, lowStock: 1, recipientIsActor: true },
+        after: { channel: 'email', threshold: 5, products: 2, outOfStock: 1, lowStock: 1, unlinked: 0, recipientIsActor: true },
       },
       {
         actorId: 'admin-1', action: 'stock_alert.report_recorded', entityType: 'stock_alert_report',

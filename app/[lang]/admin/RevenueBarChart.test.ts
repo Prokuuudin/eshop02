@@ -35,8 +35,8 @@ describe('getRevenueChartGeometry', () => {
 })
 
 describe('RevenueBarChart', () => {
-  const render = (values: number[]): string => renderToStaticMarkup(createElement(RevenueBarChart, {
-    data: values.map((value, index) => ({ label: `d${index}`, value })), locale: 'en-US',
+  const render = (values: number[], options: { unit?: 'euro' | 'count'; color?: string } = {}): string => renderToStaticMarkup(createElement(RevenueBarChart, {
+    data: values.map((value, index) => ({ label: `d${index}`, value })), locale: 'en-US', ...options,
   }))
 
   it('draws no bar for a day without sales but keeps its place and label', () => {
@@ -51,5 +51,20 @@ describe('RevenueBarChart', () => {
     const labels = [...html.matchAll(/>(d\d+)<\/text>/g)].map((match) => match[1])
     expect(labels.length).toBeLessThanOrEqual(15)
     expect(labels.at(-1)).toBe('d89')
+  })
+
+  it('shows money in euro by default', () => {
+    const html = render([80])
+    expect(html).toContain('<title>€80.00</title>')
+    expect(html).toContain('>€40</text>')
+  })
+
+  it('shows quantities without a currency and without fractional marks on the axis', () => {
+    const html = render([0, 2], { unit: 'count', color: '#3b82f6' })
+    expect(html).not.toContain('€')
+    expect(html).toContain('<title>2</title>')
+    expect(html).toContain('fill="#3b82f6"')
+    const axis = [...html.matchAll(/text-anchor="end"[^>]*>([^<]*)<\/text>/g)].map((match) => match[1])
+    expect(axis).toEqual(['0', '', '1', '', '2'])
   })
 })

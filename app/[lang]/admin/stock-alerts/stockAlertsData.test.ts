@@ -6,7 +6,7 @@ afterEach(() => vi.unstubAllGlobals())
 describe('fetchStockAlerts', () => {
     it('sends pagination and filters to the dedicated endpoint', async () => {
         const response: StockAlertsResponse = {
-            products: [], total: 0, productCount: 10, outCount: 2, lowCount: 3,
+            products: [], total: 0, productCount: 10, outCount: 2, lowCount: 3, unlinkedLowCount: 1,
             unconfirmedCount: 4, page: 2, limit: 50, totalPages: 1,
         }
         const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => response })
@@ -14,7 +14,7 @@ describe('fetchStockAlerts', () => {
 
         const result = await fetchStockAlerts({
             page: 2, limit: 50, threshold: 7, search: 'shampoo',
-            filter: 'low', hideUnconfirmed: true,
+            filter: 'unlinked', hideUnconfirmed: true,
         })
 
         const [url] = fetchMock.mock.calls[0] as [string, RequestInit]
@@ -23,7 +23,7 @@ describe('fetchStockAlerts', () => {
         expect(url).toContain('limit=50')
         expect(url).toContain('threshold=7')
         expect(url).toContain('q=shampoo')
-        expect(url).toContain('filter=low')
+        expect(url).toContain('filter=unlinked')
         expect(url).toContain('hideUnconfirmed=true')
         expect(result).toEqual(response)
     })

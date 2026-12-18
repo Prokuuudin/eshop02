@@ -7,11 +7,17 @@ import {
     type ReturnStatus,
     type ReturnReason,
     type ReturnItem,
+    type ReturnDecision,
+    type ReturnDecisionResult,
 } from '@/lib/returns-store';
 import type { ServerOrder } from '@/lib/orders-data-store';
 import { useAdminLocale } from '@/lib/use-admin-locale';
-import { adminFetchJson, reportAdminError } from '@/lib/admin-ui-errors';
+import { AdminHttpError, adminFetchJson, reportAdminError } from '@/lib/admin-ui-errors';
+import { DECIDED_STATUSES } from '@/lib/return-refund';
+import { returnDecisionErrorText } from './ReturnDecisionDialog';
 import { logAdminAction } from '@/lib/admin-log-store';
+import { useReturnRefundPreview } from '@/hooks/useReturnRefundPreview';
+import { localizeVariantLabel } from '@/lib/variant-group-label';
 
 const STATUS_LIST: ReturnStatus[] = ['pending', 'approved', 'rejected', 'refunded', 'completed'];
 
@@ -53,7 +59,9 @@ function useAdminReturnsPageState() {
     const [expandedReturn, setExpandedReturn] = useState<string | null>(null);
     const [resolutionDraft, setResolutionDraft] = useState<Record<string, string>>({});
     const [notifySending, setNotifySending] = useState<string | null>(null);
-    const [notifyResult, setNotifyResult] = useState<Record<string, 'ok' | 'error'>>({});
+    const [notifyResult, setNotifyResult] = useState<Record<string, 'ok' | 'error' | 'unconfirmed'>>({});
+    // The money side of these decisions is confirmed in a dialog first.
+    const [decision, setDecision] = useState<{ ret: (typeof returns)[number]; status: ReturnStatus } | null>(null);
 
     // Create form state
     const [showCreate, setShowCreate] = useState(false);
@@ -82,10 +90,7 @@ function useAdminReturnsPageState() {
         () => returns.reduce((sum, r) => sum + r.refundAmount, 0),
         [returns]
     );
-    const formRefund = useMemo(
-        () => formItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
-        [formItems]
-    );
+    const formRefund = useReturnRefundPreview(foundOrder?.id, formItems.filter((item) => item.quantity > 0));
 
     const filtered = useMemo(() => {
         const q = search.toLowerCase();
@@ -125,7 +130,8 @@ function useAdminReturnsPageState() {
                     language,
                 }),
             });
-            setNotifyResult((prev) => ({ ...prev, [ret.id]: res.ok ? 'ok' : 'error' }));
+            const failure = res.ok ? null : (await res.json().catch(() => null)) as { error?: string } | null;
+            setNotifyResult((prev) => ({ ...prev, [ret.id]: res.ok ? 'ok' : failure?.error === 'refund_confirmation_required' ? 'unconfirmed' : 'error' }));
         } catch {
             setNotifyResult((prev) => ({ ...prev, [ret.id]: 'error' }));
         } finally {
@@ -133,18 +139,13 @@ function useAdminReturnsPageState() {
         }
     };
 
-    const handleReturnStatusChange = async (
+    const saveReturnStatus = async (
         ret: (typeof returns)[number],
-        status: ReturnStatus
-    ): Promise<void> => {
-        const result = await setReturnStatus(ret.id, status, resolutionDraft[ret.id]);
-        if (!result.ok) {
-            reportAdminError(
-                new Error(result.error ?? 'return_update_failed'),
-                l('Возвраты', 'Returns', 'Atgriešana')
-            );
-            return;
-        }
+        status: ReturnStatus,
+        confirmed?: ReturnDecision
+    ): Promise<ReturnDecisionResult> => {
+        const result = await setReturnStatus(ret.id, status, resolutionDraft[ret.id], confirmed);
+        if (!result.ok) return result;
         logAdminAction(
             'return.status_changed',
             {
@@ -157,6 +158,25 @@ function useAdminReturnsPageState() {
                 after: { status },
             }
         );
+        return result;
+    };
+
+    const handleReturnStatusChange = async (
+        ret: (typeof returns)[number],
+        status: ReturnStatus
+    ): Promise<void> => {
+        // Closing a return whose money has gone out needs no new amount.
+        if (DECIDED_STATUSES.includes(status) && ret.status !== 'refunded' && ret.status !== 'completed') {
+            setDecision({ ret, status });
+            return;
+        }
+        const result = await saveReturnStatus(ret, status);
+        if (!result.ok) {
+            reportAdminError(
+                new AdminHttpError(409, returnDecisionErrorText(l, result.error)),
+                l('Возвраты', 'Returns', 'Atgriešana')
+            );
+        }
     };
 
     const lookupOrder = async () => {
@@ -175,7 +195,8 @@ function useAdminReturnsPageState() {
                 setFormItems(
                     order.items.map((item) => ({
                         productId: item.id,
-                        title: item.title,
+                        lineKey: item.lineKey,
+                        title: item.variantLabel ? `${item.title} (${localizeVariantLabel(item.variantLabel, language)})` : item.title,
                         quantity: 1,
                         price: item.price,
                         image: item.image,
@@ -218,7 +239,7 @@ function useAdminReturnsPageState() {
             reason: formReason,
             comment: formComment || undefined,
             items: activeItems,
-            refundAmount: formRefund,
+            refundAmount: formRefund?.ok ? formRefund.refundAmount : 0,
             firstName: formFirstName,
             lastName: formLastName,
             email: formEmail,
@@ -294,6 +315,9 @@ function useAdminReturnsPageState() {
         filtered,
         sendNotification,
         handleReturnStatusChange,
+        saveReturnStatus,
+        decision,
+        setDecision,
         lookupOrder,
         updateItemQty,
         submitReturn,

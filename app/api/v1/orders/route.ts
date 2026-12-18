@@ -10,7 +10,9 @@ import { prisma } from '@/lib/prisma'
 import { ProductUnavailableError, recomputeOrderPricing } from '@/lib/server-pricing'
 import { createServerOrder, ExistingCheckoutOrderError, InsufficientStockError, type ServerOrder } from '@/lib/orders-data-store'
 import { parseOrderCustomerComment } from '@/lib/order-customer-comment'
-import { withPromotionDiscount } from '@/lib/orders-data-mapping'
+import { withCampaignSplit } from '@/lib/orders-data-mapping'
+import { buildLineKey } from '@/lib/cart-store'
+import { buildVariantKey, isSelectedVariantsInput, resolveSelectedVariants } from '@/lib/product-variants'
 import { scheduleImmediateAdminOrderNotification } from '@/lib/order-admin-notification-dispatch'
 
 export const runtime = 'nodejs'
@@ -83,7 +85,7 @@ export async function GET(req: NextRequest): Promise<Response> {
  * Create an order (API key required). Prices are recomputed server-side from the catalog;
  * client-supplied prices are ignored.
  *
- * Body: { items: [{ productId, quantity }], address: {...}, payment?, promoCode?, deliveryMethod?, notes? }
+ * Body: { items: [{ productId, quantity, selectedVariants?: [{ groupName, value }] }], address: {...}, payment?, promoCode?, deliveryMethod?, notes? }
  */
 export async function POST(req: NextRequest): Promise<Response> {
   const correlationId = getCorrelationId(req)
@@ -106,7 +108,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 
     const body = await req.json()
     const { items, address, payment, notes, customerComment } = body as {
-      items?: Array<{ productId?: string; quantity?: number }>
+      items?: Array<{ productId?: string; quantity?: number; selectedVariants?: unknown }>
       address?: Record<string, string>
       payment?: string
       notes?: string
@@ -124,8 +126,9 @@ export async function POST(req: NextRequest): Promise<Response> {
     const parsedCustomerComment = parseOrderCustomerComment(customerComment ?? notes)
     if (!parsedCustomerComment.ok) return errorResponse(parsedCustomerComment.error, 400)
 
-    const normalizedItems = items
-      .filter((i) => typeof i.productId === 'string' && i.productId.length > 0)
+    const requestedItems = items.filter((i) => typeof i.productId === 'string' && i.productId.length > 0)
+    if (requestedItems.some((i) => !isSelectedVariantsInput(i.selectedVariants))) return errorResponse('Invalid items', 400)
+    const normalizedItems = requestedItems
       .map((i) => ({ id: i.productId as string, quantity: Math.max(1, Math.floor(Number(i.quantity) || 1)) }))
 
     if (normalizedItems.length === 0) {
@@ -142,12 +145,21 @@ export async function POST(req: NextRequest): Promise<Response> {
     // Build full order line items from the catalog (title/brand/etc.) for display.
     const products = await prisma.product.findMany({
       where: { id: { in: normalizedItems.map((i) => i.id) } },
-      select: { id: true, title: true, brand: true, image: true, category: true, rating: true, stock: true },
+      select: { id: true, title: true, brand: true, image: true, category: true, rating: true, stock: true, technicalSpecs: true },
     })
     const productById = new Map(products.map((p) => [p.id, p]))
 
-    const orderItems = normalizedItems.map((line) => {
+    // An unknown product is rejected by the pricing step below; here only its variants matter.
+    const variants = normalizedItems.map((line, index) => {
+      const product = productById.get(line.id)
+      return product ? resolveSelectedVariants(product.technicalSpecs, requestedItems[index].selectedVariants) : []
+    })
+    const invalidVariant = normalizedItems.find((_, index) => variants[index] === null)
+    if (invalidVariant) return errorResponse(`Invalid variant selection: ${invalidVariant.id}`, 400)
+
+    const orderItems = normalizedItems.map((line, index) => {
       const p = productById.get(line.id)
+      const selectedVariants = variants[index] ?? []
       return {
         id: line.id,
         title: p?.title ?? line.id,
@@ -158,6 +170,11 @@ export async function POST(req: NextRequest): Promise<Response> {
         rating: p?.rating ?? 0,
         stock: p?.stock ?? 0,
         quantity: line.quantity,
+        ...(selectedVariants.length > 0 ? {
+          lineKey: buildLineKey(line.id, selectedVariants),
+          variantLabel: selectedVariants.map((variant) => `${variant.groupName}: ${variant.value}`).join(', '),
+          selectedVariants,
+        } : {}),
       }
     })
 
@@ -190,7 +207,10 @@ export async function POST(req: NextRequest): Promise<Response> {
 
     const created = await createServerOrder(order, async (tx) => {
       const pricing = await recomputeOrderPricing({
-        items: normalizedItems,
+        items: normalizedItems.map((line, index) => {
+          const variantKey = buildVariantKey(variants[index])
+          return { ...line, ...(variantKey ? { variantKey } : {}) }
+        }),
         promoCode: typeof body.promoCode === 'string' ? body.promoCode : undefined,
         deliveryMethod: order.deliveryMethod,
         country: destination.country,
@@ -200,11 +220,11 @@ export async function POST(req: NextRequest): Promise<Response> {
       }, tx)
       return {
         ...order,
-        items: order.items.map((item, index) => withPromotionDiscount({
+        items: order.items.map((item, index) => withCampaignSplit({
           ...item,
           price: pricing.items[index]?.price ?? 0,
           quantity: pricing.items[index]?.quantity ?? item.quantity,
-        }, pricing.lineDiscounts?.find((discount) => discount.index === index))),
+        }, index, pricing)),
         subtotal: pricing.subtotal,
         tax: pricing.tax,
         delivery: pricing.delivery,

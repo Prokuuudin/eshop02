@@ -5,6 +5,7 @@ import type { Product } from '@/data/products';
 import { useTranslation } from '@/lib/use-translation';
 import { formatEuro, getLocaleFromLanguage } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
+import { giftBadge, giftTerms } from '@/lib/gift-offer-text';
 
 type CampaignOffer = NonNullable<Product['campaignOffers']>[number];
 
@@ -34,7 +35,8 @@ export default function ProductCampaignOffers({ product }: { product: Product })
   const { language } = useTranslation();
   const offers = visibleOffers(product.campaignOffers ?? []);
   const secondItemOffers = product.secondItemOffers ?? [];
-  if (!offers.length && !secondItemOffers.length) return null;
+  const giftOffers = product.giftOffers ?? [];
+  if (!offers.length && !secondItemOffers.length && !giftOffers.length) return null;
   const text = {
     ru: { minimum: 'при заказе от', secondItem: '2-й товар' },
     en: { minimum: 'on orders from', secondItem: '2nd item' },
@@ -54,6 +56,14 @@ export default function ProductCampaignOffers({ product }: { product: Product })
           <Badge className="bg-red-600 text-white">{text.secondItem} −{offer.discountPercent}%</Badge>
           {offerLabel(offer) && <span className="ml-1">{offerLabel(offer)}</span>}
           {offer.minOrderAmount > 0 && ` ${text.minimum} ${formatEuro(offer.minOrderAmount, getLocaleFromLanguage(language))}`}
+        </div>
+      ))}
+      {giftOffers.map((offer) => (
+        <div key={offer.id} className="product-campaign-offers__gift">
+          <Badge className="bg-red-600 text-white">{giftBadge(offer)}</Badge>
+          {offer.name?.trim() && offer.name.trim() !== giftBadge(offer) && <span className="ml-1">{offer.name.trim()}</span>}
+          {offer.minOrderAmount > 0 && ` ${text.minimum} ${formatEuro(offer.minOrderAmount, getLocaleFromLanguage(language))}`}
+          <p>{giftTerms(offer, language)}</p>
         </div>
       ))}
     </div>

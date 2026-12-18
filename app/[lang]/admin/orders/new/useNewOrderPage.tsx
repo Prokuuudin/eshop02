@@ -9,6 +9,7 @@ import { type DeliveryMethod } from '@/lib/orders-store';
 import { formatEuro } from '@/lib/utils';
 import { reportAdminError, reportAdminPartial } from '@/lib/admin-ui-errors';
 import { useAdminLocale } from '@/lib/use-admin-locale';
+import type { CampaignResult } from '@/lib/promo-campaigns';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -247,7 +248,37 @@ function useNewOrderPageState() {
         return Math.round(((subtotal * Math.min(pct, 100)) / 100) * 100) / 100;
     })();
 
-    const discount = Math.max(discountFromPromo, discountFromManual);
+    // ── Gift campaigns: the same free units as in the shop, at the prices typed here ──
+
+    const giftRequest = JSON.stringify(items.map((i) => ({ id: i.product.id, quantity: i.quantity, unitPrice: i.unitPrice })));
+    const [giftRevision, setGiftRevision] = useState(0);
+    const [giftResult, setGiftResult] = useState<{ request: string; offer: CampaignResult } | null>(null);
+    useEffect(() => {
+        if (giftRequest === '[]') return;
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => {
+            fetch('/api/admin/orders/gift-preview', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ items: JSON.parse(giftRequest) }),
+                signal: controller.signal,
+            })
+                .then((response) => response.ok ? response.json() : null)
+                .then((offer: CampaignResult | null) => setGiftResult(offer && { request: giftRequest, offer }))
+                .catch(() => { if (!controller.signal.aborted) setGiftResult(null); });
+        }, 200);
+        return () => {
+            window.clearTimeout(timer);
+            controller.abort();
+        };
+    }, [giftRequest, giftRevision]);
+    const giftOffer = giftResult?.request === giftRequest ? giftResult.offer : null;
+    const discountFromGift = giftOffer?.discount ?? 0;
+
+    const enteredDiscount = Math.max(discountFromPromo, discountFromManual);
+    // As on the server: a gift and an entered discount do not add up, the larger one applies.
+    const giftApplies = discountFromGift > enteredDiscount;
+    const discount = giftApplies ? discountFromGift : enteredDiscount;
 
     const shippingSettings = useShippingSettings();
     const deliveryCost = calcDeliveryFee(deliveryMethod, subtotal - discount, country, shippingSettings);
@@ -304,7 +335,9 @@ function useNewOrderPageState() {
                     paymentMethod,
                     paymentStatus,
                     promoCode: promoResult?.code,
-                    discount,
+                    discount: enteredDiscount,
+                    // Without a preview the server would refuse any gift, so staff see it before saving.
+                    expectedGiftDiscount: discountFromGift,
                     notes: notes.trim() || undefined,
                 }),
             });
@@ -315,6 +348,9 @@ function useNewOrderPageState() {
                     | null;
                 if (body?.error === 'insufficient_stock') {
                     setErrors([l(`Недостаточно остатка для: ${(body.items ?? []).join(', ')}`, `Insufficient stock for: ${(body.items ?? []).join(', ')}`, `Nepietiekams atlikums: ${(body.items ?? []).join(', ')}`)]);
+                } else if (body?.error === 'gift_discount_changed') {
+                    setGiftRevision((revision) => revision + 1);
+                    setErrors([l('Бесплатные товары по акции изменились — проверьте пересчитанную сумму и сохраните ещё раз', 'The free items of the campaign have changed — check the recalculated total and save again', 'Akcijas bezmaksas preces ir mainījušās — pārbaudiet pārrēķināto summu un saglabājiet vēlreiz')]);
                 } else if (body?.error === 'invalid_items') {
                     setErrors([l('Некоторые товары больше недоступны — обновите список и попробуйте снова', 'Some products are no longer available — refresh the list and try again', 'Dažas preces vairs nav pieejamas — atjauniniet sarakstu un mēģiniet vēlreiz')]);
                 } else if (body?.error === 'promo_code_usage_limit') {
@@ -420,6 +456,8 @@ function useNewOrderPageState() {
         discountFromPromo,
         discountFromManual,
         discount,
+        giftOffer,
+        giftApplies,
         deliveryCost,
         total,
         validate,

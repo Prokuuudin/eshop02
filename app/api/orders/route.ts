@@ -19,8 +19,9 @@ import { isCourierDeliveryMethod } from '@/lib/delivery'
 import { getCorrelationId, logOperationalEvent } from '@/lib/observability'
 import { createHash } from 'node:crypto'
 import { ExistingCheckoutOrderError, type ServerOrderLegalDetails } from '@/lib/orders-data-store'
-import { buildOrderItemSnapshot, ORDER_ITEM_SNAPSHOT_SELECT, withPromotionDiscount } from '@/lib/orders-data-mapping'
-import { isSelectedVariantsInput, resolveSelectedVariants } from '@/lib/product-variants'
+import { buildOrderItemSnapshot, ORDER_ITEM_SNAPSHOT_SELECT, withCampaignSplit } from '@/lib/orders-data-mapping'
+import { buildVariantKey, isSelectedVariantsInput, resolveSelectedVariants } from '@/lib/product-variants'
+import { toCents } from '@/lib/second-item-discount'
 import { buildLineKey } from '@/lib/cart-store'
 import type { SelectedVariant } from '@/data/products'
 import { setAdminOrderNotificationPaymentStatusOverride } from '@/lib/order-admin-notification-outbox'
@@ -50,12 +51,22 @@ type CheckoutOrderInput = {
   paymentMethod?: unknown
   promoCode?: unknown
   bonusSpent?: unknown
+  /** Total shown to the customer; the order is refused when it costs something else. */
+  expectedTotal?: unknown
   language?: unknown
   legalDetails?: unknown
   items?: unknown
 }
 
 type CheckoutLineInput = { id: string; quantity: number; selectedVariants?: SelectedVariant[] }
+
+/** The order costs something else than the customer was shown: they confirm the new total first. */
+class OrderTotalChangedError extends Error {
+  constructor(readonly total: number, readonly discount: number) {
+    super('Order total changed')
+    this.name = 'OrderTotalChangedError'
+  }
+}
 
 /** A requested variant does not exist on the product (forged or stale cart). */
 class InvalidVariantSelectionError extends Error {
@@ -141,6 +152,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const parsedCustomerComment = parseOrderCustomerComment(order.customerComment)
     if (!parsedCustomerComment.ok) {
       return NextResponse.json({ error: parsedCustomerComment.error }, { status: 400 })
+    }
+    const expectedTotal = order.expectedTotal
+    if (expectedTotal !== undefined && (typeof expectedTotal !== 'number' || !Number.isFinite(expectedTotal))) {
+      return NextResponse.json({ error: 'invalid_expected_total' }, { status: 400 })
     }
     const idempotencyKey = req.headers.get('idempotency-key')?.trim() ?? ''
     if (idempotencyKey && (idempotencyKey.length < 8 || idempotencyKey.length > 200)) {
@@ -322,7 +337,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     let created = await createServerOrder(orderBase, async (tx, currentBonusBalance) => {
       const pricing = await recomputeOrderPricing({
         items: lines.map(({ id, quantity, selectedVariants }) => ({
-          id, quantity, ...(selectedVariants?.length ? { variantKey: buildLineKey(id, selectedVariants) } : {}),
+          id, quantity, variantKey: buildVariantKey(selectedVariants),
         })),
         promoCode,
         country,
@@ -332,6 +347,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         userId: caller.id,
         email,
       }, tx)
+      // A campaign may end, or a price may change, between the cart and the order. One cent is
+      // tolerated: the browser adds up unrounded amounts.
+      if (expectedTotal !== undefined && Math.abs(toCents(pricing.total) - toCents(expectedTotal)) > 1) {
+        throw new OrderTotalChangedError(pricing.total, pricing.discount)
+      }
       // Same transaction as pricing and the stock guard: the snapshot describes exactly the
       // products that were priced (pricing already rejected anything not purchasable).
       const products = await tx.product.findMany({
@@ -353,13 +373,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           invalidVariants.push(line.id)
           return []
         }
-        return [withPromotionDiscount(buildOrderItemSnapshot(product, {
+        return [withCampaignSplit(buildOrderItemSnapshot(product, {
           quantity: priced.quantity,
           price: priced.price,
           lineKey: buildLineKey(product.id, selectedVariants),
           variantLabel: selectedVariants.map((variant) => `${variant.groupName}: ${variant.value}`).join(', ') || undefined,
           selectedVariants,
-        }), pricing.lineDiscounts?.find((discount) => discount.index === idx))]
+        }), idx, pricing)]
       })
       if (missing.length > 0) throw new ProductUnavailableError([...new Set(missing)])
       if (invalidVariants.length > 0) throw new InvalidVariantSelectionError([...new Set(invalidVariants)])
@@ -485,6 +505,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
     if (error instanceof ProductUnavailableError) {
       return NextResponse.json({ error: 'product_unavailable', items: error.items }, { status: 409 })
+    }
+    if (error instanceof OrderTotalChangedError) {
+      return NextResponse.json({ error: 'order_total_changed', total: error.total, discount: error.discount }, { status: 409 })
     }
     if (error instanceof InvalidVariantSelectionError) {
       return NextResponse.json({ error: 'invalid_variant', items: error.items }, { status: 400 })

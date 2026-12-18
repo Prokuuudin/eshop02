@@ -13,6 +13,7 @@ const PRICE_FIELDS = new Set([
   'multiplier',
   'campaignOffers',
   'secondItemOffers',
+  'giftOffers',
 ])
 
 /** Technical values: a link or a code is not prose, and rewriting it would break it. */

@@ -1,5 +1,6 @@
 import 'server-only'
 
+import { giftUnitsOf, giftUnitsText } from '@/lib/gift-offer-text'
 import { pointsToEuros } from '@/lib/bonus-program'
 import { formatDateWithPattern } from '@/lib/date-format'
 import { escapeHtml as escHtml } from '@/lib/escape-html'
@@ -93,8 +94,12 @@ export async function buildAdminOrderNotificationEmail(order: ServerOrder): Prom
   const date = `${dateStr} ${timeStr}`
   const items = Array.isArray(order.items) ? order.items : []
 
+  const giftNote = (item: ServerOrder['items'][number]): string => {
+    const gift = giftUnitsOf(item)
+    return gift ? `<br/><span style="color:#15803d">${giftUnitsText(gift.units, 'ru')} (−${money(gift.discount)})</span>` : ''
+  }
   const itemRows = items.map((item) => `<tr>
-    <td style="padding:4px 8px">${escHtml(item.title ?? '—')}</td>
+    <td style="padding:4px 8px">${escHtml(item.title ?? '—')}${giftNote(item)}</td>
     <td style="padding:4px 8px;text-align:center">${item.quantity ?? 1}</td>
     <td style="padding:4px 8px;text-align:right">${money(item.price)}</td>
     <td style="padding:4px 8px;text-align:right">${money((item.price ?? 0) * (item.quantity ?? 1))}</td>

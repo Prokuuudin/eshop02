@@ -130,7 +130,7 @@ export default function AccountReturnsPage(): React.ReactElement | null {
                                     </p>
                                     <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
                                         {t('account.returns.order', 'Заказ')} {ret.orderId} · {ret.items.length}{' '}
-                                        {t('account.returns.items', 'поз.')} · {ret.refundAmount.toFixed(2)} € ·{' '}
+                                        {t('account.returns.items', 'поз.')} · {ret.status === 'pending' ? '≈ ' : ''}{ret.refundAmount.toFixed(2)} € ·{' '}
                                         {date.toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })}
                                     </p>
                                     {ret.resolution && (

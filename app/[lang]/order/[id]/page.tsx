@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button';
 import { formatDate } from '@/lib/utils';
 import { pointsToEuros } from '@/lib/bonus-program';
 import ReturnRequestDialog from '@/components/ReturnRequestDialog';
+import { GiftNote } from '@/components/GiftNote';
+import { giftUnitsOf } from '@/lib/gift-offer-text';
 import { Check, LoaderCircle } from 'lucide-react';
 import { COMPANY } from '@/data/company';
 import { formatOrderAddressLatvian } from '@/lib/order-address';
@@ -261,6 +263,7 @@ return (
                                                     {formatCurrency(item.price * item.quantity)}
                                                 </span>
                                             </div>
+                                            <GiftNote gift={giftUnitsOf(item)} />
                                         </div>
                                     </div>
                                 ))}

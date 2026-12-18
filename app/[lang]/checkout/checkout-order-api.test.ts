@@ -15,7 +15,7 @@ describe('createCheckoutOrder', () => {
         vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: 'checkout_maintenance' }) }));
         const result = await createCheckoutOrder({ createdAt: new Date(), total: 25 }, null);
         expect(result).toEqual({ ok: false, reason: 'checkout_maintenance' });
-        if (!result.ok) expect(checkoutOrderFailureMessage(result.reason, key => (messages as Record<string, string>)[key])).toContain(expected);
+        if (!result.ok && result.reason !== 'order_total_changed') expect(checkoutOrderFailureMessage(result.reason, key => (messages as Record<string, string>)[key])).toContain(expected);
     });
 
     it('rejects a response without canonical server totals', async () => {
@@ -59,6 +59,15 @@ describe('createCheckoutOrder', () => {
             ok: false,
             reason: 'insufficient_stock',
         });
+    });
+
+    it('passes on the new total when the order costs something else now', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: 'order_total_changed', total: 38, discount: 0 }) }));
+        await expect(createCheckoutOrder({ createdAt: new Date(), expectedTotal: 30 }, null)).resolves.toEqual({
+            ok: false, reason: 'order_total_changed', total: 38,
+        });
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: 'order_total_changed' }) }));
+        await expect(createCheckoutOrder({ createdAt: new Date(), expectedTotal: 31 }, null)).resolves.toEqual({ ok: false, reason: 'server' });
     });
 
     it('reports a payment gateway failure so checkout can suggest another payment method', async () => {

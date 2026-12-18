@@ -47,4 +47,5 @@ from repository secrets; the CI database must be marked once with the same marke
 ## Other database test suites
 
 Integration suites use in-process PGlite. Opt-in suites that take a URL from the environment
-(`ALLOW_OUTBOX_DB_TESTS`, `TAXONOMY_TEST_*`, `STOCK_TEST_*`) refuse the production endpoint.
+(`ALLOW_OUTBOX_DB_TESTS`, `ALLOW_GIFT_DB_TESTS`, `TAXONOMY_TEST_*`, `STOCK_TEST_*`)
+refuse the production endpoint.

@@ -2,11 +2,20 @@
 
 import { useEffect, useState } from 'react';
 import { evaluateCampaignOffer, type CampaignOffer } from '@/app/[lang]/checkout/checkout-promo-api';
+import { buildVariantKey } from '@/lib/product-variants';
+import type { SelectedVariant } from '@/data/products';
 
 const EMPTY_OFFER: CampaignOffer = { discount: 0, freeShipping: false };
 
-export function useCartCampaignOffer(items: Array<{ id: string; quantity: number }>, enabled = true): CampaignOffer {
-    const signature = JSON.stringify(items.map(({ id, quantity }) => ({ id, quantity })));
+/** Offer for exactly these items; a change of `revision` asks the server again. */
+export function useCartCampaignOffer(
+    items: Array<{ id: string; quantity: number; selectedVariants?: SelectedVariant[] }>,
+    enabled = true,
+    revision = 0
+): CampaignOffer {
+    const signature = JSON.stringify(
+        items.map(({ id, quantity, selectedVariants }) => ({ id, quantity, variantKey: buildVariantKey(selectedVariants) }))
+    );
     const [result, setResult] = useState<{ signature: string; offer: CampaignOffer } | null>(null);
 
     useEffect(() => {
@@ -20,7 +29,7 @@ export function useCartCampaignOffer(items: Array<{ id: string; quantity: number
                 if (!controller.signal.aborted) setResult({ signature, offer: EMPTY_OFFER });
             });
         return () => controller.abort();
-    }, [signature, enabled]);
+    }, [signature, enabled, revision]);
 
     return enabled && result?.signature === signature ? result.offer : EMPTY_OFFER;
 }

@@ -11,6 +11,8 @@ import ConfirmActionDialog from '@/components/ConfirmActionDialog';
 import { calculatePrice, getMinimumOrderQuantity } from '@/lib/customer-segmentation';
 import { pointsToEuros } from '@/lib/bonus-program';
 import { getLocalizedCartItemTitle } from '@/lib/cart-localization';
+import { GiftHints, GiftNote } from '@/components/GiftNote';
+import { giftLine } from '@/lib/gift-offer-text';
 import type { useCheckoutPage } from './useCheckoutPage';
 import type React from 'react';
 
@@ -25,6 +27,8 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
         wholesaleGuard, userBonusBalance, bonusToEarn, bonusApplicable, maxBonusDiscount,
         bonusDiscount, finalGrandTotal, adjustedBonusToEarn,
     } = state;
+    // The larger of the promo code and the campaign applies; with the code there are no free units.
+    const giftOffer = appliedPromo && (appliedPromoDiscountPct ?? 0) >= campaignOffer.discount ? null : campaignOffer;
 
     return (
 <aside className="checkout__summary sticky top-20 h-fit">
@@ -77,7 +81,7 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                         </div>
 
                         <div className="checkout__summary-items mb-4 max-h-80 space-y-3 overflow-y-auto pr-3">
-                            {checkoutItems.map((item) => {
+                            {checkoutItems.map((item, index) => {
                                 const localizedTitle = getLocalizedCartItemTitle(item, language, t);
                                 const unitPrice = calculatePrice(item, item.quantity);
                                 const minQuantity = getMinimumOrderQuantity(item);
@@ -107,6 +111,8 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                                                     {item.brand}
                                                 </p>
                                             )}
+                                            <GiftNote gift={giftOffer && giftLine(giftOffer, index)} />
+                                            <GiftHints hints={giftOffer?.giftHints?.filter((hint) => hint.index === index)} />
                                         </div>
                                         <div className="ml-auto flex shrink-0 items-center gap-2">
                                             <div className="flex items-center overflow-hidden rounded-md border border-border">
@@ -154,6 +160,10 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                                     </div>
                                 );
                             })}
+                        </div>
+
+                        <div className="checkout__summary-gift mb-4 empty:hidden">
+                            <GiftHints hints={giftOffer?.giftHints?.filter((hint) => hint.index === undefined)} />
                         </div>
 
                         <div className="checkout__summary-totals mb-4 rounded-xl border-2 border-primary/30 bg-primary/5 p-3 text-sm text-gray-700 shadow-sm dark:bg-primary/10 dark:text-gray-300">

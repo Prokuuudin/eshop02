@@ -45,6 +45,8 @@ const REASON_LIST: ReturnReason[] = [
 
 import { useAdminReturnsPage } from './useAdminReturnsPage';
 import ReturnCreateForm from './ReturnCreateForm';
+import ReturnDecisionDialog from './ReturnDecisionDialog';
+import { RETURN_TRANSITIONS } from '@/lib/return-refund';
 
 export default function AdminReturnsPage(): React.ReactElement {
     const pageState = useAdminReturnsPage();
@@ -72,6 +74,9 @@ export default function AdminReturnsPage(): React.ReactElement {
             filtered,
             sendNotification,
             handleReturnStatusChange,
+            saveReturnStatus,
+            decision,
+            setDecision,
           } = pageState;
     const statusLabels: Record<ReturnStatus, string> = {
         pending: l('Новый', 'New', 'Jauns'), approved: l('Одобрен', 'Approved', 'Apstiprināts'),
@@ -79,8 +84,21 @@ export default function AdminReturnsPage(): React.ReactElement {
         completed: l('Завершён', 'Completed', 'Pabeigts'),
     };
     const reasonLabels = getReturnReasonLabels(language);
+    // Until it is decided, the amount of a request is what the server expects to refund.
+    const isEstimate = (ret: (typeof returns)[number]) => ret.refundPreliminary || ret.status === 'pending';
     return (
         <main className="w-full py-4 space-y-6">
+            {decision && (
+                <ReturnDecisionDialog
+                    ret={decision.ret}
+                    status={decision.status}
+                    statusLabel={statusLabels[decision.status]}
+                    l={l}
+                    locale={locale}
+                    onSubmit={(confirmed) => saveReturnStatus(decision.ret, decision.status, confirmed)}
+                    onClose={() => setDecision(null)}
+                />
+            )}
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <h1 className="text-3xl font-bold text-foreground">{l('Возвраты и отмены', 'Returns and cancellations', 'Atgriešana un atcelšana')}</h1>
                 <div className="flex flex-wrap gap-2">
@@ -215,8 +233,13 @@ export default function AdminReturnsPage(): React.ReactElement {
                                 </div>
                                 <div className="text-right shrink-0">
                                     <p className="font-bold text-foreground">
-                                        {formatEuro(ret.refundAmount, locale)}
+                                        {isEstimate(ret) ? '≈ ' : ''}{formatEuro(ret.refundAmount, locale)}
                                     </p>
+                                    {ret.refundPreliminary && (
+                                        <p className="returns-list__preliminary text-xs font-medium text-amber-700 dark:text-amber-400">
+                                            {l('предварительно', 'preliminary', 'provizoriski')}
+                                        </p>
+                                    )}
                                     <p className="text-xs text-muted-foreground mt-0.5">
                                         {ret.items.length}{' '}
                                         {ret.items.length === 1
@@ -265,6 +288,11 @@ export default function AdminReturnsPage(): React.ReactElement {
                                         {notifyResult[ret.id] === 'error' && (
                                             <span className="text-xs text-red-600 dark:text-red-400">
                                                 {l('Ошибка отправки', 'Sending failed', 'Nosūtīšanas kļūda')}
+                                            </span>
+                                        )}
+                                        {notifyResult[ret.id] === 'unconfirmed' && (
+                                            <span role="alert" className="text-xs text-amber-700 dark:text-amber-400">
+                                                {l('Письмо не отправлено: сумма возврата не подтверждена. Нажмите «Одобрен» и подтвердите её.', 'Email not sent: the refund amount is not confirmed. Press “Approved” and confirm it.', 'E-pasts nav nosūtīts: atmaksas summa nav apstiprināta. Nospiediet “Apstiprināts” un apstipriniet to.')}
                                             </span>
                                         )}
                                         <Link
@@ -399,8 +427,18 @@ export default function AdminReturnsPage(): React.ReactElement {
                                                 <p className="text-sm font-bold text-foreground">
                                                     {l('К возврату:', 'Refund amount:', 'Atmaksas summa:')}{' '}
                                                     <span className="text-emerald-700 dark:text-emerald-400">
-                                                        {formatEuro(ret.refundAmount, locale)}
+                                                        {isEstimate(ret) ? '≈ ' : ''}{formatEuro(ret.refundAmount, locale)}
                                                     </span>
+                                                    {ret.refundPreliminary && (
+                                                        <span className="block text-xs font-normal text-amber-700 dark:text-amber-400">
+                                                            {l('предварительно — окончательную сумму подтвердите при решении', 'preliminary — confirm the final amount with the decision', 'provizoriski — galīgo summu apstipriniet, pieņemot lēmumu')}
+                                                        </span>
+                                                    )}
+                                                    {ret.refundAmount < ret.items.reduce((sum, item) => sum + item.price * item.quantity, 0) - 0.005 && (
+                                                        <span className="block text-xs font-normal text-muted-foreground">
+                                                            {l('с учётом скидки и бесплатных товаров заказа', 'after the discount and free items of the order', 'ņemot vērā pasūtījuma atlaidi un bezmaksas preces')}
+                                                        </span>
+                                                    )}
                                                 </p>
                                             </div>
                                         </div>
@@ -444,6 +482,7 @@ export default function AdminReturnsPage(): React.ReactElement {
                                                             ? 'bg-primary hover:bg-primary/90 text-primary-foreground'
                                                             : ''
                                                     }
+                                                    disabled={ret.status !== s && !RETURN_TRANSITIONS[ret.status]?.includes(s)}
                                                     onClick={() => void handleReturnStatusChange(ret, s)}
                                                 >
                                                     {statusLabels[s]}

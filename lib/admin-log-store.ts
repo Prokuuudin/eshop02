@@ -73,6 +73,7 @@ export type AdminLogAction =
   | 'promo.deleted'
   | 'promo.toggled'
   | 'return.status_changed'
+  | 'return.refund_confirmed'
   | 'rfq.quote_sent'
   | 'rfq.status_changed'
   | 'review.status_changed'
@@ -163,6 +164,7 @@ export const ACTION_LABELS: Record<AdminLogAction, string> = {
   'promo.deleted':             'Удаление промокода',
   'promo.toggled':             'Вкл/выкл промокода',
   'return.status_changed':     'Смена статуса возврата',
+  'return.refund_confirmed':   'Подтверждение суммы возврата',
   'rfq.quote_sent':            'Отправка котировки',
   'rfq.status_changed':        'Смена статуса RFQ',
   'review.status_changed':     'Смена статуса отзыва',
@@ -240,6 +242,7 @@ const ACTION_LABELS_EN: Record<AdminLogAction, string> = {
   'promo.deleted': 'Promo code deleted',
   'promo.toggled': 'Promo code enabled/disabled',
   'return.status_changed': 'Return status changed',
+  'return.refund_confirmed': 'Refund amount confirmed',
   'rfq.quote_sent': 'Quote sent',
   'rfq.status_changed': 'RFQ status changed',
   'review.status_changed': 'Review status changed',
@@ -317,6 +320,7 @@ const ACTION_LABELS_LV: Record<AdminLogAction, string> = {
   'promo.deleted': 'Promokods dzēsts',
   'promo.toggled': 'Promokods ieslēgts/izslēgts',
   'return.status_changed': 'Atgriešanas statuss mainīts',
+  'return.refund_confirmed': 'Atmaksas summa apstiprināta',
   'rfq.quote_sent': 'Piedāvājums nosūtīts',
   'rfq.status_changed': 'RFQ statuss mainīts',
   'review.status_changed': 'Atsauksmes statuss mainīts',

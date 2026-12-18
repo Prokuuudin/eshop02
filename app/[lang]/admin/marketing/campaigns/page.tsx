@@ -132,7 +132,9 @@ export default function AdminCampaignsPage(): React.ReactElement {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const catalogOptions = usePromoCatalogOptions()
-  const isDraftOnly = (type: CampaignType) => type === 'buy_x_get_y' && !catalogOptions.buyXGetYEnabled
+  // Only a confirmed "off" makes a draft. While the switch is unknown (options loading or failed) the
+  // status is sent as it is and the server decides, so saving never turns an active campaign off.
+  const isDraftOnly = (type: CampaignType) => type === 'buy_x_get_y' && catalogOptions.buyXGetYEnabled === false
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -295,6 +297,12 @@ export default function AdminCampaignsPage(): React.ReactElement {
         {error && (
           <div className="rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-700 px-4 py-3 text-sm text-red-700 dark:text-red-300">
             {error}
+          </div>
+        )}
+
+        {catalogOptions.loadFailed && (
+          <div role="alert" className="rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-700 px-4 py-3 text-sm text-red-700 dark:text-red-300">
+            {l('Не удалось загрузить списки брендов, категорий и линеек. Обновите страницу.', 'Could not load the lists of brands, categories and lines. Reload the page.', 'Neizdevās ielādēt zīmolu, kategoriju un līniju sarakstus. Pārlādējiet lapu.')}
           </div>
         )}
 

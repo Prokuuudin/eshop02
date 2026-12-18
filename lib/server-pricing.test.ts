@@ -779,6 +779,78 @@ describe('recomputeOrderPricing — buy_x_get_y campaigns', () => {
   })
 })
 
+describe('recomputeOrderPricing — split of a percent or promo discount by line', () => {
+  const row = (id: string, price: number, extra: Record<string, unknown> = {}) => ({
+    id, price, oldPrice: null, brand: 'X', category: 'hair', subcategory: 'shampoos', bulkPricingTiers: null, bonusRate: 0,
+    isActive: true, isDeleted: false, externalId: null, erpPriceMissing: false, manualPriceApproved: false, manualApprovedPrice: null, ...extra,
+  })
+  const rows = [row('a', 12.35), row('b', 9.99, { brand: 'Other', category: 'face', subcategory: 'creams' }), row('c', 7.77)]
+  const campaign = (patch: object) => keyValueSettingFindUniqueMock.mockImplementation(async ({ where }: { where: { key: string } }) => (where.key === 'promo-campaigns' ? { value: [{
+    id: 'sale', name: 'Sale', description: '', type: 'discount', discountPercent: 35, active: true, startDate: '2020-01-01', endDate: '',
+    targetCategories: [], targetSubcategories: [], targetBrands: [], minOrderAmount: 0, createdAt: '', updatedAt: '', ...patch,
+  }] } : null))
+  const promo = (patch: object) => promoCodeFindFirstMock.mockResolvedValue({
+    id: 'promo', code: 'SALE', active: true, discount: 10, discountType: 'percentage', discountValue: null, maxDiscount: null,
+    minOrder: 0, minEligibleAmount: 0, maxUses: null, perUserLimit: null, usedCount: 0, startsAt: null, expiresAt: null,
+    appliesTo: 'all', productIds: [], brands: [], categories: [], subcategories: [], brandLineIds: [], excludedProductIds: [],
+    excludeSaleItems: false, firstOrderOnly: false, ...patch,
+  })
+  const price = async (promoCode?: string) => {
+    const result = await recomputeOrderPricing({ items: [{ id: 'a', quantity: 2 }, { id: 'b', quantity: 1 }, { id: 'c', quantity: 1 }], promoCode, deliveryMethod: 'pickup', userBonusBalance: null })
+    if (result.discountShares) {
+      expect(result.discountShares.reduce((sum, share) => sum + Math.round(share * 100), 0)).toBe(Math.round(result.discount * 100))
+    }
+    return result
+  }
+  beforeEach(() => {
+    productFindManyMock.mockResolvedValue(rows)
+    promoCodeFindFirstMock.mockResolvedValue(null)
+    keyValueSettingFindUniqueMock.mockResolvedValue(null)
+    brandLineFindManyMock.mockResolvedValue([{ id: 'parent', parentId: null }, { id: 'child', parentId: 'parent' }])
+    productBrandLineFindManyMock.mockResolvedValue([{ productId: 'c', brandLineId: 'child', status: 'active' }])
+  })
+
+  it.each([
+    ['brand', { targetBrands: ['x'] }, [8.64, 0, 2.72]],
+    ['category', { targetCategories: ['face'] }, [0, 3.5, 0]],
+    ['product line', { targetBrandLineIds: ['parent'] }, [0, 0, 2.72]],
+  ])('puts a percent campaign for a %s only on its products', async (_, patch, shares) => {
+    campaign(patch)
+    const result = await price()
+    expect(result.discountShares).toEqual(shares)
+    expect(result.lineDiscounts).toBeUndefined()
+  })
+
+  it('spreads a discount on everything over all lines', async () => {
+    campaign({})
+    expect((await price()).discountShares?.every((share) => share > 0)).toBe(true)
+  })
+
+  it.each([
+    ['products', { appliesTo: 'products', productIds: ['a'] }, [2.47, 0, 0]],
+    ['brands', { appliesTo: 'brands', brands: ['Other'] }, [0, 1, 0]],
+    ['categories, fixed amount', { appliesTo: 'categories', categories: ['hair'], discountType: 'fixed', discountValue: 5 }, [3.8, 0, 1.2]],
+    ['product lines', { appliesTo: 'brand_lines', brandLineIds: ['parent'] }, [0, 0, 0.78]],
+    ['all except one product', { excludedProductIds: ['a'] }, [0, 1, 0.78]],
+    ['a capped percentage', { appliesTo: 'products', productIds: ['a', 'c'], maxDiscount: 1 }, [0.76, 0, 0.24]],
+  ])('puts a promo code for %s only on the goods it covers', async (_, patch, shares) => {
+    promo(patch)
+    const result = await price('SALE')
+    expect(result.promoApplied).toBe(true)
+    expect(result.discountShares).toEqual(shares)
+  })
+
+  it('follows the discount that won, and is absent without one', async () => {
+    campaign({ targetBrands: ['Other'] })
+    promo({ appliesTo: 'products', productIds: ['a'], discount: 50 })
+    expect((await price('SALE')).discountShares).toEqual([12.35, 0, 0])
+    promo({ appliesTo: 'products', productIds: ['a'], discount: 1 })
+    expect((await price('SALE')).discountShares).toEqual([0, 3.5, 0])
+    keyValueSettingFindUniqueMock.mockResolvedValue(null)
+    expect((await price()).discountShares).toBeUndefined()
+  })
+})
+
 describe('getCatalogPrices — variant-linked products', () => {
   type Row = { id: string; price: number; isActive: boolean; isDeleted: boolean; technicalSpecs: Record<string, string> | null; [key: string]: unknown }
   const base = { oldPrice: null, brand: 'Synthetic', category: 'hair', bulkPricingTiers: null, bonusRate: null, externalId: null, erpPriceMissing: false, manualPriceApproved: false, manualApprovedPrice: null }

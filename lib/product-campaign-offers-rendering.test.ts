@@ -66,6 +66,20 @@ describe('campaign offer display', () => {
     expect(html.match(/−25%/g)).toHaveLength(2)
     expect(html).toContain('100')
   })
+  it('shows the gift badge, its name and how many units are needed', () => {
+    const product = { price: 12.5, giftOffers: [
+      { id: 'g', name: 'Лето', giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, minOrderAmount: 50 },
+      { id: 'same', name: '5+2', giftMechanic: 'same_product', buyQuantity: 5, getQuantity: 2, minOrderAmount: 0 },
+    ] } as Product
+    const html = renderToStaticMarkup(React.createElement(ProductCampaignOffers, { product }))
+    expect(html).toContain('2+1')
+    expect(html).toContain('>Лето</span>')
+    expect(html).toContain('При покупке 3 шт. товаров акции 1 шт. с самой низкой ценой — бесплатно')
+    expect(html).toContain('При покупке 7 шт. этого товара 2 шт. — бесплатно')
+    expect(html).toContain('при заказе от')
+    expect(html).not.toContain('>5+2</span>')
+    expect(html).not.toContain('12,5')
+  })
   it('omits the offer when no campaigns match or prices were redacted', () => {
     expect(renderToStaticMarkup(React.createElement(ProductCampaignOffers, { product: {} as Product }))).toBe('')
   })

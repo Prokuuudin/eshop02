@@ -54,6 +54,15 @@ describe('admin order notification', () => {
 
   afterEach(() => vi.unstubAllEnvs())
 
+  it('marks the free units of a gift campaign', async () => {
+    const rule = { campaignId: 'g', giftMechanic: 'cheapest' as const, buyQuantity: 2, getQuantity: 1, maxApplications: null, minOrderAmount: 0 }
+    const { html } = await buildAdminOrderNotificationEmail({ ...ORDER, items: [
+      { ...ORDER.items[0], promotionRules: [rule] },
+      { ...ORDER.items[0], id: 'p2', price: 8, quantity: 1, promotionRules: [rule], promotionDiscount: 8, promotionDiscountedUnits: 1 },
+    ] })
+    expect(html.match(/1 шт\. бесплатно \(−€8\.00\)/g)).toHaveLength(1)
+  })
+
   it('renders all required order data with human-readable Russian labels and discount details', async () => {
     const { subject, html } = await buildAdminOrderNotificationEmail(ORDER)
 

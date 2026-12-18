@@ -3,6 +3,7 @@ import type { Order as PrismaOrder } from '@/generated/prisma/client'
 import { toNum } from './decimal'
 import type { ServerOrder, ServerOrderItem, ServerOrderLegalDetails, ServerPaymentStatus } from './orders-data-types'
 import type { SelectedVariant } from '@/data/products'
+import type { CampaignResult } from '@/lib/promo-campaigns'
 
 /** Product columns an order line snapshot is built from (plus technicalSpecs for variant validation). */
 export const ORDER_ITEM_SNAPSHOT_SELECT = {
@@ -45,13 +46,33 @@ export function buildOrderItemSnapshot(
   }
 }
 
-/** Adds the second-item campaign split of the order discount to a line snapshot. */
+/** Adds the second-item or gift campaign split of the order discount to a line snapshot. */
 export function withPromotionDiscount(
   item: ServerOrderItem,
   line: { campaignId: string; discountedUnits: number; discount: number } | undefined,
+  rules?: ServerOrderItem['promotionRules'],
 ): ServerOrderItem {
-  if (!line || !(line.discount > 0)) return item
-  return { ...item, promotionDiscount: line.discount, promotionDiscountedUnits: line.discountedUnits, promotionId: line.campaignId }
+  const base = rules?.length ? { ...item, promotionRules: rules } : item
+  if (!line || !(line.discount > 0)) return base
+  return { ...base, promotionDiscount: line.discount, promotionDiscountedUnits: line.discountedUnits, promotionId: line.campaignId }
+}
+
+/** Adds the share of a promo code, percent or manual discount, which has no units or rules of its own. */
+export function withDiscountShare(item: ServerOrderItem, share: number | undefined): ServerOrderItem {
+  return share && share > 0 ? { ...item, promotionDiscount: share } : item
+}
+
+/** The same for the line at `index` of a priced order, whoever placed it: customer, staff or API. */
+export function withCampaignSplit(
+  item: ServerOrderItem,
+  index: number,
+  pricing: Pick<CampaignResult, 'lineDiscounts' | 'giftRules'> & { discountShares?: number[] },
+): ServerOrderItem {
+  return withPromotionDiscount(
+    withDiscountShare(item, pricing.discountShares?.[index]),
+    pricing.lineDiscounts?.find((line) => line.index === index),
+    pricing.giftRules?.find((line) => line.index === index)?.rules,
+  )
 }
 
 export function mapDbToServerOrder(row: PrismaOrder): ServerOrder {

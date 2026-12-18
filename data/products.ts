@@ -37,6 +37,8 @@ export interface Product {
   campaignOffers?: Array<{ id: string; discountPercent: number; minOrderAmount: number; name?: string; showOldPrice?: boolean }>
   /** "Second item −X%" badges; the discount itself is computed for the cart on the server. */
   secondItemOffers?: Array<{ id: string; discountPercent: number; minOrderAmount: number; name?: string }>
+  /** "Buy X, get Y free" badges; the free units are computed for the cart on the server. */
+  giftOffers?: Array<{ id: string; giftMechanic: 'cheapest' | 'same_product'; buyQuantity: number; getQuantity: number; minOrderAmount: number; name?: string }>
   rating: number // 0-5
   ratingCount?: number
   reviewCount?: number

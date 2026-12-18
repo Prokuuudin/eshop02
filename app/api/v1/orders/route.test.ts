@@ -178,6 +178,30 @@ describe('/api/v1/orders', () => {
     expect(scheduleImmediateAdminOrderNotification).not.toHaveBeenCalled()
   })
 
+  it('prices and stores the chosen variant and rejects an unknown one', async () => {
+    const specs = { __variantGroupsJson: JSON.stringify([{ name: 'Size', options: [{ value: 'L' }, { value: 'S' }] }]) }
+    productFindMock.mockResolvedValue([{ id: 'p1', title: 'Trusted', stock: 5, technicalSpecs: specs }])
+    pricingMock.mockResolvedValue({
+      items: [{ price: 10, quantity: 3 }], subtotal: 30, discount: 10, tax: 3.47, delivery: 0, total: 20,
+      lineDiscounts: [{ index: 0, campaignId: 'g', discountedUnits: 1, discount: 10 }],
+      giftRules: [{ index: 0, rules: [{ campaignId: 'g' }] }],
+    })
+    const body = (value: string) => ({
+      items: [{ productId: 'p1', quantity: 3, selectedVariants: [{ groupName: 'Size', value }] }], deliveryMethod: 'pickup', pickupStoreId: 'imanta', address: { country: 'LV' },
+    })
+    const response = await POST(request('POST', body('L')))
+    expect(response.status).toBe(201)
+    expect(pricingMock).toHaveBeenCalledWith(expect.objectContaining({ items: [{ id: 'p1', quantity: 3, variantKey: '[["Size","L"]]' }] }), expect.anything())
+    expect((await response.json()).data.order.items[0]).toMatchObject({
+      price: 10, lineKey: 'p1::Size=L', variantLabel: 'Size: L', selectedVariants: [{ groupName: 'Size', value: 'L' }],
+      promotionDiscount: 10, promotionDiscountedUnits: 1, promotionId: 'g', promotionRules: [{ campaignId: 'g' }],
+    })
+    persistMock.mockClear()
+    expect((await POST(request('POST', body('XL')))).status).toBe(400)
+    expect((await POST(request('POST', { ...body('L'), items: [{ productId: 'p1', quantity: 1, selectedVariants: 'L' }] }))).status).toBe(400)
+    expect(persistMock).not.toHaveBeenCalled()
+  })
+
   it('rejects products that are not for sale (no ERP B2B price / inactive) with 409', async () => {
     const { ProductUnavailableError } = await import('@/lib/server-pricing')
     pricingMock.mockRejectedValue(new ProductUnavailableError(['p1']))

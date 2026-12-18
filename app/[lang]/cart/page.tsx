@@ -35,6 +35,8 @@ import { pointsToEuros } from '@/lib/bonus-program';
 import AnimatedPrice from '@/components/AnimatedPrice';
 import { getLocalizedCartItemTitle } from '@/lib/cart-localization';
 import { useCartCampaignOffer } from '@/hooks/useCartCampaignOffer';
+import { GiftHints, GiftNote } from '@/components/GiftNote';
+import { giftLine } from '@/lib/gift-offer-text';
 import { useRemoveUnsellableCartItems } from '@/hooks/useRemoveUnsellableCartItems';
 
 export default function CartPage(): React.ReactElement {
@@ -169,7 +171,8 @@ export default function CartPage(): React.ReactElement {
                             const minQuantity = getMinimumOrderQuantity(item);
                             const unitPrice = calculatePrice(item, item.quantity);
                             const localizedTitle = getLocalizedCartItemTitle(item, language, t);
-                            const isSelected = selectedItemIds.includes(item.lineKey);
+                            const offerIndex = selectedItemIds.indexOf(item.lineKey);
+                            const isSelected = offerIndex >= 0;
                             return (
                                 <div
                                     key={item.lineKey}
@@ -227,6 +230,12 @@ export default function CartPage(): React.ReactElement {
                                             <div className="cart__item-unitprice text-primary font-bold mt-2">
                                                 {formatCurrency(unitPrice)}
                                             </div>
+                                            {isSelected && (
+                                                <>
+                                                    <GiftNote gift={giftLine(campaignOffer, offerIndex)} />
+                                                    <GiftHints hints={campaignOffer.giftHints?.filter((hint) => hint.index === offerIndex)} />
+                                                </>
+                                            )}
                                         </div>
                                     </div>
 
@@ -315,6 +324,10 @@ export default function CartPage(): React.ReactElement {
                                 formatCurrency={formatCurrency}
                             />
                         )}
+
+                        <div className="cart__summary-gift mb-4 empty:hidden">
+                            <GiftHints hints={campaignOffer.giftHints?.filter((hint) => hint.index === undefined)} />
+                        </div>
 
                         <div className="cart__summary-breakdown space-y-3 text-sm border-b border-border pb-4 text-gray-700 dark:text-gray-300">
                             {discount > 0 && (

@@ -66,6 +66,7 @@ import { getLocaleConfig } from '@/lib/locale-config-server-store'
 import { getShippingSettings } from '@/lib/shipping-settings-server'
 import { DEFAULT_COMMERCE_SETTINGS } from '@/lib/commerce-settings'
 import { getDeliveryLocations } from '@/lib/delivery-locations'
+import { buildVariantKey } from '@/lib/product-variants'
 import { POST } from './route'
 
 
@@ -197,6 +198,34 @@ it('rejects a released idempotent checkout instead of clearing the customer cart
     const charged = vi.mocked(createPayseraPaymentForOrder).mock.calls[0][0] as unknown as { total: number; discount: number; items: unknown[] }
     expect(charged).toMatchObject({ discount: 12.5, total: 42.5 })
     expect(charged.items).toEqual([expect.objectContaining({ promotionDiscount: 12.5, promotionDiscountedUnits: 1, promotionId: 'brand-2nd' })])
+  })
+
+  const giftPricing = {
+    items: [{ id: 'p1', price: 25, quantity: 3, bonusRate: 0, fromCatalog: true }, { id: 'p1', price: 25, quantity: 1, bonusRate: 0, fromCatalog: true }],
+    subtotal: 100, discount: 25, tax: 13.02, delivery: 0, bonusSpent: 0, bonusEarned: 0, total: 75, promoApplied: false, campaignApplied: true, campaignName: '2+1',
+    lineDiscounts: [{ index: 0, campaignId: 'g', discountedUnits: 1, discount: 25 }],
+    giftRules: [0, 1].map((index) => ({ index, rules: [{ campaignId: 'g', giftMechanic: 'cheapest' as const, buyQuantity: 2, getQuantity: 1, maxApplications: null, minOrderAmount: 0 }] })),
+  }
+
+  it('stores the gift units and the rule of every participating line', async () => {
+    vi.mocked(recomputeOrderPricing).mockResolvedValue(giftPricing)
+    const res = await POST(makeRequest({ ...VALID_ORDER, items: [{ id: 'p1', quantity: 3 }, { id: 'p1', quantity: 1 }] }))
+    expect(res.status).toBe(200)
+    const items = (await res.json()).order.items
+    expect(items[0]).toMatchObject({ price: 25, promotionDiscount: 25, promotionDiscountedUnits: 1, promotionId: 'g', promotionRules: giftPricing.giftRules[0].rules })
+    expect(items[1]).toMatchObject({ promotionRules: giftPricing.giftRules[1].rules })
+    expect(items[1]).not.toHaveProperty('promotionDiscount')
+  })
+
+  it('asks the customer to confirm when the total they saw is no longer the price', async () => {
+    vi.mocked(recomputeOrderPricing).mockResolvedValue(giftPricing)
+    const res = await POST(makeRequest({ ...VALID_ORDER, expectedTotal: 50 }))
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'order_total_changed', total: 75, discount: 25 })
+    expect(scheduleImmediateAdminOrderNotification).not.toHaveBeenCalled()
+    expect((await POST(makeRequest({ ...VALID_ORDER, expectedTotal: 75.004 }))).status).toBe(200)
+    expect((await POST(makeRequest(VALID_ORDER))).status).toBe(200)
+    expect((await POST(makeRequest({ ...VALID_ORDER, expectedTotal: '75' }))).status).toBe(400)
   })
 
   it('rejects unsupported countries before creating an order', async () => {
@@ -753,7 +782,7 @@ it('rejects a released idempotent checkout instead of clearing the customer cart
 
   it('tells pricing which variant a line holds, so identical-product campaigns count variants apart', async () => {
     await POST(makeRequest({ ...VALID_ORDER, items: [{ id: 'p1', quantity: 2, selectedVariants: [{ groupName: 'Size', value: '500ml' }] }] }))
-    expect(recomputeOrderPricing).toHaveBeenCalledWith(expect.objectContaining({ items: [{ id: 'p1', quantity: 2, variantKey: 'p1::Size=500ml' }] }), fakeTx)
+    expect(recomputeOrderPricing).toHaveBeenCalledWith(expect.objectContaining({ items: [{ id: 'p1', quantity: 2, variantKey: buildVariantKey([{ groupName: 'Size', value: '500ml' }]) }] }), fakeTx)
   })
 
   it('B1: a variant the product does not offer rejects the order', async () => {

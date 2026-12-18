@@ -3,6 +3,8 @@
 import { Button } from '@/components/ui/button';
 import type { DeliveryMethod } from '@/lib/orders-store';
 import { formatEuro } from '@/lib/utils';
+import { GiftHints, GiftNote } from '@/components/GiftNote';
+import { giftLine } from '@/lib/gift-offer-text';
 import type { useNewOrderPage } from './useNewOrderPage';
 
 type State = ReturnType<typeof useNewOrderPage>;
@@ -31,6 +33,8 @@ export default function OrderSummary({ state, deliveryOptions }: Props): React.R
         discountFromPromo,
         discountFromManual,
         discount,
+        giftOffer,
+        giftApplies,
         deliveryCost,
         total,
         handleSubmit,
@@ -56,11 +60,9 @@ export default function OrderSummary({ state, deliveryOptions }: Props): React.R
                 {/* Items */}
                 {items.length > 0 && (
                     <div className="space-y-1">
-                        {items.map((item) => (
-                            <div
-                                key={item.product.id}
-                                className="flex justify-between text-sm gap-2"
-                            >
+                        {items.map((item, index) => (
+                            <div key={item.product.id}>
+                            <div className="flex justify-between text-sm gap-2">
                                 <span className="truncate text-foreground flex-1">
                                     {item.product.title} ×{item.quantity}
                                 </span>
@@ -68,7 +70,10 @@ export default function OrderSummary({ state, deliveryOptions }: Props): React.R
                                     {formatEuro(item.unitPrice * item.quantity, locale)}
                                 </span>
                             </div>
+                            <GiftNote gift={giftApplies && giftOffer ? giftLine(giftOffer, index) : null} />
+                            </div>
                         ))}
+                        <GiftHints hints={giftOffer?.giftHints} />
                     </div>
                 )}
         
@@ -84,7 +89,9 @@ export default function OrderSummary({ state, deliveryOptions }: Props): React.R
                             <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
                                 <span>
                                     {l('Скидка', 'Discount', 'Atlaide')}
-                                    {promoResult &&
+                                    {giftApplies
+                                        ? giftOffer?.campaignName ? ` (${giftOffer.campaignName})` : ''
+                                        : promoResult &&
                                     discountFromPromo >= discountFromManual
                                         ? ` (${promoResult.code})`
                                         : manualDiscountPct

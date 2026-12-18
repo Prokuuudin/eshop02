@@ -17,7 +17,7 @@ const BRAND = 'E2E Price Brand'
 
 const expectNoLeak = (body: string, label: string): void => {
   for (const amount of [...TEXT_AMOUNTS, ...ADJUSTMENTS, ...SHADE_AMOUNTS]) expect(body, `${label}: ${amount}`).not.toContain(amount)
-  for (const field of ['priceAdjustment', 'bulkPricingTiers', 'pricePerUnit', 'campaignOffers']) expect(body, `${label}: ${field}`).not.toContain(field)
+  for (const field of ['priceAdjustment', 'bulkPricingTiers', 'pricePerUnit', 'campaignOffers', 'giftOffers']) expect(body, `${label}: ${field}`).not.toContain(field)
   expect(body, `${label}: price field`).not.toMatch(/\\?"(?:price|oldPrice)\\?":\s*\\?"?\d/)
 }
 const expectVisibleContains = (body: string, text: string, label: string): void => {

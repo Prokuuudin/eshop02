@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { MAIL_LIMITS, parseMailDocument, type MailBlock, type MailDocument, type MailTextNode } from '@/lib/mailings/document';
 import { UNSUBSCRIBE_LABELS, renderMailDocument } from '@/lib/mailings/render-document';
 import {
-    blockAllowance, createBlockDrag, draftHasContent, duplicateBlock, emptyMailDocument, errorBlockIndex, followSubjectAlt, insertBlock, mailErrorMessage, moveBlock, newBlock,
-    previewMailHtml, removeBlock, subjectAlt, textNodesToTiptap, tiptapToTextNodes, validateForSend, type TiptapNode,
+    blockAllowance, createBlockDrag, draftHasContent, duplicateBlock, emptyMailDocument, errorBlockIndex, followSubjectAlt, insertBlock, letterProblems, mailErrorMessage, moveBlock, newBlock,
+    previewMailHtml, removeBlock, subjectAlt, textNodesToTiptap, tiptapToTextNodes, problemBlocks, type TiptapNode,
 } from './mail-editor-model';
 
 const ASSET = 'broadcast-banner-00000000-0000-4000-8000-000000000001.png';
@@ -162,33 +162,53 @@ describe('block operations', () => {
     });
 });
 
-describe('validateForSend and messages', () => {
+describe('letterProblems and messages', () => {
     const doc = (blocks: MailBlock[]): MailDocument => ({ version: 1, blocks });
 
     it('asks for a subject and some text', () => {
-        expect(validateForSend(' ', doc([textBlock('a', hello)]))).toEqual({ error: 'subject_required' });
-        expect(validateForSend('x'.repeat(MAIL_LIMITS.subject + 1), doc([textBlock('a', hello)]))?.error).toBe('subject_too_long');
-        expect(validateForSend('Tēma', emptyMailDocument())).toEqual({ error: 'body_required' });
-        expect(validateForSend('Tēma', doc([textBlock('a', hello)]))).toBeNull();
+        expect(letterProblems(' ', doc([textBlock('a', hello)]))).toEqual([{ error: 'subject_required' }]);
+        expect(letterProblems('x'.repeat(MAIL_LIMITS.subject + 1), doc([textBlock('a', hello)]))).toEqual([{ error: 'subject_too_long', max: MAIL_LIMITS.subject }]);
+        expect(letterProblems('Tēma', emptyMailDocument())).toEqual([{ error: 'body_required' }]);
+        // Spaces alone are no text, as for the server.
+        expect(letterProblems('Tēma', doc([textBlock('a', [{ type: 'paragraph', children: [{ text: '  ' }] }])]))).toEqual([{ error: 'body_required' }]);
+        expect(letterProblems('Tēma', doc([textBlock('a', hello)]))).toEqual([]);
     });
 
     it('reports unfinished blocks with their position, as the server does', () => {
         // An image without a description is a decorative image: it does not block the send.
-        expect(validateForSend('Tēma', doc([textBlock('a', hello), { id: 'i', type: 'image', asset: ASSET, alt: '' }]))).toBeNull();
+        expect(letterProblems('Tēma', doc([textBlock('a', hello), { id: 'i', type: 'image', asset: ASSET, alt: '' }]))).toEqual([]);
 
-        const unfinished = validateForSend('Tēma', doc([textBlock('a', hello), { id: 'c', type: 'button', label: ' ', link: '/lv/catalog', align: 'left' }]));
+        const [unfinished] = letterProblems('Tēma', doc([textBlock('a', hello), { id: 'c', type: 'button', label: ' ', link: '/lv/catalog', align: 'left' }]));
         expect(unfinished).toMatchObject({ error: 'invalid_document', path: 'blocks.1.label', reason: 'required' });
         expect(errorBlockIndex(unfinished?.path)).toBe(1);
         expect(mailErrorMessage(unfinished!, ru)).toBe('Введите текст кнопки (блок 2).');
         expect(mailErrorMessage(unfinished!, en)).toBe('Enter the button text (block 2).');
         expect(mailErrorMessage(unfinished!, lv)).toBe('Ievadiet pogas tekstu (2. bloks).');
 
-        const badLink = validateForSend('Tēma', doc([textBlock('a', hello), { id: 'c', type: 'button', label: 'Uz', link: 'javascript:alert(1)', align: 'left' }]));
+        const [badLink] = letterProblems('Tēma', doc([textBlock('a', hello), { id: 'c', type: 'button', label: 'Uz', link: 'javascript:alert(1)', align: 'left' }]));
         expect(badLink).toMatchObject({ path: 'blocks.1.link', reason: 'invalid_link' });
         expect(mailErrorMessage(badLink!, en)).toContain('https://');
 
-        const noImage = validateForSend('Tēma', doc([textBlock('a', hello), { id: 'i', type: 'image', asset: '', alt: 'x' }]));
+        const [noImage] = letterProblems('Tēma', doc([textBlock('a', hello), { id: 'i', type: 'image', asset: '', alt: 'x' }]));
         expect(mailErrorMessage(noImage!, ru)).toBe('Выберите изображение (блок 2).');
+    });
+
+    it('collects every problem at once, names each block and marks it once', () => {
+        const letter = doc([
+            textBlock('a', [{ type: 'paragraph', children: [] }]),
+            { id: 'i', type: 'image', asset: '', alt: '' },
+            { id: 'b', type: 'button', label: '', link: '', align: 'center' },
+            { id: 'j', type: 'image', asset: '', alt: '' },
+        ]);
+        const problems = letterProblems('', letter);
+        expect(problems.map((problem) => problem.path ?? problem.error)).toEqual([
+            'subject_required', 'blocks.1.asset', 'blocks.2.label', 'blocks.2.link', 'blocks.3.asset', 'body_required',
+        ]);
+        expect(problemBlocks(problems)).toEqual([1, 2, 3]);
+        expect(problems.slice(1, 3).map((problem) => mailErrorMessage(problem, ru))).toEqual(['Выберите изображение (блок 2).', 'Введите текст кнопки (блок 3).']);
+        // Fixing one block leaves the others reported.
+        const fixed = doc([textBlock('a', hello), { id: 'i', type: 'image', asset: ASSET, alt: '' }, ...letter.blocks.slice(2)]);
+        expect(problemBlocks(letterProblems('Tēma', fixed))).toEqual([2, 3]);
     });
 
     it('image descriptions follow the subject until edited by hand', () => {
@@ -212,7 +232,7 @@ describe('validateForSend and messages', () => {
     });
 
     it('explains the server limits', () => {
-        const long = validateForSend('Tēma', doc([textBlock('a', [{ type: 'paragraph', children: [{ text: 'x'.repeat(3000) }, { text: 'y'.repeat(3000), bold: true }] }])]));
+        const [long] = letterProblems('Tēma', doc([textBlock('a', [{ type: 'paragraph', children: [{ text: 'x'.repeat(3000) }, { text: 'y'.repeat(3000), bold: true }] }])]));
         expect(long).toMatchObject({ error: 'invalid_document', reason: 'too_long', path: 'blocks.0' });
         expect(mailErrorMessage(long!, ru)).toBe('Превышен допустимый размер (блок 1): сократите текст.');
         expect(mailErrorMessage({ error: 'rendered_too_large' }, lv)).toContain('90 KB');

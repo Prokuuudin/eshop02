@@ -4,7 +4,7 @@
  * MailDocument is the only content that leaves the editor; Tiptap's HTML is never used.
  */
 import {
-    MAIL_LIMITS, applyDocumentVars, documentHasText, isMailLink, parseMailDocument,
+    MAIL_LIMITS, applyDocumentVars, documentHasText, isMailLink, mailDocumentProblems,
     type MailBlock, type MailDocument, type MailInline, type MailTextNode,
 } from '@/lib/mailings/document';
 import { renderMailDocument } from '@/lib/mailings/render-document';
@@ -250,19 +250,22 @@ export type MailDocumentUpdate = MailDocument | ((current: MailDocument) => Mail
 export type MailHint = { error: string; path?: string; reason?: string; max?: number };
 
 /**
- * The document as it will be sent: blocks the administrator left unfinished are kept, so the
- * same strict schema as on the server reports them (nothing is dropped silently).
+ * Everything that keeps the letter from being sent, not only the first problem, in the order of
+ * the form: the subject, the blocks, the text. The rules are the server's: the same strict schema,
+ * and a text of spaces alone says nothing. Blocks left unfinished are reported, never dropped.
  */
+export function letterProblems(subject: string, doc: MailDocument): MailHint[] {
+    const problems: MailHint[] = [];
+    if (!subject.trim()) problems.push({ error: 'subject_required' });
+    else if (subject.trim().length > MAIL_LIMITS.subject) problems.push({ error: 'subject_too_long', max: MAIL_LIMITS.subject });
+    problems.push(...mailDocumentProblems(doc));
+    if (!documentHasText(doc)) problems.push({ error: 'body_required' });
+    return problems;
+}
 
-export function validateForSend(subject: string, doc: MailDocument): MailHint | null {
-    if (!subject.trim()) return { error: 'subject_required' };
-    if (subject.trim().length > MAIL_LIMITS.subject) return { error: 'subject_too_long', max: MAIL_LIMITS.subject };
-    const parsed = parseMailDocument(doc);
-    if (!parsed.ok) return parsed;
-    if (documentTextLength(parsed.doc) === 0 || !parsed.doc.blocks.some((b) => b.type === 'text' && textNodesLength(b.content) > 0)) {
-        return { error: 'body_required' };
-    }
-    return null;
+/** Blocks (0-based) the problems point to, for highlighting in the editor. */
+export function problemBlocks(problems: MailHint[]): number[] {
+    return [...new Set(problems.map((problem) => errorBlockIndex(problem.path)).filter((index) => index !== null))];
 }
 
 // ── preview ───────────────────────────────────────────────────────────────────────────────────
@@ -330,6 +333,9 @@ export function mailErrorMessage(error: { error?: string; path?: string; reason?
         case 'image_https_unavailable': return l('Изображения сейчас нельзя отправить: адрес сайта не https.', 'Images cannot be sent now: the site address is not https.', 'Attēlus pašlaik nevar nosūtīt: vietnes adrese nav https.');
         case 'unsubscribe_unavailable': return l('Отправка недоступна: не настроена ссылка отписки.', 'Sending is unavailable: the unsubscribe link is not configured.', 'Sūtīšana nav pieejama: nav iestatīta atteikšanās saite.');
         case 'audience_required': return l('Выберите получателей рассылки.', 'Choose the recipients of the mailing.', 'Izvēlieties izsūtnes saņēmējus.');
+        case 'audience_counting': return l('Дождитесь подсчёта получателей.', 'Wait until the recipients are counted.', 'Uzgaidiet, līdz saņēmēji būs saskaitīti.');
+        case 'audience_failed': return l('Не удалось подсчитать получателей. Повторите подсчёт.', 'The recipients could not be counted. Count again.', 'Neizdevās saskaitīt saņēmējus. Saskaitiet vēlreiz.');
+        case 'attachments_uploading': return l('Дождитесь загрузки вложений.', 'Wait until the attachments are uploaded.', 'Uzgaidiet, līdz pielikumi būs augšupielādēti.');
         case 'template_conflict': return l('Шаблон уже изменён в другой вкладке или другим администратором. Выберите вариант в строке шаблона.', 'The template was already changed in another tab or by another administrator. Choose an option in the template line.', 'Veidne jau ir mainīta citā cilnē vai cita administratora. Izvēlieties iespēju veidnes rindā.');
         case 'no_recipients': return l('Нет получателей, которым можно отправить это письмо.', 'No recipient may receive this letter.', 'Nav saņēmēju, kuriem drīkst sūtīt šo vēstuli.');
         case 'too_many_recipients': return l(`Больше ${error.max ?? 500} получателей. Выберите более узкую аудиторию.`, `More than ${error.max ?? 500} recipients. Select a narrower audience.`, `Vairāk nekā ${error.max ?? 500} saņēmēju. Izvēlieties šaurāku auditoriju.`);

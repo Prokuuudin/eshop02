@@ -62,7 +62,7 @@ function MarketingScenario({ start, canMarketingEmail, canNotify, opened, seed, 
                 when={canSchedule && !persistence.readonly
                     ? <ScheduleMode planned={planned} setPlanned={setPlanned} disabled={state.busy || scheduling} idPrefix="mailing-marketing" />
                     : undefined} />
-            {canSchedule && planned && <CreateSchedule key={content.audience?.kind ?? 'none'} draft={persistence} disabled={state.busy}
+            {canSchedule && planned && <CreateSchedule draft={persistence} disabled={state.busy}
                 setBusy={setScheduling} />}
         </div>
     );

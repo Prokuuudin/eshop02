@@ -13,9 +13,10 @@ import { previewMailHtml } from '../editor/mail-editor-model'
 import { channelLabel } from '../AccountRecipientPicker'
 import { MailingsTabs } from '../MailingsTabs'
 import { MAILINGS_PATH } from '../mailing-model'
-import { EstimateSummary, ScheduleNotice, useScheduleEstimate } from './CreateSchedule'
+import { ScheduleAudienceCount, ScheduleNotice } from './CreateSchedule'
 import { EditSchedule } from './EditSchedule'
 import { ScheduleTimeFields, offsetLabel, useScheduleTime } from './ScheduleTimeFields'
+import { useScheduleEstimate } from './useScheduleEstimate'
 import {
   awaitingWorker, jsonBody, SCHEDULE_POLL_MS, scheduleActionNotice, scheduleErrorText, ScheduleApiError, scheduleRequest, scheduleStatus,
   type ScheduleAction, type ScheduleDetail, type Schedule,
@@ -27,20 +28,12 @@ function channels(mailing: Schedule): 'both' | 'app' | 'email' {
 
 function EstimateDetails({ item }: { item: ScheduleDetail }): React.ReactElement | null {
   if (!item.content || !item.audience || item.mailSendId) return null
-  return <EstimateAction item={item} content={item.content} audience={item.audience} />
+  return <AudienceEstimate item={item} content={item.content} audience={item.audience} />
 }
-function EstimateAction({ item, content, audience }: {
+function AudienceEstimate({ item, content, audience }: {
   item: ScheduleDetail; content: NonNullable<ScheduleDetail['content']>; audience: NonNullable<ScheduleDetail['audience']>
 }): React.ReactElement {
-  const { l } = useAdminLocale()
-  const preview = useScheduleEstimate(item.scenario, content, audience)
-  return <div className="space-y-2">
-    <Button type="button" variant="outline" disabled={preview.estimating} onClick={() => void preview.estimate()}>
-      {l('Оценить аудиторию', 'Estimate audience', 'Aplēst auditoriju')}
-    </Button>
-    {preview.current && <EstimateSummary estimate={preview.current} />}
-    {preview.estimateError && <p role="alert" className="text-destructive">{scheduleErrorText(preview.estimateError, l)}</p>}
-  </div>
+  return <ScheduleAudienceCount preview={useScheduleEstimate(item.scenario, content, audience)} />
 }
 
 function ContentPreview({ item }: { item: ScheduleDetail }): React.ReactElement | null {

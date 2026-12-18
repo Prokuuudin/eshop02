@@ -11,11 +11,12 @@ import {
 } from '@/lib/notification-eligibility';
 import type { MailHint } from './editor/mail-editor-model';
 import type { MailDraft } from './editor/useMailDraft';
+import { audienceBlocker, mailingBlockers } from './mailing-blockers';
 import type { DraftSendBridge } from './useDraftPersistence';
 import type { NotificationFilter } from './mailing-model';
 import {
     ACCOUNT_MAX_RECIPIENTS, MAX_ATTACHMENTS, accountSendBody, cardFromLetter, cardHasContent, channelCreatesCard,
-    channelSendsEmail, emptyAccountCard, validateAccountSend, type AccountCard, type UploadedAttachment,
+    channelSendsEmail, contentProblems, emptyAccountCard, type AccountCard, type UploadedAttachment,
 } from './account-send-model';
 
 const PAGE_SIZE = 50;
@@ -91,6 +92,7 @@ function useAccountSendState({ type, draft, initialFilter, active, initial, draf
     const [uploadError, setUploadError] = useState('');
     const [preview, setPreview] = useState<AccountPreview | null>(null);
     const [previewErrorKey, setPreviewErrorKey] = useState('');
+    const [previewAttempt, setPreviewAttempt] = useState(0);
     // Refreshed after a send: consents and opt-outs may have changed meanwhile.
     const [version, setVersion] = useState(0);
     const [sending, setSending] = useState(false);
@@ -151,9 +153,10 @@ function useAccountSendState({ type, draft, initialFilter, active, initial, draf
                 .catch((error) => { if (!(error instanceof DOMException && error.name === 'AbortError')) setPreviewErrorKey(requestKey); });
         }, 400);
         return () => { clearTimeout(timer); controller.abort(); };
-    }, [active, selectedIds, type, channel, version]);
+    }, [active, selectedIds, type, channel, version, previewAttempt]);
     const currentPreview = preview?.key === previewKey ? preview : null;
     const previewFailed = !currentPreview && previewErrorKey === previewKey;
+    const retryPreview = () => { setPreviewErrorKey(''); setPreviewAttempt((n) => n + 1); };
 
     /** A hint for the list; the server plans again for the dry-run and the send. */
     const planFor = (u: AccountUser) => narrowPlan(planRecipient(type, u), channel);
@@ -219,10 +222,19 @@ function useAccountSendState({ type, draft, initialFilter, active, initial, draf
 
     const sendsEmail = channelSendsEmail(channel);
     const createsCard = channelCreatesCard(channel);
-    const validation = validateAccountSend({ channel, subject: draft.subject, doc: draft.docForSend, card, attachments, recipients: selectedIds.size });
     const nothingDelivered = currentPreview !== null && currentPreview.app === 0 && currentPreview.email === 0;
+    const audienceHint: MailHint | null = nothingDelivered ? { error: 'channel_empty' }
+        : currentPreview && !currentPreview.unsubscribeAvailable ? { error: 'unsubscribe_unavailable' }
+        : audienceBlocker(selectedIds.size > 0, currentPreview
+            ? { recipients: currentPreview.selected, overLimit: selectedIds.size > ACCOUNT_MAX_RECIPIENTS }
+            : previewFailed ? 'failed' : 'counting');
+    /** Why the send button is not available; `confirmed`: the service notification's own checkbox. */
+    const blockersFor = (confirmed: boolean): MailHint[] => mailingBlockers({
+        content: contentProblems({ channel, letter: draft.problems, card, attachments: attachments.length }), audience: audienceHint, uploading, confirmed,
+    });
+    const blockers = blockersFor(true);
     const checkHistory = needsHistoryCheck(sendError?.hint.error);
-    const canSend = !sending && !checkHistory && !uploading && !validation && currentPreview !== null && !nothingDelivered && currentPreview.unsubscribeAvailable;
+    const canSend = !sending && !checkHistory && blockers.length === 0;
 
     // Unsent account content: the card and attachments (the letter is the draft's own).
     const key = useMemo(() => JSON.stringify([card, attachments.map((a) => a.path)]), [card, attachments]);
@@ -232,7 +244,7 @@ function useAccountSendState({ type, draft, initialFilter, active, initial, draf
 
     const send = async () => {
         if (sendingRef.current || checkHistory) return;
-        if (validation) { setSendError({ hint: validation, key: inputKey }); return; }
+        if (blockers.length) return;
         sendingRef.current = true;
         setSending(true);
         setResult(null);
@@ -286,11 +298,11 @@ function useAccountSendState({ type, draft, initialFilter, active, initial, draf
     return {
         type, users, usersLoading, search, setSearch, filter, setFilter, page, setPage, total, pageSize: PAGE_SIZE,
         selectedIds, toggleUser, selectPage, deselectPage, pageSelected, clearSelection, removeUnreachable, planFor,
-        preview: currentPreview, previewFailed, nothingDelivered,
+        preview: currentPreview, previewFailed, retryPreview,
         channel, setChannel, sendsEmail, createsCard,
         card, setCard, fillCardFromLetter,
         attachments, uploading, uploadError, uploadAttachments, removeAttachment,
-        validation, canSend, dirty, sending, result, sendError: shownError, send,
+        blockers, blockersFor, canSend, dirty, sending, result, sendError: shownError, send,
     };
 }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -10,7 +10,8 @@ import { NOTIFICATION_ACCENT } from '@/lib/mailings/render-email';
 import { SERVICE_FILTERS, SERVICE_TYPES, type ServiceFilter, type ServiceNotificationType } from './mailing-model';
 import { MailContentFields } from './editor/MailContentFields';
 import { useMailDraft } from './editor/useMailDraft';
-import { errorBlockIndex, mailErrorMessage } from './editor/mail-editor-model';
+import { errorBlockIndex } from './editor/mail-editor-model';
+import { MailingBlockers } from './MailingBlockers';
 import { SendErrorNotice } from './SendFeedback';
 import { CreateSchedule, ScheduleMode } from './scheduled/CreateSchedule';
 import { useMailingScheduling } from './MailingsTabs';
@@ -79,7 +80,8 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
     })[value];
     const letters = s.preview ? (s.preview.emailAddresses ?? s.preview.email) : 0;
     const errorBlock = errorBlockIndex(s.sendError?.path);
-    const hint = s.validation ?? (s.nothingDelivered ? { error: 'channel_empty' } : !confirmedService ? { error: 'service_confirm' } : null);
+    const reasonsId = useId();
+    const blockers = s.blockersFor(confirmedService);
     const send = async () => {
         await s.send();
         setConfirmedService(false);
@@ -118,7 +120,7 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
             </section>
 
             {s.sendsEmail ? (
-                <MailContentFields draft={draft} idPrefix={ID} disabled={locked} errorBlock={errorBlock} accent={NOTIFICATION_ACCENT[type]} unsubscribe={false} />
+                <MailContentFields draft={draft} idPrefix={ID} disabled={locked} errorBlock={errorBlock} markProblems accent={NOTIFICATION_ACCENT[type]} unsubscribe={false} />
             ) : (
                 <p className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
                     {l('Выбран канал «Только личный кабинет»: письмо не отправляется.', 'The channel is «Account only»: no letter is sent.', 'Izvēlēts kanāls «Tikai konts»: vēstule netiek sūtīta.')}
@@ -133,7 +135,7 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
             </label>
 
             {canSchedule && !persistence.readonly && <ScheduleMode planned={planned} setPlanned={setPlanned} disabled={s.sending || scheduling} idPrefix={ID} />}
-            {canSchedule && planned ? <CreateSchedule draft={persistence} disabled={s.sending || !confirmedService} setBusy={setScheduling} /> : <div className="flex flex-wrap items-center gap-3">
+            {canSchedule && planned ? <CreateSchedule draft={persistence} disabled={s.sending} confirmed={confirmedService} setBusy={setScheduling} /> : <div className="space-y-2">
                 {!needsHistoryCheck(s.sendError?.error) && <ConfirmActionDialog
                     title={l('Подтвердите отправку', 'Confirm sending', 'Apstipriniet nosūtīšanu')}
                     description={l(
@@ -145,14 +147,14 @@ export function ServiceNotificationComposer({ start, opened, seed, active, onDra
                     cancelLabel={l('Отмена', 'Cancel', 'Atcelt')}
                     onConfirm={() => void send()}
                     trigger={
-                        <Button disabled={!s.canSend || !confirmedService || locked}>
+                        <Button disabled={!s.canSend || blockers.length > 0 || locked} aria-describedby={reasonsId}>
                             {s.sending
                                 ? l('Отправка…', 'Sending…', 'Sūta…')
                                 : l(`Отправить: писем ${letters}, в кабинет ${s.preview?.app ?? 0}`, `Send: ${letters} letters, ${s.preview?.app ?? 0} cards`, `Nosūtīt: ${letters} vēstules, ${s.preview?.app ?? 0} kartītes`)}
                         </Button>
                     }
                 />}
-                {!s.sendError && hint && <span className="text-xs text-muted-foreground">{mailErrorMessage(hint, l)}</span>}
+                <MailingBlockers id={reasonsId} blockers={locked || needsHistoryCheck(s.sendError?.error) ? [] : blockers} title={l('Чтобы отправить уведомление:', 'To send the notification:', 'Lai nosūtītu paziņojumu:')} />
             </div>}
 
             {s.sendError && <SendErrorNotice error={s.sendError} />}

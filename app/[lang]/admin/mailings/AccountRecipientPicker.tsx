@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import type { AppExclusion, EmailExclusion, NotificationChannelChoice } from '@/lib/notification-eligibility';
 import { ACCOUNT_MAX_RECIPIENTS } from './account-send-model';
+import { AudienceCountFailed } from './MailingBlockers';
 import type { NotificationFilter } from './mailing-model';
 import type { AccountSendState } from './useAccountSend';
 
@@ -154,7 +155,7 @@ export function AccountRecipientPicker({ state, filters, idPrefix, disabled }: {
                 <div className="space-y-1 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs" aria-live="polite">
                     {!preview ? (
                         s.previewFailed
-                            ? <p className="text-destructive">{l('Не удалось рассчитать получателей. Сервер проверит всё при отправке.', 'Could not calculate recipients. The server checks everything when sending.', 'Neizdevās aprēķināt saņēmējus. Serveris visu pārbaudīs sūtīšanas brīdī.')}</p>
+                            ? <AudienceCountFailed onRetry={s.retryPreview} />
                             : <p className="text-muted-foreground">{l('Расчёт получателей…', 'Calculating recipients…', 'Aprēķina saņēmējus…')}</p>
                     ) : (
                         <>

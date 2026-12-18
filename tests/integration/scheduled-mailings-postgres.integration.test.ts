@@ -274,19 +274,53 @@ suite('scheduled mailing HTTP API on isolated PostgreSQL', () => {
   it('estimates dynamic and manual accounts using live channel settings', async () => {
     const { POST: estimate } = await import('@/app/api/admin/mailings/scheduled/estimate/route')
     await db.user.update({ where: { id: other.id }, data: { notificationsSubscribed: true, notificationChannel: 'app' } })
-    const content = { ...body, type: 'info', channel: 'both', card: { ...body.card, title: 'Card', message: 'Synthetic' } }
+    const delivery = { scenario: 'notification', type: 'info', channel: 'both' }
     try {
-      const manual = await estimate(json({ scenario: 'notification', content, audience: { kind: 'accounts_manual', ids: [other.id] } }))
+      const manual = await estimate(json({ ...delivery, audience: { kind: 'accounts_manual', ids: [other.id] } }))
       expect(manual.status).toBe(200)
       expect(await manual.json()).toEqual({ estimate: { recipients: 1, app: 1, email: 0, overLimit: false } })
-      const all = await estimate(json({ scenario: 'notification', content, audience: { kind: 'accounts_all' } }))
+      const all = await estimate(json({ ...delivery, audience: { kind: 'accounts_all' } }))
       expect(all.status).toBe(200)
       expect((await all.json()).estimate.app).toBeGreaterThanOrEqual(1)
-      const segment = await estimate(json({ scenario: 'notification', content, audience: { kind: 'accounts_segment', segment: 'vip' } }))
+      const segment = await estimate(json({ ...delivery, audience: { kind: 'accounts_segment', segment: 'vip' } }))
       expect(segment.status).toBe(200)
     } finally {
       await db.user.update({ where: { id: other.id }, data: { notificationsSubscribed: false } })
     }
+  })
+
+  it('counts without the letter, while creating and editing still refuse an unfinished one', async () => {
+    const { POST: estimate } = await import('@/app/api/admin/mailings/scheduled/estimate/route')
+    const broadcast = { scenario: 'marketing', type: 'promo', channel: 'email', audience }
+    const counted = await estimate(json(broadcast))
+    expect(counted.status).toBe(200)
+    expect((await counted.json()).estimate).toMatchObject({ app: 0, overLimit: false })
+    for (const [change, error] of [
+      [{ type: 'info' }, 'invalid_content'], [{ scenario: 'notification' }, 'invalid_content'],
+      [{ scenario: 'notification', type: 'info' }, 'audience_channel_mismatch'], [{ channel: 'both' }, 'audience_channel_mismatch'],
+      [{ content: body }, 'invalid_schedule'], [{ audience: { kind: 'accounts_manual', ids: [] } }, 'invalid_schedule'],
+    ] as const) {
+      const refused = await estimate(json({ ...broadcast, ...change }))
+      expect(refused.status).toBe(400)
+      expect((await refused.json()).error).toBe(error)
+    }
+    const signedIn = auth.user
+    auth.user = { ...admin, platformRole: 'customer', teamRole: undefined }
+    try {
+      expect((await estimate(json(broadcast))).status).toBe(403)
+    } finally { auth.user = signedIn }
+
+    const unfinished = { ...body, document: { version: 1, blocks: [text, { id: 'image', type: 'image', asset: '', alt: '' }] } }
+    const { id } = await draft(unfinished)
+    const refused = await routes.POST(json({ draftId: id, draftRevision: 1, time, audience }))
+    expect(refused.status).toBe(400)
+    expect(await refused.json()).toEqual({ error: 'invalid_email_content' })
+    expect(await db.scheduledMailing.count({ where: { draftId: id } })).toBe(0)
+    const past = await routes.POST(json({ draftId: (await draft()).id, draftRevision: 1, time: { localTime: '2026-01-15T12:00' }, audience }))
+    expect(await past.json()).toEqual({ error: 'time_in_past' })
+    const { mailing } = await create((await draft()).id)
+    const edited = await item.PATCH(json({ action: 'edit', expectedRevision: 1, name: 'Unfinished', content: unfinished, audience }, 'PATCH'), ctx(mailing.taskId))
+    expect(edited.status).toBe(400)
   })
 
   it('requires the persisted chain and confirming operator for recovery, and refuses edits after claim', async () => {

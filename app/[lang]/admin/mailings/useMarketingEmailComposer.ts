@@ -8,6 +8,7 @@ import {
     type BroadcastRecipientList, type BroadcastResult, type MarketingAudienceSummaryData,
 } from '../customers/segments/segment-model';
 import type { MarketingAudienceChoice, MarketingSegmentChoice, PromoFilter } from './mailing-model';
+import { audienceBlocker, mailingBlockers, type AudienceCount } from './mailing-blockers';
 import type { MailHint } from './editor/mail-editor-model';
 import { useMailDraft } from './editor/useMailDraft';
 import { useAccountSend } from './useAccountSend';
@@ -52,6 +53,7 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
     const [result, setResult] = useState<BroadcastResult | null>(null);
     const [segment, setSegment] = useState<MarketingSegmentChoice>(start.segment);
     const [summary, setSummary] = useState<MarketingAudienceSummaryData | null>(null);
+    const [summaryFailed, setSummaryFailed] = useState(false);
     const [version, setVersion] = useState(0);
     const [manualList, setManualList] = useState<BroadcastRecipientList | null>(null);
     const [manualError, setManualError] = useState(false);
@@ -61,9 +63,12 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
     useEffect(() => {
         let cancelled = false;
         fetch('/api/admin/marketing-audience')
-            .then((res) => (res.ok ? res.json() : null))
-            .then((data: MarketingAudienceSummaryData | null) => { if (!cancelled && data) setSummary(data); })
-            .catch(() => {});
+            .then((res) => {
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                return res.json() as Promise<MarketingAudienceSummaryData>;
+            })
+            .then((data) => { if (!cancelled) { setSummary(data); setSummaryFailed(false); } })
+            .catch(() => { if (!cancelled) setSummaryFailed(true); });
         return () => { cancelled = true; };
     }, [version]);
 
@@ -101,9 +106,21 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
     const audienceKey = audience === null ? null : audience === 'segment' ? segment : audience === 'manual' || audience === 'accounts' ? 'marketing_all' : audience;
     const audienceCount = audienceKey === null ? null : summary?.audiences[audienceKey] ?? null;
     const recipientCount = audience === 'manual' ? manualSelected.size : (audienceCount?.eligible ?? 0);
-    const countReady = audience === 'manual' ? manualList !== null : audienceCount !== null;
-    // No audience chosen: the send is blocked until the administrator chooses one.
-    const audienceHint: MailSendError | null = audience === null ? { error: 'audience_required' } : null;
+    const countFailed = audience === 'manual' ? manualError : summaryFailed;
+    const countReady = !countFailed && (audience === 'manual' ? manualList !== null : audienceCount !== null);
+    const retryCount = () => {
+        // Forget the old numbers too: they must not look current while the count is repeated.
+        setSummary(null);
+        setManualList(null);
+        setSummaryFailed(false);
+        setManualError(false);
+        setVersion((v) => v + 1);
+    };
+    const count: AudienceCount = countFailed ? 'failed' : !countReady ? 'counting'
+        : { recipients: recipientCount, overLimit: recipientCount > BROADCAST_MAX_RECIPIENTS };
+    // No audience, or nobody picked by hand: blocked until the administrator chooses.
+    const chosen = audience !== null && (audience !== 'manual' || !countReady || manualSelected.size > 0);
+    const broadcastBlockers = mailingBlockers({ content: draft.problems, audience: audienceBlocker(chosen, count) });
     // The picked addresses are left out: after a refused send the list is read again and drops
     // addresses no longer eligible, which must not hide the reason the send was refused.
     const inputKey = `${draft.key}|${audience}|${segment}`;
@@ -112,14 +129,7 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
 
     const sendBroadcast = async () => {
         if (sendingRef.current || checkHistory) return;
-        if (audienceHint) {
-            setSendError({ hint: audienceHint, key: inputKey });
-            return;
-        }
-        if (draft.validation) {
-            setSendError({ hint: draft.validation, key: inputKey });
-            return;
-        }
+        if (broadcastBlockers.length) return;
         sendingRef.current = true;
         setSending(true);
         setResult(null);
@@ -167,7 +177,7 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
         }
     };
 
-    const broadcastCanSend = audience !== null && !sending && !checkHistory && !draft.validation && countReady && recipientCount > 0 && recipientCount <= BROADCAST_MAX_RECIPIENTS;
+    const broadcastCanSend = !sending && !checkHistory && broadcastBlockers.length === 0;
     const busy = viaAccounts ? account.sending : sending;
     const blockedError = checkHistory ? shownError : needsHistoryCheck(account.sendError?.error) ? account.sendError : null;
 
@@ -175,9 +185,10 @@ function useMarketingEmailComposerState(start: ComposerStart, canMarketingEmail:
         draft, account, viaAccounts,
         audience, setAudience, segment, setSegment, summary,
         manualList, manualError, manualSelected, toggleManual, selectAllManual, clearManual,
-        recipientCount, countReady, result, busy,
+        recipientCount, countReady, countFailed, retryCount, result, busy,
         sendError: blockedError ?? (viaAccounts ? account.sendError : shownError),
-        validation: viaAccounts ? account.validation : audienceHint ?? draft.validation,
+        /** Why the send button is not available; empty when it is. */
+        blockers: viaAccounts ? account.blockers : broadcastBlockers,
         canSend: !blockedError && (viaAccounts ? account.canSend : broadcastCanSend),
         send: viaAccounts ? account.send : sendBroadcast,
         // The letter, the card or the attachments are unsent.

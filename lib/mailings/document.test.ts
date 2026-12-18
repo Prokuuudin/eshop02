@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MAIL_LIMITS, applyDocumentVars, documentHasText, documentImageAssets, documentPlainText, isMailLink,
-  legacyBroadcastDocument, legacyNotificationDocument, parseMailDocument, type MailBlock, type MailDocument,
+  legacyBroadcastDocument, legacyNotificationDocument, mailDocumentProblems, parseMailDocument, type MailBlock, type MailDocument,
 } from './document'
 import { SAMPLE_IMAGES, SAMPLE_MARKETING_DOCUMENT } from './mail-samples'
 
@@ -16,6 +16,28 @@ const fail = (input: unknown) => {
   if (result.ok) throw new Error('expected a validation error')
   return result
 }
+
+describe('mailDocumentProblems', () => {
+  it('lists every problem, the first being the one parseMailDocument names', () => {
+    const unfinished = doc([
+      { id: 'i', type: 'image', asset: '', alt: '' }, text('x'.repeat(MAIL_LIMITS.blockText), 'long'),
+      { id: 'b', type: 'button', label: ' ', link: 'http://example.com', align: 'left' },
+    ])
+    const problems = mailDocumentProblems(unfinished)
+    expect(problems.map(({ path, reason }) => [path, reason])).toEqual([
+      ['blocks.0.asset', 'invalid_asset'], ['blocks.2.label', 'required'], ['blocks.2.link', 'invalid_link'],
+    ])
+    expect(fail(unfinished)).toEqual({ ok: false, ...problems[0] })
+    // Limits that span blocks are reported together with unfinished blocks.
+    const images = Array.from({ length: MAIL_LIMITS.images + 1 }, (_, i): MailBlock => ({ id: `i${i}`, type: 'image', asset: i ? IMAGE : '', alt: '' }))
+    expect(mailDocumentProblems(doc(images)).map(({ reason }) => reason)).toEqual(['invalid_asset', 'too_many_images'])
+  })
+
+  it('is empty for a valid document and stops at the size limit', () => {
+    expect(mailDocumentProblems(FULL_DOCUMENT)).toEqual([])
+    expect(mailDocumentProblems({ ...FULL_DOCUMENT, extra: 'x'.repeat(MAIL_LIMITS.documentBytes) })).toEqual([{ error: 'document_too_large', max: MAIL_LIMITS.documentBytes }])
+  })
+})
 
 describe('parseMailDocument', () => {
   it('accepts a document with every block type', () => {

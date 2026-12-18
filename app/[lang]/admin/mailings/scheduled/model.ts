@@ -1,5 +1,6 @@
 import type { MailDraftContent, MailScenario } from '@/lib/mailings/saved-mail'
-import type { ScheduledAudience } from '@/lib/mailings/scheduled-input'
+import type { ScheduledAudience, ScheduleTime } from '@/lib/mailings/scheduled-input'
+import { resolveScheduleTime } from '@/lib/mailings/scheduled-time'
 import type { useAdminLocale } from '@/lib/use-admin-locale'
 import { mailErrorMessage } from '../editor/mail-editor-model'
 
@@ -50,6 +51,7 @@ export function scheduleErrorText(code: string, l: Translate): string {
       return l('Такого местного времени в Риге нет. Выберите другое время.', 'This local time does not exist in Riga. Choose another time.', 'Šāds vietējais laiks Rīgā nepastāv. Izvēlieties citu laiku.')
     case 'offset_required': case 'invalid_offset':
       return l('Выберите, какое из двух вхождений времени использовать.', 'Choose which occurrence of this time to use.', 'Izvēlieties, kuru laika atkārtojumu izmantot.')
+    case 'time_required': return l('Укажите дату и время отправки.', 'Set the sending date and time.', 'Norādiet nosūtīšanas datumu un laiku.')
     case 'time_in_past': return l('Выберите время в будущем.', 'Choose a future time.', 'Izvēlieties laiku nākotnē.')
     case 'invalid_email_content': return l('Проверьте тему и содержание письма.', 'Check the email subject and content.', 'Pārbaudiet e-pasta tēmu un saturu.')
     case 'invalid_card_content': return l('Заполните заголовок и текст карточки.', 'Enter the card title and message.', 'Ievadiet kartītes virsrakstu un tekstu.')
@@ -63,6 +65,19 @@ export function scheduleErrorText(code: string, l: Translate): string {
     default: return mailErrorMessage({ error: code }, l)
   }
 }
+
+export type ResolvedScheduleTime = ReturnType<typeof resolveScheduleTime> | { error: 'time_in_past' }
+
+/**
+ * The chosen Riga time, or null while none is. The past is refused as on the server: instants are
+ * compared, whatever zone the browser is in.
+ */
+export function scheduleTimeState(time: ScheduleTime, now: number): ResolvedScheduleTime | null {
+  if (!time.localTime) return null
+  const resolved = resolveScheduleTime(time)
+  return 'dueAt' in resolved && resolved.dueAt.getTime() <= now ? { error: 'time_in_past' } : resolved
+}
+
 export type ScheduleAction = 'created' | 'reschedule' | 'cancel' | 'send_now'
 /** How often an open Scheduled tab rechecks a mailing the worker is about to run or is running. */
 export const SCHEDULE_POLL_MS = 15_000

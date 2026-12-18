@@ -16,9 +16,10 @@ export async function GET(req: NextRequest): Promise<Response> {
 
     const { searchParams } = req.nextUrl
     const status = searchParams.get('status') || undefined
+    const requestType = searchParams.get('requestType') || undefined
     const { skip, take } = parseOffsetPagination(searchParams)
 
-    const where = status ? { status } : {}
+    const where = { ...(status ? { status } : {}), ...(requestType ? { requestType } : {}) }
     const [requests, total] = await Promise.all([
       prisma.accessRequest.findMany({
         where,

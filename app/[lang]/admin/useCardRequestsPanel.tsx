@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { PENDING_CARD_REQUESTS_URL } from '@/lib/admin/card-requests';
 import {
     createNoCardDraft,
     isValidCardNumber,
@@ -35,12 +36,10 @@ function useCardRequestsPanelState(l: Localize, enabled: boolean, onChanged?: ()
     const loadNoCardRequests = useCallback(async () => {
         if (!enabled) return;
         try {
-            const res = await fetch('/api/admin/access-requests?status=pending', { cache: 'no-store' });
+            const res = await fetch(PENDING_CARD_REQUESTS_URL, { cache: 'no-store' });
             if (!res.ok) return;
             const json = await res.json();
-            setNoCardRequests(
-                ((json.requests ?? []) as NoCardRequest[]).filter((r) => r.requestType === 'no-card')
-            );
+            setNoCardRequests((json.requests ?? []) as NoCardRequest[]);
         } catch { /* сеть — оставляем прежний список */ }
     }, [enabled]);
     useEffect(() => {

@@ -13,6 +13,8 @@ import { formatOrderAddressLatvian } from '@/lib/order-address';
 import { ArrowRight, ChevronDown, Info, Star } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { getAdminDashboardCards, type AdminDashboardCard } from './admin-dashboard-cards';
+import { PAYMENT_COLORS, paymentStatusLabels } from './orders/order-config';
+import type { OrderMetrics } from '@/lib/admin/dashboard-metrics';
 import CardRequestsPanel from './CardRequestsPanel';
 import ContactRequestsPanel, { type UnansweredContactMessage } from './ContactRequestsPanel';
 import RevenueBarChart from './RevenueBarChart';
@@ -21,7 +23,7 @@ import { DELIVERY_METHOD_LABEL_KEYS, type CheckoutDeliveryMethod } from '@/lib/d
 export default function AdminPage(): React.ReactElement {
     const { t, language } = useTranslation();
     const [dashboardTimestamp] = useState(Date.now);
-    const { getOrderStatus, setOrderStatus, loadOrderMeta, cardOrder, setCardOrder, resetCardOrder, favoriteCardIds, toggleFavoriteCard, loadDashboardPrefs } = useAdminStore();
+    const { getOrderStatus, setOrderStatus, cardOrder, setCardOrder, resetCardOrder, favoriteCardIds, toggleFavoriteCard, loadDashboardPrefs } = useAdminStore();
     const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
     const [editMode, setEditMode] = useState(false);
     const dragId = useRef<string | null>(null);
@@ -43,19 +45,12 @@ export default function AdminPage(): React.ReactElement {
     // `orders` client store — that store can hold thousands of order rows,
     // which made these four tiles take as long to appear as the full order
     // history sync.
-    const [stats, setStats] = useState<{
-        orderCount: number;
-        revenue: number;
-        avgOrderValue: number;
-        itemsSold: number;
-        statusCounts: Record<OrderStatus, number>;
-        chart: { date: string; revenue: number; orderCount: number }[];
-    } | null>(null);
+    const [stats, setStats] = useState<OrderMetrics | null>(null);
 
     useEffect(() => {
         const days = chartPeriod === '7d' ? 7 : chartPeriod === '30d' ? 30 : 90;
         const controller = new AbortController();
-        fetch(`/api/admin/orders/stats?days=${days}`, { signal: controller.signal })
+        fetch(`/api/admin/orders/stats?days=${days}`, { cache: 'no-store', signal: controller.signal })
             .then((res) => (res.ok ? res.json() : null))
             .then((data) => {
                 if (data) setStats(data);
@@ -86,19 +81,20 @@ export default function AdminPage(): React.ReactElement {
 
     useEffect(() => {
         const controller = new AbortController();
-        fetch(`/api/admin/orders?take=${RECENT_ORDERS_LIMIT}&skip=0`, { signal: controller.signal })
+        fetch(`/api/admin/orders?take=${RECENT_ORDERS_LIMIT}&skip=0`, { cache: 'no-store', signal: controller.signal })
             .then((res) => (res.ok ? res.json() : null))
-            .then((data: { orders?: Order[] } | null) => {
+            .then((data: { orders?: Order[]; statuses?: Record<string, OrderStatus> } | null) => {
                 if (!data?.orders) return;
                 const parsed = data.orders.map((o) => ({ ...o, createdAt: new Date(o.createdAt) }));
+                // Statuses come with the orders: a separate request showed every order as new until it answered.
+                useAdminStore.setState((state) => ({ orderStatuses: { ...state.orderStatuses, ...data.statuses } }));
                 setRecentOrders(parsed);
-                void loadOrderMeta(parsed.map((o) => o.id));
             })
             .catch(() => {
                 /* aborted or offline - widget just keeps showing a loading state */
             });
         return () => controller.abort();
-    }, [loadOrderMeta]);
+    }, []);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -149,6 +145,8 @@ export default function AdminPage(): React.ReactElement {
         delivered: t('order.status.delivered'),
         cancelled: t('order.status.cancelled'),
     };
+
+    const paymentLabels = paymentStatusLabels(l);
 
     const currentUser = useAuthStore((s) => s.user);
     const hasFullAccess = getAdminAccessLevel(currentUser) === 'admin';
@@ -360,18 +358,31 @@ export default function AdminPage(): React.ReactElement {
                 <div className="group flex flex-col bg-card rounded-xl border border-border p-5 shadow-sm hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600 transition-all">
                     <p className="text-muted-foreground text-sm">📦 {t('admin.stats.totalOrders')}</p>
                     <p className="text-3xl font-bold mt-2 text-foreground">{stats ? stats.orderCount : '—'}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{t('admin.stats.totalOrdersNote')}</p>
                 </div>
                 <div className="group flex flex-col bg-card rounded-xl border border-border p-5 shadow-sm hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600 transition-all">
                     <p className="text-muted-foreground text-sm">💰 {t('admin.stats.totalRevenue')}</p>
                     <p className="text-3xl font-bold mt-2 text-foreground">{stats ? formatEuro(stats.revenue, locale) : '—'}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{t('admin.stats.totalRevenueNote')}</p>
+                    {stats && stats.partialReturnOrderCount > 0 && (
+                        <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                            {l(
+                                `Заказов с возвратом товаров: ${stats.partialReturnOrderCount}. Сумма возврата не вычтена`,
+                                `Orders with returned goods: ${stats.partialReturnOrderCount}. The amount is not deducted`,
+                                `Pasūtījumi ar preču atgriešanu: ${stats.partialReturnOrderCount}. Summa nav atskaitīta`
+                            )}
+                        </p>
+                    )}
                 </div>
                 <div className="group flex flex-col bg-card rounded-xl border border-border p-5 shadow-sm hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600 transition-all">
                     <p className="text-muted-foreground text-sm">💵 {t('admin.stats.averageOrder')}</p>
                     <p className="text-3xl font-bold mt-2 text-foreground">{stats ? formatEuro(stats.avgOrderValue, locale) : '—'}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{t('admin.stats.averageOrderNote')}</p>
                 </div>
                 <div className="group flex flex-col bg-card rounded-xl border border-border p-5 shadow-sm hover:shadow-md hover:border-gray-300 dark:hover:border-gray-600 transition-all">
                     <p className="text-muted-foreground text-sm">📋 {t('admin.stats.itemsSold')}</p>
                     <p className="text-3xl font-bold mt-2 text-foreground">{stats ? stats.itemsSold : '—'}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{t('admin.stats.itemsSoldNote')}</p>
                 </div>
             </div>
 
@@ -400,7 +411,7 @@ export default function AdminPage(): React.ReactElement {
                                 </p>
                             </div>
                         </div>
-                        <Link href="/admin/orders?status=pending">
+                        <Link href={`/admin/orders?status=${pendingCount > 0 ? 'pending' : 'confirmed'}`}>
                             <Button size="sm" className="bg-amber-600 hover:bg-amber-700 text-white">
                                 {l('Обработать →', 'Process →', 'Apstradat →')}
                             </Button>
@@ -423,9 +434,9 @@ export default function AdminPage(): React.ReactElement {
             <div className="hidden sm:block bg-card rounded-lg border border-border p-6 mb-8">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <div>
-                        <h2 className="text-lg font-semibold text-foreground">{l('Выручка', 'Revenue', 'Ienemumi')}</h2>
+                        <h2 className="text-lg font-semibold text-foreground">{l('Оплаченная выручка по дням заказа', 'Paid revenue by order day', 'Apmaksātie ieņēmumi pēc pasūtījuma dienas')}</h2>
                         <p className="text-sm text-muted-foreground mt-0.5">
-                            {l('За период', 'Period total', 'Perioda kopā')}: <span className="font-medium text-foreground">{formatEuro(chartPeriodRevenue, locale)}</span> · {chartPeriodOrderCount} {l('заказов', 'orders', 'pasūtījumu')}
+                            {l('За период', 'Period total', 'Perioda kopā')}: <span className="font-medium text-foreground">{formatEuro(chartPeriodRevenue, locale)}</span> · {l('оплаченных заказов', 'paid orders', 'apmaksāti pasūtījumi')}: {chartPeriodOrderCount} · {l('включая сегодня, время Риги; суммы частичных возвратов не вычтены', 'today included, Riga time; partial return amounts not deducted', 'ieskaitot šodienu, Rīgas laiks; daļējas atgriešanas summas nav atskaitītas')}
                         </p>
                     </div>
                     <div className="flex gap-1">
@@ -441,10 +452,10 @@ export default function AdminPage(): React.ReactElement {
                         ))}
                     </div>
                 </div>
-                {revenueByDay.length > 0 ? (
+                {!stats || chartPeriodOrderCount > 0 ? (
                     <RevenueBarChart data={revenueByDay} locale={locale} />
                 ) : (
-                    <div className="h-40 flex items-center justify-center text-sm text-muted-foreground">{l('Нет заказов за выбранный период', 'No orders for selected period', 'Nav pasūtījumu izvēlētajam periodam')}</div>
+                    <div className="h-40 flex items-center justify-center text-sm text-muted-foreground">{l('Нет оплаченных заказов за выбранный период', 'No paid orders for selected period', 'Nav apmaksātu pasūtījumu izvēlētajā periodā')}</div>
                 )}
             </div>
 
@@ -476,7 +487,10 @@ export default function AdminPage(): React.ReactElement {
                                                 <span>💰 {formatEuro(order.total, locale)}</span>
                                             </div>
                                         </div>
-                                        <div className={`px-3 py-1 rounded text-sm font-medium ${statusColors[status]}`}>{statusLabels[status]}</div>
+                                        <div className="flex shrink-0 flex-col items-end gap-1">
+                                            <div className={`px-3 py-1 rounded text-sm font-medium ${statusColors[status]}`}>{statusLabels[status]}</div>
+                                            <div className={`px-2 py-0.5 rounded-full text-xs font-medium ${PAYMENT_COLORS[order.paymentStatus ?? 'unpaid']}`}>{paymentLabels[order.paymentStatus ?? 'unpaid']}</div>
+                                        </div>
                                     </button>
                                     {isExpanded && (
                                         <div className="mt-4 pt-4 border-t border-border">

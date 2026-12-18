@@ -17,12 +17,13 @@ import { lockOrderBonusUser, reconcileOrderBonus } from '@/lib/order-bonus'
 import { pointsToEuros } from '@/lib/bonus-program'
 import type { AdminOrderUpdateInput, PrepareOrder, ServerOrder, ServerOrderItem, ServerPaymentStatus } from '@/lib/orders-data-types'
 import { AdminOrderUpdateError, ExistingCheckoutOrderError, InsufficientBonusPointsError, InsufficientStockError, PromoCodeUsageLimitError } from '@/lib/orders-data-types'
-import { buildOrderData, buildOrderItemSnapshot, mapDbToServerOrder, withPromotionDiscount } from '@/lib/orders-data-mapping'
+import { buildOrderData, buildOrderItemSnapshot, mapDbToServerOrder, withDiscountShare, withPromotionDiscount } from '@/lib/orders-data-mapping'
 import { findGiftCampaignProducts, isSecondItemCampaign, readPromoCampaigns, sortSecondItemCampaigns } from '@/lib/promo-campaigns'
 import { buyXGetYGroupKey, recalculateGiftRules } from '@/lib/buy-x-get-y'
 import { buildVariantKey } from '@/lib/product-variants'
 import { resolveLineItems } from '@/lib/server-pricing'
-import { calculateSecondItemCampaigns } from '@/lib/second-item-discount'
+import { splitDiscount } from '@/lib/discount-split'
+import { calculateSecondItemCampaigns, toCents } from '@/lib/second-item-discount'
 import { getValidOldPrice } from '@/lib/product-campaign-price'
 import {
   adjustOrderStock,
@@ -519,7 +520,7 @@ export async function updateServerOrderByAdmin(
     if (linesUnchanged) {
       items = rebuiltItems.map((item, index) => {
         const before = currentItems[index]
-        return withPromotionDiscount(item, before.promotionId && typeof before.promotionDiscount === 'number'
+        return withPromotionDiscount(withDiscountShare(item, before.promotionDiscount), before.promotionId && typeof before.promotionDiscount === 'number'
           ? { campaignId: before.promotionId, discountedUnits: before.promotionDiscountedUnits ?? 0, discount: before.promotionDiscount }
           : undefined, before.promotionRules)
       })
@@ -571,6 +572,15 @@ export async function updateServerOrderByAdmin(
     // retain their economic value just as it retains a promo discount.
     const discountRate = oldSubtotal > 0 ? oldDiscount / oldSubtotal : 0
     const discount = campaignDiscount ?? Math.round(subtotal * discountRate * 100) / 100
+    if (!linesUnchanged && campaignDiscount === undefined && discount > 0) {
+      // Scaling is exact by line only for a discount that covered the whole order. Otherwise the
+      // edited order keeps no split and staff confirm the amount of a return.
+      const everyLine = (lines: ServerOrderItem[]) => lines.map((_, index) => index)
+      const uniform = splitDiscount(oldDiscount, currentItems, everyLine(currentItems))
+        ?.every((share, index) => toCents(share) === toCents(currentItems[index].promotionDiscount ?? 0))
+      const shares = uniform ? splitDiscount(discount, items, everyLine(items)) : undefined
+      items = items.map((item, index) => withDiscountShare(item, shares?.[index]))
+    }
     const shippingSettings = await getShippingSettings(tx)
     let destination: ReturnType<typeof validateOrderDelivery>
     try {

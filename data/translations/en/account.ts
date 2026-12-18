@@ -318,6 +318,8 @@ const enAccount: Record<string, string> = {
   'returns.commentPlaceholder': 'Describe the issue in more detail...',
   'returns.refundPreview': 'Estimated refund amount',
   'returns.refundPaidHint': 'No more than you actually paid is refunded: the discount and free items are recalculated for the goods you keep.',
+  'returns.refundNotPaidHint': 'The order has not been paid, so there is no money to refund. A manager will contact you.',
+  'returns.refundPreliminaryHint': 'The amount is preliminary: a manager will confirm the final one after checking the order.',
   'returns.submitting': 'Submitting...',
   'returns.submit': 'Submit request',
   'account.bonus.balance': 'Bonus balance',

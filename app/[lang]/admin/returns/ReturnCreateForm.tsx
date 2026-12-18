@@ -118,7 +118,22 @@ export default function ReturnCreateForm({ state, reasonLabels }: Props): React.
                         </SelectContent>
                     </Select>
                     <div className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground">
-                        {l('Рассчитано по заказу:', 'Calculated from order:', 'Aprēķināts no pasūtījuma:')} {!formRefund ? '…' : formRefund.ok ? formatEuro(formRefund.refundAmount, locale)
+                        {l('Рассчитано по заказу:', 'Calculated from order:', 'Aprēķināts no pasūtījuma:')} {!formRefund ? '…' : formRefund.ok ? (
+                            <>
+                                {formatEuro(formRefund.refundAmount, locale)}
+                                {formRefund.blocked ? (
+                                    <span className="block text-xs text-amber-700 dark:text-amber-400">
+                                        {formRefund.blocked === 'order_not_paid'
+                                            ? l('заказ не оплачен — только приём товара', 'the order is not paid — goods only', 'pasūtījums nav apmaksāts — tikai preces')
+                                            : l('денежный возврат закрыт — только приём товара', 'no money can be refunded — goods only', 'naudas atmaksa slēgta — tikai preces')}
+                                    </span>
+                                ) : formRefund.preliminary && (
+                                    <span className="block text-xs text-amber-700 dark:text-amber-400">
+                                        {l('предварительно: распределение скидки не сохранено', 'preliminary: the split of the discount is not stored', 'provizoriski: atlaides sadalījums nav saglabāts')}
+                                    </span>
+                                )}
+                            </>
+                        )
                             : formRefund.error === 'quantity_exceeds_order'
                                 ? l('количество превышает купленное', 'the quantity exceeds what was bought', 'daudzums pārsniedz nopirkto')
                                 : l('не удалось рассчитать', 'could not be calculated', 'neizdevās aprēķināt')}

@@ -79,7 +79,7 @@ describe('POST /api/returns reservations', () => {
     await POST(request([{ productId: 'p1', quantity: 1 }]))
     expect(tx.returnRequest.findMany).toHaveBeenCalledWith({
       where: { orderId: 'o1', status: { not: 'rejected' } },
-      select: { items: true, refundAmount: true },
+      select: { items: true, refundAmount: true, status: true },
     })
   })
 
@@ -123,7 +123,7 @@ describe('POST /api/returns refund amount', () => {
   })
 
   it('never exceeds the payment together with earlier returns', async () => {
-    tx.returnRequest.findMany.mockResolvedValue([{ items: [{ productId: 'p1', lineKey: 'p1::Size=L', quantity: 1 }], refundAmount: 2 }])
+    tx.returnRequest.findMany.mockResolvedValue([{ items: [{ productId: 'p1', lineKey: 'p1::Size=L', quantity: 1 }], refundAmount: 2, status: 'approved' }])
     await POST(request([{ productId: 'p1', lineKey: 'p1::Size=S', quantity: 1 }, { productId: 'p2', quantity: 1 }]))
     expect(created().refundAmount).toBe(17)
   })
@@ -131,8 +131,23 @@ describe('POST /api/returns refund amount', () => {
   it('previews the amount without creating a request', async () => {
     const response = await POST(request([{ productId: 'p1', lineKey: 'p1::Size=L', quantity: 1 }], { preview: true }))
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ refundAmount: 2 })
+    expect(await response.json()).toEqual({ refundAmount: 2, preliminary: false })
     expect(tx.returnRequest.create).not.toHaveBeenCalled()
+  })
+
+  it('tells when the amount is only an estimate, and when there is no money to refund', async () => {
+    const order = { id: 'o1', userId: 'u1', ...ORDER, discount: 6, total: 29 }
+    const preview = async () => (await POST(request([{ productId: 'p1', quantity: 1 }], { preview: true }))).json()
+    tx.order.findUnique.mockResolvedValue(order)
+    expect(await preview()).toEqual({ refundAmount: 8, preliminary: true })
+    tx.order.findUnique.mockResolvedValue({ ...order, paymentStatus: 'unpaid' })
+    expect(await preview()).toEqual({ refundAmount: 0, preliminary: true, blocked: 'order_not_paid' })
+  })
+
+  it('does not treat the estimate of an open request as money already refunded', async () => {
+    tx.order.findUnique.mockResolvedValue({ id: 'o1', userId: 'u1', ...ORDER })
+    tx.returnRequest.findMany.mockResolvedValue([{ items: [{ productId: 'p1', quantity: 1 }], refundAmount: 25, status: 'pending' }])
+    expect(await (await POST(request([{ productId: 'p1', quantity: 1 }], { preview: true }))).json()).toEqual({ refundAmount: 10, preliminary: false })
   })
 })
 
@@ -148,7 +163,7 @@ describe('GET /api/returns', () => {
     vi.clearAllMocks()
     returnRequestTop.findMany.mockResolvedValue([sampleRow])
     returnRequestTop.count.mockResolvedValue(1)
-    orderTop.findMany.mockResolvedValue([{ id: 'o1', items: [{ id: 'p1', title: 'Shampoo', price: 10, image: '/p.jpg' }] }])
+    orderTop.findMany.mockResolvedValue([{ id: 'o1', discount: 0, delivery: 0, total: 10, paymentStatus: 'paid', items: [{ id: 'p1', title: 'Shampoo', price: 10, quantity: 1, image: '/p.jpg' }] }])
   })
 
   it('admin with no ?email= gets the unfiltered list (existing /admin/returns behavior unchanged)', async () => {
@@ -166,6 +181,14 @@ describe('GET /api/returns', () => {
     const response = await GET(new NextRequest('http://localhost/api/returns'))
     const body = await response.json() as { returns: Array<{ items: unknown[] }> }
     expect(body.returns[0].items).toEqual([{ productId: 'p1', quantity: 1, title: 'Shampoo', price: 10, image: '/p.jpg' }])
+  })
+
+  it('marks returns whose amount is only an estimate for staff', async () => {
+    vi.mocked(getServerUser).mockResolvedValue({ email: 'admin@example.com', platformRole: 'admin' } as never)
+    const read = async () => (await (await GET(new NextRequest('http://localhost/api/returns'))).json()).returns[0]
+    expect(await read()).not.toHaveProperty('refundPreliminary')
+    orderTop.findMany.mockResolvedValue([{ id: 'o1', ...ORDER, discount: 6, total: 29 }])
+    expect((await read()).refundPreliminary).toBe(true)
   })
 
   it('admin with ?email= scopes the query to that customer', async () => {

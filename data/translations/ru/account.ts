@@ -318,6 +318,8 @@ const ruAccount: Record<string, string> = {
   'returns.commentPlaceholder': 'Опишите проблему подробнее...',
   'returns.refundPreview': 'Ориентировочная сумма возврата',
   'returns.refundPaidHint': 'Возвращается не больше фактически оплаченного: скидка и бесплатные товары пересчитываются по тем товарам, которые остаются у вас.',
+  'returns.refundNotPaidHint': 'Заказ не оплачен, поэтому деньги по нему не возвращаются. Менеджер свяжется с вами.',
+  'returns.refundPreliminaryHint': 'Сумма предварительная: окончательную подтвердит менеджер после проверки заказа.',
   'returns.submitting': 'Отправка...',
   'returns.submit': 'Отправить заявку',
   'account.bonus.balance': 'Бонусный баланс',

@@ -9,7 +9,9 @@ vi.mock('@/lib/server-audit', () => ({ appendServerAudit: vi.fn() }))
 vi.mock('@/lib/server-auth', () => ({ requireAdmin: vi.fn() }))
 vi.mock('@/lib/prisma', () => ({
   prisma: {
-    returnRequest: { findUnique: vi.fn() },
+    returnRequest: { findUnique: vi.fn(), findMany: vi.fn(async () => []) },
+    order: { findUnique: vi.fn() },
+    auditLog: { findFirst: vi.fn(async () => null) },
     $transaction: txMock,
   },
 }))
@@ -141,5 +143,33 @@ describe('POST /api/admin/returns/notify', () => {
 
     expect(res.status).toBe(400)
     expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  describe('amount', () => {
+    const send = async (record: object, order: object = {}) => {
+      vi.mocked(requireAdmin).mockResolvedValue(ADMIN_USER as never)
+      vi.mocked(prisma.returnRequest.findUnique).mockResolvedValue({ ...RETURN_RECORD, items: [{ productId: 'p1', quantity: 1 }], refundAmount: 8, ...record } as never)
+      vi.mocked(prisma.order.findUnique).mockResolvedValue({ items: [{ id: 'p1', price: 10, quantity: 2 }], discount: 4, delivery: 0, total: 16, paymentStatus: 'paid', ...order } as never)
+      const response = await POST(makeRequest({ returnId: 'ret-1' }))
+      return { status: response.status, body: await response.json(), html: vi.mocked(sendEmail).mock.calls[0]?.[2] }
+    }
+
+    it.each(['pending', 'rejected'])('is left out while the return is %s', async (status) => {
+      const { html } = await send({ status })
+      expect(html).not.toContain('Сумма возврата')
+    })
+
+    it('that staff have not confirmed is not sent', async () => {
+      expect(await send({ status: 'approved' })).toMatchObject({ status: 409, body: { error: 'refund_confirmation_required', refund: { preliminary: true } } })
+      expect(sendEmail).not.toHaveBeenCalled()
+      vi.mocked(prisma.auditLog.findFirst).mockResolvedValue({ after: { refundAmount: 8 } } as never)
+      expect((await send({ status: 'approved' })).html).toContain('€8.00')
+    })
+
+    it('is not promised once the order has been refunded in full', async () => {
+      const exact = { items: [{ id: 'p1', price: 10, quantity: 2, promotionDiscount: 4 }] }
+      expect((await send({ status: 'approved' }, { ...exact, paymentStatus: 'refunded' })).status).toBe(409)
+      expect((await send({ status: 'approved' }, exact)).status).toBe(200)
+    })
   })
 })

@@ -57,14 +57,19 @@ export function withPromotionDiscount(
   return { ...base, promotionDiscount: line.discount, promotionDiscountedUnits: line.discountedUnits, promotionId: line.campaignId }
 }
 
+/** Adds the share of a promo code, percent or manual discount, which has no units or rules of its own. */
+export function withDiscountShare(item: ServerOrderItem, share: number | undefined): ServerOrderItem {
+  return share && share > 0 ? { ...item, promotionDiscount: share } : item
+}
+
 /** The same for the line at `index` of a priced order, whoever placed it: customer, staff or API. */
 export function withCampaignSplit(
   item: ServerOrderItem,
   index: number,
-  pricing: Pick<CampaignResult, 'lineDiscounts' | 'giftRules'>,
+  pricing: Pick<CampaignResult, 'lineDiscounts' | 'giftRules'> & { discountShares?: number[] },
 ): ServerOrderItem {
   return withPromotionDiscount(
-    item,
+    withDiscountShare(item, pricing.discountShares?.[index]),
     pricing.lineDiscounts?.find((line) => line.index === index),
     pricing.giftRules?.find((line) => line.index === index)?.rules,
   )

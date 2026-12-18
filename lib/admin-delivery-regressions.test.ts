@@ -152,6 +152,51 @@ describe('admin edits of an order with a second-item discount split', () => {
   })
 })
 
+describe('admin edits of an order with a percent or promo discount', () => {
+  const second = { ...product, id: 'p2', title: 'Other', price: 40 }
+  let current: Record<string, unknown>
+  const start = (items: object[], subtotal: number, discount: number) => {
+    current = { id: 'o1', createdAt: new Date(), firstName: 'Buyer', lastName: 'Name',
+      items, subtotal, discount, tax: extractVat(subtotal - discount), total: subtotal - discount + 10, delivery: 10,
+      bonusSpent: null, paymentStatus: 'unpaid', paymentMethod: 'bank', paymentSessionId: null,
+      stockReservationStatus: 'committed', country: 'LV', deliveryMethod: 'courier', address: 'Street 1', city: 'Riga',
+    }
+  }
+  const shares = (items: Array<{ promotionDiscount?: number }>) => items.map((item) => item.promotionDiscount)
+  beforeEach(() => {
+    vi.clearAllMocks()
+    tx.order.findUnique.mockImplementation(async () => current)
+    tx.keyValueSetting.findUnique.mockImplementation(async () => null)
+    tx.product.findMany.mockImplementation((async ({ where }: { where: { id: { in: string[] } } }) => [product, second].filter(({ id }) => where.id.in.includes(id))) as never)
+    tx.product.updateMany.mockResolvedValue({ count: 1 })
+    tx.order.update.mockImplementation(async ({ data }) => ({ ...current, ...data, deliveryLocation: data.deliveryLocation === Prisma.DbNull ? null : data.deliveryLocation }))
+  })
+
+  it('keeps the split of a discount on some goods while the lines stay the same', async () => {
+    start([{ ...product, quantity: 1, promotionDiscount: 30 }, { ...second, quantity: 1 }], 100, 30)
+    const result = await edit({ items: [{ id: 'p1', quantity: 1 }, { id: 'p2', quantity: 1 }], city: 'Jurmala' })
+    expect([result.discount, shares(result.items)]).toEqual([30, [30, undefined]])
+  })
+
+  it('drops that split when the lines change: the new one would be a guess', async () => {
+    start([{ ...product, quantity: 1, promotionDiscount: 30 }, { ...second, quantity: 1 }], 100, 30)
+    const result = await edit({ items: [{ id: 'p1', quantity: 2 }, { id: 'p2', quantity: 1 }] })
+    expect([result.discount, shares(result.items)]).toEqual([48, [undefined, undefined]])
+  })
+
+  it('splits a discount on the whole order again', async () => {
+    start([{ ...product, quantity: 1, promotionDiscount: 6 }, { ...second, quantity: 1, promotionDiscount: 4 }], 100, 10)
+    const result = await edit({ items: [{ id: 'p1', quantity: 2 }, { id: 'p2', quantity: 1 }] })
+    expect([result.discount, shares(result.items)]).toEqual([16, [12, 4]])
+  })
+
+  it('does not invent a split for an order that never had one', async () => {
+    start([{ ...product, quantity: 1 }, { ...second, quantity: 1 }], 100, 10)
+    const result = await edit({ items: [{ id: 'p1', quantity: 2 }, { id: 'p2', quantity: 1 }] })
+    expect([result.discount, shares(result.items)]).toEqual([16, [undefined, undefined]])
+  })
+})
+
 describe('admin edits of an order with gift units', () => {
   const rule = { campaignId: 'plex-2-1', name: 'Plex 2+1', giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, maxApplications: null, minOrderAmount: 0 }
   const row = (id: string, price: number) => ({ ...product, id, price, brand: 'Kallos', externalId: null, erpPriceMissing: false, isActive: true, isDeleted: false, oldPrice: null, technicalSpecs: null, bulkPricingTiers: null, bonusRate: 0 })

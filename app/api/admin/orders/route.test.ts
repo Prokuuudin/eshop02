@@ -315,6 +315,7 @@ describe('POST /api/admin/orders', () => {
     // doesn't even include one - proving they're computed server-side from the items.
     expect(orderArg.subtotal).toBe(50)
     expect(orderArg.discount).toBe(5)
+    expect(orderArg.items.map((item) => item.promotionDiscount)).toEqual([5])
     expect(orderArg.delivery).toBe(10)
     expect(orderArg.total).toBe(55)
     expect(orderArg.paymentProvider).toBe('manual')

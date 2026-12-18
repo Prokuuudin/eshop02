@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { DECIDED_STATUSES, type RefundBlock, type ReturnRefund } from '@/lib/return-refund'
 
 export type ReturnStatus = 'pending' | 'approved' | 'rejected' | 'refunded' | 'completed'
 
@@ -50,6 +51,8 @@ export interface ReturnRequest {
   comment?: string
   items: ReturnItem[]
   refundAmount: number
+  /** Staff only: the order does not tell which goods were discounted, so the amount is an estimate. */
+  refundPreliminary?: boolean
   firstName: string
   lastName: string
   email: string
@@ -58,10 +61,14 @@ export interface ReturnRequest {
   resolvedAt?: Date
 }
 
+/** What staff confirmed about the money of a return (see PATCH /api/returns/:id). */
+export type ReturnDecision = { confirmedRefundAmount?: number; withoutRefund?: true; reason?: string }
+export type ReturnDecisionResult = { ok: boolean; error?: string; refund?: ReturnRefund }
+
 type ReturnsStore = {
   returns: ReturnRequest[]
   addReturn: (r: ReturnRequest) => Promise<{ ok: boolean; error?: string }>
-  setReturnStatus: (id: string, status: ReturnStatus, resolution?: string) => Promise<{ ok: boolean; error?: string }>
+  setReturnStatus: (id: string, status: ReturnStatus, resolution?: string, decision?: ReturnDecision) => Promise<ReturnDecisionResult>
   getReturn: (id: string) => ReturnRequest | undefined
   setReturns: (returns: ReturnRequest[]) => void
 }
@@ -74,7 +81,7 @@ export async function previewReturnRefund(
   orderId: string,
   items: ReadonlyArray<Pick<ReturnItem, 'productId' | 'lineKey' | 'quantity'>>,
   signal?: AbortSignal,
-): Promise<{ ok: true; refundAmount: number } | { ok: false; error?: string }> {
+): Promise<{ ok: true; refundAmount: number; preliminary?: boolean; blocked?: RefundBlock } | { ok: false; error?: string }> {
   try {
     const response = await fetch('/api/returns', {
       method: 'POST',
@@ -83,9 +90,12 @@ export async function previewReturnRefund(
       body: JSON.stringify({ orderId, reason: 'other', items: items.map(toRequestItem), preview: true }),
       signal,
     })
-    const body = (await response.json().catch(() => null)) as { refundAmount?: unknown; error?: string } | null
+    const body = (await response.json().catch(() => null)) as { refundAmount?: unknown; preliminary?: boolean; blocked?: RefundBlock; error?: string } | null
     return response.ok && typeof body?.refundAmount === 'number'
-      ? { ok: true, refundAmount: body.refundAmount } : { ok: false, error: body?.error }
+      ? {
+          ok: true, refundAmount: body.refundAmount,
+          ...(body.preliminary ? { preliminary: true } : {}), ...(body.blocked ? { blocked: body.blocked } : {}),
+        } : { ok: false, error: body?.error }
   } catch {
     return { ok: false }
   }
@@ -133,7 +143,7 @@ export const useReturnsStore = create<ReturnsStore>()((set, get) => ({
     }
   },
 
-  setReturnStatus: async (id, status, resolution) => {
+  setReturnStatus: async (id, status, resolution, decision) => {
     const previous = get().returns
     set((state) => ({
       returns: state.returns.map((r) =>
@@ -152,17 +162,19 @@ export const useReturnsStore = create<ReturnsStore>()((set, get) => ({
         const response = await fetch(`/api/returns/${encodeURIComponent(id)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status, ...(resolution !== undefined ? { resolution } : {}), resolvedAt }),
+          body: JSON.stringify({ status, ...(resolution !== undefined ? { resolution } : {}), resolvedAt, ...decision }),
         })
         if (!response.ok) {
-          const body = await response.json().catch(() => null) as { error?: string } | null
+          const body = await response.json().catch(() => null) as { error?: string; refund?: ReturnRefund } | null
           set({ returns: previous })
-          return { ok: false, error: body?.error }
+          return { ok: false, error: body?.error, ...(body?.refund ? { refund: body.refund } : {}) }
         }
         const body = await response.json().catch(() => null) as { return?: ServerReturnRow } | null
         if (body?.return) {
           const saved = mapServerReturn(body.return)
-          set((state) => ({ returns: state.returns.map((item) => item.id === id ? saved : item) }))
+          // Once decided, the amount is final.
+          set((state) => ({ returns: state.returns.map((item) => item.id !== id ? item
+            : { ...saved, refundPreliminary: DECIDED_STATUSES.includes(saved.status) ? undefined : item.refundPreliminary }) }))
         }
     } catch {
       set({ returns: previous })
@@ -186,6 +198,7 @@ type ServerReturnRow = {
   comment?: string | null
   items: unknown
   refundAmount: number
+  refundPreliminary?: boolean
   firstName: string
   lastName: string
   email: string
@@ -217,6 +230,7 @@ export function mapServerReturn(row: ServerReturnRow): ReturnRequest {
       image: typeof i.image === 'string' ? i.image : undefined,
     })),
     refundAmount: row.refundAmount,
+    ...(row.refundPreliminary ? { refundPreliminary: true } : {}),
     firstName: row.firstName,
     lastName: row.lastName,
     email: row.email,

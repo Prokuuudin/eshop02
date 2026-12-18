@@ -19,8 +19,10 @@ export type ServerOrderItem = {
   /** Variant options validated against the product's own variant groups at checkout.
    *  A type literal (not the SelectedVariant interface) so it stays assignable to Prisma Json. */
   selectedVariants?: Array<{ groupName: string; value: string; priceAdjustment?: number }>
-  /** Second-item or gift campaign share of Order.discount on this line (euros, line total). Informational:
-   *  `price` stays the undiscounted unit price and Order.discount remains the amount charged off. */
+  /** Share of Order.discount on this line (euros, line total), whatever the discount was: campaign, promo
+   *  code or manual. `price` stays the undiscounted unit price and Order.discount the amount charged off.
+   *  Returns rely on it only when the shares add up to Order.discount (lib/discount-split.ts); older
+   *  orders have shares for second-item campaigns only. */
   promotionDiscount?: number
   promotionDiscountedUnits?: number
   promotionId?: string

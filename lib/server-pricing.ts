@@ -10,6 +10,7 @@ import { calcDeliveryFee } from '@/lib/delivery'
 import { getBonusProgramConfig } from '@/lib/bonus-config-server-store'
 import { toNum } from '@/lib/decimal'
 import productSubcategories from '@/data/product-subcategories.json'
+import { splitDiscount } from '@/lib/discount-split'
 import { evaluatePromoCampaigns, type CampaignLineDiscount, type GiftLineRules } from '@/lib/promo-campaigns'
 import { getValidOldPrice } from '@/lib/product-campaign-price'
 import { isPurchasable, PURCHASABLE_PRODUCT_WHERE } from '@/lib/product-sellability'
@@ -189,7 +190,7 @@ export async function getServerPromoDiscountPct(
   return promo.discount
 }
 
-export type PromoResult = { valid: boolean; discount: number; code?: string; eligibleAmount: number; reason?: string; promoId?: string }
+export type PromoResult = { valid: boolean; discount: number; code?: string; eligibleAmount: number; eligibleIndexes?: number[]; reason?: string; promoId?: string }
 
 export async function evaluatePromoCode(
   code: string | undefined | null,
@@ -228,7 +229,7 @@ export async function evaluatePromoCode(
   // Product lines: effective membership (active links, subtree of the selected lines).
   const brandLineIds = scope === 'brand_lines' || scope === 'rules' ? promo.brandLineIds ?? [] : []
   const brandLines = brandLineIds.length > 0 ? await loadEffectiveBrandLines(db, items.map((item) => item.id)) : null
-  const selected = items.filter((item) => {
+  const covers = (item: ResolvedLineItem) => {
     if (!item.fromCatalog || excludedProductIds.includes(item.id)) return false
     if (promo.excludeSaleItems && item.oldPrice != null && item.oldPrice > item.price) return false
     if (productIds.length > 0 && !productIds.includes(item.id)) return false
@@ -237,7 +238,9 @@ export async function evaluatePromoCode(
     if (subcategories.length > 0 && !subcategories.includes(item.subcategory ?? '')) return false
     if (brandLines && !selectionMatches(brandLineIds, brandLines.get(item.id))) return false
     return scope === 'all' || productIds.length > 0 || brands.length > 0 || categories.length > 0 || subcategories.length > 0 || brandLineIds.length > 0
-  })
+  }
+  const eligibleIndexes = items.flatMap((item, index) => covers(item) ? [index] : [])
+  const selected = eligibleIndexes.map((index) => items[index])
   const eligibleAmount = Math.round(selected.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100) / 100
   if (eligibleAmount <= 0) return { valid: false, discount: 0, eligibleAmount, reason: 'no_eligible_items' }
   if (eligibleAmount < promo.minEligibleAmount) return { valid: false, discount: 0, eligibleAmount, reason: 'min_eligible_amount' }
@@ -245,7 +248,7 @@ export async function evaluatePromoCode(
   let discount = promo.discountType === 'fixed' ? Math.min(value, eligibleAmount) : calculateDiscount(eligibleAmount, value)
   if (promo.maxDiscount != null) discount = Math.min(discount, promo.maxDiscount)
   discount = Math.round(Math.max(0, discount) * 100) / 100
-  return { valid: discount > 0, discount, eligibleAmount, code: promo.code, promoId: promo.id }
+  return { valid: discount > 0, discount, eligibleAmount, eligibleIndexes, code: promo.code, promoId: promo.id }
 }
 
 export type RecomputeInput = {
@@ -274,6 +277,8 @@ export type RecomputedPricing = {
   campaignName?: string
   /** Per-line split of `discount` when it comes from second-item or buy_x_get_y campaigns; indexes match `items`. */
   lineDiscounts?: CampaignLineDiscount[]
+  /** Share of `discount` on every line when it comes from a promo code or a percent campaign. */
+  discountShares?: number[]
   /** Rules of the applied buy_x_get_y campaigns per participating line; stored with the order. */
   giftRules?: GiftLineRules[]
 }
@@ -291,6 +296,8 @@ export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb
   const campaign = await evaluatePromoCampaigns(items, db)
   const usePromo = promo.valid && promo.discount >= campaign.discount
   const discount = usePromo ? promo.discount : campaign.discount
+  const participants = usePromo ? promo.eligibleIndexes : campaign.eligibleIndexes
+  const discountShares = discount > 0 && participants ? splitDiscount(discount, items, participants) : undefined
 
   const delivery = campaign.freeShipping ? 0 : calcDeliveryFee(input.deliveryMethod, subtotal - discount, input.country, await getShippingSettings(db))
   // Catalog prices already include VAT — tax here is informational only, not added to the total.
@@ -342,6 +349,7 @@ export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb
     campaignApplied: campaign.freeShipping || (!usePromo && campaign.discount > 0),
     campaignName: campaign.campaignName,
     ...(!usePromo && campaign.lineDiscounts?.length ? { lineDiscounts: campaign.lineDiscounts } : {}),
+    ...(discountShares ? { discountShares } : {}),
     ...(!usePromo && campaign.giftRules?.length ? { giftRules: campaign.giftRules } : {}),
   }
 }

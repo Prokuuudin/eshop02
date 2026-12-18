@@ -291,6 +291,8 @@ export type CampaignResult = {
   campaignName?: string
   discount: number
   eligibleAmount: number
+  /** Lines the winning percent campaign covers; second-item and gift campaigns report lineDiscounts. */
+  eligibleIndexes?: number[]
   freeShipping: boolean
   /** Per-line split; only second-item and buy_x_get_y campaigns produce one. */
   lineDiscounts?: CampaignLineDiscount[]
@@ -323,9 +325,9 @@ export async function evaluatePromoCampaigns(
     if (subtotal < Math.max(0, Number(campaign.minOrderAmount) || 0)) continue
     if (campaign.type !== 'discount' && campaign.type !== 'free_shipping') continue
 
-    const eligibleItems = items.filter((item) => {
-      return item.fromCatalog && campaignMatchesProduct(campaign, item, brandLines?.get(item.id))
-    })
+    const eligibleIndexes = items.flatMap((item, index) =>
+      item.fromCatalog && campaignMatchesProduct(campaign, item, brandLines?.get(item.id)) ? [index] : [])
+    const eligibleItems = eligibleIndexes.map((index) => items[index])
     const eligibleAmount = Math.round(eligibleItems.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100) / 100
     if (eligibleAmount <= 0) continue
 
@@ -333,7 +335,7 @@ export async function evaluatePromoCampaigns(
       ? calculateDiscount(eligibleAmount, Math.min(100, Math.max(0, Number(campaign.discountPercent) || 0)))
       : 0
     if (campaign.type === 'discount' && discount > best.discount) {
-      best = { ...best, campaignId: campaign.id, campaignName: campaign.name, discount, eligibleAmount }
+      best = { ...best, campaignId: campaign.id, campaignName: campaign.name, discount, eligibleAmount, eligibleIndexes }
     }
     if (campaign.type === 'free_shipping' && !best.freeShipping) {
       best = {
@@ -361,6 +363,7 @@ export async function evaluatePromoCampaigns(
         campaignName: applied.map((campaign) => campaign.name).filter(Boolean).join(', ') || undefined,
         discount: secondItem.discountCents / 100,
         eligibleAmount: secondItem.eligibleCents / 100,
+        eligibleIndexes: undefined,
         lineDiscounts: secondItem.lines.map((line) => ({
           index: line.index,
           campaignId: line.campaignId,
@@ -373,7 +376,7 @@ export async function evaluatePromoCampaigns(
 
   const gifts = evaluateGiftLines(items, campaigns, brandLines, now)
   if (gifts && gifts.discount > best.discount) {
-    best = { ...best, ...gifts }
+    best = { ...best, eligibleIndexes: undefined, ...gifts }
   } else if (gifts?.giftHints && best.discount === 0) {
     best = { ...best, giftHints: gifts.giftHints }
   }

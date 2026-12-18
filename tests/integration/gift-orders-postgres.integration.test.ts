@@ -8,7 +8,8 @@ import type { ServerUser } from '@/lib/server-auth'
 
 // "Buy X, get Y free" through the real route handlers on PostgreSQL: the customer, partner API and
 // staff orders get the same free units, and the returns of an order, also concurrent ones, never
-// refund more than was paid. Synthetic data only. Run against a disposable DB:
+// refund more than was paid. The refund rules are checked for the ordinary discounts as well, with
+// the gift switch off. Synthetic data only. Run against a disposable DB:
 //   ALLOW_GIFT_DB_TESTS=isolated-postgres DATABASE_URL=postgresql://…@127.0.0.1:…/… \
 //     npx vitest run --config vitest.integration.config.ts tests/integration/gift-orders-postgres.integration.test.ts
 // CI runs it in the `account-merge-postgres` job against a postgres service container.
@@ -27,6 +28,7 @@ vi.mock('server-only', () => ({}))
 vi.mock('@/lib/server-auth', () => ({
   getServerUser: async () => auth.user,
   requireAdminPermission: async () => auth.user,
+  requireAdmin: async () => auth.user,
 }))
 vi.mock('@/lib/api-helpers', () => ({
   authenticateRequest: async () => ({ authenticated: true, user: { ...(auth.user as ServerUser), companyId: 'gift-it-company', apiAccess: true } }),
@@ -35,7 +37,8 @@ vi.mock('@/lib/api-helpers', () => ({
   successResponse: (data: unknown, status = 200) => NextResponse.json({ data }, { status }),
 }))
 vi.mock('@/lib/rate-limit', async (original) => ({ ...await original<object>(), checkRateLimit: async () => ({ allowed: true }) }))
-vi.mock('@/lib/mailer', () => ({ sendEmail: async () => undefined }))
+const mail = vi.hoisted(() => ({ send: vi.fn(async (..._args: unknown[]) => undefined) }))
+vi.mock('@/lib/mailer', () => ({ sendEmail: mail.send }))
 vi.mock('@/lib/order-admin-notification-dispatch', () => ({ scheduleImmediateAdminOrderNotification: () => undefined }))
 
 suite('gift orders and returns on isolated PostgreSQL', () => {
@@ -47,6 +50,8 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     staffEdit: typeof import('@/lib/orders-data-store')['updateServerOrderByAdmin']
     returns: typeof import('@/app/api/returns/route')
     decision: typeof import('@/app/api/returns/[id]/route')
+    fullRefund: typeof import('@/app/api/admin/orders/full-refund/route')
+    notify: typeof import('@/app/api/admin/returns/notify/route')
   }
   const P = { a: `gift-${tag}-a`, b: `gift-${tag}-b`, c: `gift-${tag}-c`, sized: `gift-${tag}-sized` }
   const KEYS = [GATE_KEY, 'promo-campaigns']
@@ -59,6 +64,7 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
       shop: await import('@/app/api/orders/route'), partner: await import('@/app/api/v1/orders/route'), staff: await import('@/app/api/admin/orders/route'),
       staffEdit: (await import('@/lib/orders-data-store')).updateServerOrderByAdmin,
       returns: await import('@/app/api/returns/route'), decision: await import('@/app/api/returns/[id]/route'),
+      fullRefund: await import('@/app/api/admin/orders/full-refund/route'), notify: await import('@/app/api/admin/returns/notify/route'),
     }
     saved = await prisma.keyValueSetting.findMany({ where: { key: { in: KEYS } }, select: { key: true, value: true } })
     for (const { id, email, platformRole } of [buyer, staff]) {
@@ -115,8 +121,8 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     ...contact, paymentMethod: 'bank', language: 'ru', legalDetails: { customerType: 'individual' }, items, ...extra,
   } }))
   const stored = async (id: string) => (await prisma.order.findUniqueOrThrow({ where: { id } })) as unknown as ServerOrder
-  const place = async (items: Line[]) => {
-    const response = await checkout(items)
+  const place = async (items: Line[], extra: object = {}) => {
+    const response = await checkout(items, extra)
     const body = await response.json()
     expect(response.status, JSON.stringify(body)).toBe(200)
     await prisma.order.update({ where: { id: body.orderId }, data: { paymentStatus: 'paid' } })
@@ -130,9 +136,9 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     const response = await routes.returns.POST(send('/api/returns', { orderId, reason: 'defective', items, ...extra }))
     return { status: response.status, body: await response.json() as { returnId: string; refundAmount: number; error?: string } }
   }
-  const decide = async (id: string, status: string) => {
+  const decide = async (id: string, status: string, extra: object = {}) => {
     auth.user = staff
-    const response = await routes.decision.PATCH(send(`/api/returns/${id}`, { status }, 'PATCH'), { params: Promise.resolve({ id }) })
+    const response = await routes.decision.PATCH(send(`/api/returns/${id}`, { status, ...extra }, 'PATCH'), { params: Promise.resolve({ id }) })
     auth.user = buyer
     return { status: response.status, body: await response.json() }
   }
@@ -185,8 +191,8 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     const order = await place([size('S', 2), size('L', 1)])
     expect(money(order)).toEqual([15, 5, 10])
     const [small, large] = order.items
-    expect((await askReturn(order.id, [{ productId: P.sized, lineKey: small.lineKey, quantity: 1 }], { preview: true })).body).toEqual({ refundAmount: 0 })
-    expect((await askReturn(order.id, [{ productId: P.sized, lineKey: large.lineKey, quantity: 1 }], { preview: true })).body).toEqual({ refundAmount: 5 })
+    expect((await askReturn(order.id, [{ productId: P.sized, lineKey: small.lineKey, quantity: 1 }], { preview: true })).body).toEqual({ refundAmount: 0, preliminary: false })
+    expect((await askReturn(order.id, [{ productId: P.sized, lineKey: large.lineKey, quantity: 1 }], { preview: true })).body).toEqual({ refundAmount: 5, preliminary: false })
     // Both lines of the product at once: every unit goes back to stock.
     const all = await askReturn(order.id, [{ productId: P.sized, lineKey: small.lineKey, quantity: 2 }, { productId: P.sized, lineKey: large.lineKey, quantity: 1 }])
     expect(all.body.refundAmount).toBe(10)
@@ -213,7 +219,7 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     expect((await askReturn(order.id, [{ productId: P.b, quantity: 1 }])).body.error).toBe('quantity_exceeds_order')
 
     const whole = await place(ABC)
-    expect((await askReturn(whole.id, ABC.map(({ id, quantity }) => ({ productId: id, quantity })), { preview: true })).body).toEqual({ refundAmount: 30 })
+    expect((await askReturn(whole.id, ABC.map(({ id, quantity }) => ({ productId: id, quantity })), { preview: true })).body).toEqual({ refundAmount: 30, preliminary: false })
   })
 
   it('takes back the gift when a paid unit leaves and the group is broken', async () => {
@@ -255,5 +261,235 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     expect(money(await stored(orderId))).toEqual([24, 0, 24])
     await edit(6)
     expect(money(await stored(orderId))).toEqual([72, 24, 48])
+  })
+
+  describe('ordinary discounts, with the gift switch off', () => {
+    const D = { a: `disc-${tag}-a`, b: `disc-${tag}-b`, c: `disc-${tag}-c` }
+    const line = `disc-${tag}-line`
+    const code = `DISC${tag.toUpperCase()}`
+    const ALL: Line[] = [{ id: D.a, quantity: 2 }, { id: D.b, quantity: 1 }, { id: D.c, quantity: 1 }]
+    const sale = (patch: object) => setSetting('promo-campaigns', [campaign({ id: 'sale', type: 'discount', discountPercent: 35, targetBrands: [], ...patch })])
+    const promo = (data: object) => prisma.promoCode.create({ data: { id: `promo-${tag}`, code, discount: 10, ...data } })
+    const shares = (order: ServerOrder) => order.items.map((item) => item.promotionDiscount ?? 0)
+    const cents = (value: unknown) => Math.round(Number(value) * 100)
+    const returnLetters = () => mail.send.mock.calls.filter(([, subject]) => /возврат/i.test(String(subject)))
+    const stockOf = async (id: string) => (await prisma.product.findUniqueOrThrow({ where: { id } })).stock
+    /** Returns one unit after another in the given order, every one decided before the next. */
+    const returnUnits = async (order: ServerOrder, units: string[]) => {
+      const amounts: number[] = []
+      for (const productId of units) {
+        const asked = await askReturn(order.id, [{ productId, quantity: 1 }])
+        const decided = await decide(asked.body.returnId, 'approved')
+        expect(decided.status, JSON.stringify(decided.body)).toBe(200)
+        amounts.push(decided.body.return.refundAmount)
+      }
+      return amounts
+    }
+    /** An order as an older release stored it: the discount without its split. */
+    const historical = async () => {
+      await sale({ targetBrands: [`Disc ${tag}`] })
+      const order = await place(ALL)
+      const items = order.items.map(({ promotionDiscount: _split, ...item }) => item)
+      await prisma.order.update({ where: { id: order.id }, data: { items } })
+      // Neither the campaign nor the prices of today may matter.
+      await sale({ targetBrands: ['Something else'], discountPercent: 90 })
+      return order
+    }
+
+    beforeAll(async () => {
+      for (const [id, price, brand, category] of [[D.a, 12.35, `Disc ${tag}`, 'hair'], [D.b, 9.99, `Plain ${tag}`, 'face'], [D.c, 7.77, `Disc ${tag}`, 'face']] as const) {
+        await prisma.product.create({ data: {
+          id, title: `Synthetic ${id}`, brand, price, category, isActive: true, stock: 100, image: '/placeholder.png',
+          images: [], badges: [], relatedProductIds: [], oftenBoughtTogether: [], certificates: [], compatibleEquipment: [], technicalSpecs: {},
+        } })
+      }
+      await prisma.brandLine.create({ data: { id: line, key: line, brandKey: `disc-${tag}`, slug: 'line', names: {}, kind: 'line', origin: 'admin', depth: 0 } })
+      await prisma.productBrandLine.create({ data: { productId: D.c, brandLineId: line, origin: 'admin' } })
+    })
+    beforeEach(async () => {
+      vi.stubEnv('BUY_X_GET_Y_ENABLED', 'false')
+      mail.send.mockClear()
+      await setSetting('promo-campaigns', [])
+      await prisma.product.updateMany({ where: { id: { in: Object.values(D) } }, data: { stock: 100 } })
+    })
+    afterEach(async () => {
+      await prisma.promoCodeRedemption.deleteMany({ where: { promoCodeId: `promo-${tag}` } })
+      await prisma.promoCode.deleteMany({ where: { id: `promo-${tag}` } })
+    })
+    afterAll(async () => {
+      await prisma.productBrandLine.deleteMany({ where: { brandLineId: line } })
+      await prisma.brandLine.deleteMany({ where: { id: line } })
+      await prisma.product.deleteMany({ where: { id: { in: Object.values(D) } } })
+    })
+
+    it.each<[string, () => Promise<unknown>, string | undefined, number[]]>([
+      ['a brand campaign', () => sale({ targetBrands: [`Disc ${tag}`] }), undefined, [8.64, 0, 2.72]],
+      ['a category campaign', () => sale({ targetCategories: ['face'] }), undefined, [0, 3.5, 2.72]],
+      ['a product line campaign', () => sale({ targetBrandLineIds: [line] }), undefined, [0, 0, 2.72]],
+      ['a campaign on everything', () => sale({}), undefined, [8.64, 3.5, 2.72]],
+      ['a promo code for one product', () => promo({ appliesTo: 'products', productIds: [D.b], discount: 50 }), code, [0, 5, 0]],
+      ['a fixed promo code for a brand', () => promo({ appliesTo: 'brands', brands: [`Disc ${tag}`], discountType: 'fixed', discountValue: 5 }), code, [3.8, 0, 1.2]],
+      ['a promo code for a product line', () => promo({ appliesTo: 'brand_lines', brandLineIds: [line] }), code, [0, 0, 0.78]],
+    ])('splits %s by line and refunds exactly that', async (_, prepare, promoCode, expected) => {
+      await prepare()
+      const order = await place(ALL, promoCode ? { promoCode } : {})
+      expect(shares(order)).toEqual(expected)
+      expect(expected.reduce((sum, share) => sum + cents(share), 0)).toBe(cents(order.discount))
+
+      // The offer ends and prices change after the purchase.
+      await setSetting('promo-campaigns', [])
+      await prisma.product.update({ where: { id: D.b }, data: { price: 99 } })
+      const paid = cents(order.total) - cents(order.delivery)
+      const value = (index: number) => cents(order.items[index].price) * order.items[index].quantity - cents(expected[index])
+      const [b, firstA, c, secondA] = await returnUnits(order, [D.b, D.a, D.c, D.a])
+      expect([cents(b), cents(firstA) + cents(secondA), cents(c)]).toEqual([value(1), value(0), value(2)])
+      expect(cents(b) + cents(firstA) + cents(secondA) + cents(c)).toBe(paid)
+      expect(await Promise.all([D.a, D.b, D.c].map(stockOf))).toEqual([100, 100, 100])
+      expect((await askReturn(order.id, [{ productId: D.a, quantity: 1 }])).body.error).toBe('quantity_exceeds_order')
+      await prisma.product.update({ where: { id: D.b }, data: { price: 9.99 } })
+    })
+
+    it('splits a manual discount of a staff order and one of the partner API', async () => {
+      auth.user = staff
+      const manual = await routes.staff.POST(send('/api/admin/orders', {
+        ...contact, items: ALL.map((item, index) => ({ ...item, unitPrice: [12.35, 9.99, 7.77][index] })), paymentMethod: 'Invoice', paymentStatus: 'paid', discount: 5,
+      }))
+      const staffOrder = await stored((await manual.json()).order.id)
+      expect(shares(staffOrder).reduce((sum, share) => sum + cents(share), 0)).toBe(500)
+      auth.user = buyer
+      await sale({ targetBrands: [`Disc ${tag}`] })
+      await routes.partner.POST(send('/api/v1/orders', {
+        items: ALL.map(({ id, quantity }) => ({ productId: id, quantity })), deliveryMethod: 'pickup', pickupStoreId: 'riga-office', address: { country: 'LV' },
+      }))
+      const [partnerOrder] = await prisma.order.findMany({ where: { email: buyer.email, id: { not: staffOrder.id } } }) as unknown as ServerOrder[]
+      expect(shares(partnerOrder)).toEqual([8.64, 0, 2.72])
+    })
+
+    it('lets staff confirm or correct the amount of a historical order within the payment, with an audit record', async () => {
+      const order = await historical()
+      const paid = cents(order.total) - cents(order.delivery)
+      const asked = await askReturn(order.id, [{ productId: D.b, quantity: 1 }])
+      const refused = await decide(asked.body.returnId, 'approved')
+      expect(refused).toMatchObject({ status: 409, body: { error: 'refund_confirmation_required', refund: { preliminary: true, refundedBefore: 0 } } })
+      expect(cents(refused.body.refund.remaining)).toBe(paid)
+      const estimate = refused.body.refund.refundAmount as number
+      expect(estimate).toBeLessThan(9.99)
+
+      expect((await decide(asked.body.returnId, 'approved', { confirmedRefundAmount: 9.99 })).body.error).toBe('refund_reason_required')
+      expect((await decide(asked.body.returnId, 'approved', { confirmedRefundAmount: (paid + 1) / 100, reason: 'Synthetic reason' })).body.error).toBe('refund_exceeds_remaining')
+      expect(await stockOf(D.b)).toBe(99)
+      const reason = 'This product was not part of the sale'
+      expect((await decide(asked.body.returnId, 'approved', { confirmedRefundAmount: 9.99, reason })).body.return.refundAmount).toBe(9.99)
+      expect(await stockOf(D.b)).toBe(100)
+
+      const audit = await prisma.auditLog.findFirstOrThrow({ where: { entityType: 'return', entityId: asked.body.returnId, action: 'return.refund_confirmed' } })
+      expect(audit).toMatchObject({ actorUserId: staff.id, adminEmail: staff.email, reason, before: { calculatedAmount: estimate, preliminary: true }, after: { refundAmount: 9.99, status: 'approved' } })
+      expect(audit.at).toBeInstanceOf(Date)
+
+      // The confirmed amount holds for the payout and the letter.
+      auth.user = staff
+      expect((await routes.notify.POST(send('/api/admin/returns/notify', { returnId: asked.body.returnId }))).status).toBe(200)
+      expect(String(returnLetters()[0][2])).toContain('€9.99')
+      auth.user = buyer
+      expect((await decide(asked.body.returnId, 'refunded')).body.return).toMatchObject({ status: 'refunded', refundAmount: 9.99 })
+      expect(await stockOf(D.b)).toBe(100)
+
+      const rest = await askReturn(order.id, [{ productId: D.a, quantity: 2 }, { productId: D.c, quantity: 1 }])
+      const last = await decide(rest.body.returnId, 'approved')
+      expect(cents(last.body.refund.remaining)).toBe(paid - 999)
+      expect((await decide(rest.body.returnId, 'approved', { confirmedRefundAmount: last.body.refund.refundAmount })).status).toBe(200)
+      const rows = await prisma.returnRequest.findMany({ where: { orderId: order.id } })
+      expect(rows.reduce((sum, row) => sum + cents(row.refundAmount), 0)).toBe(paid)
+    })
+
+    it('does not announce or pay an amount an older release approved without a confirmation', async () => {
+      const order = await historical()
+      const asked = await askReturn(order.id, [{ productId: D.a, quantity: 1 }])
+      await prisma.returnRequest.update({ where: { id: asked.body.returnId }, data: { status: 'approved', refundAmount: 12.35 } })
+      auth.user = staff
+      expect((await routes.notify.POST(send('/api/admin/returns/notify', { returnId: asked.body.returnId }))).status).toBe(409)
+      expect(returnLetters()).toEqual([])
+      auth.user = buyer
+      expect((await decide(asked.body.returnId, 'refunded')).body.error).toBe('refund_confirmation_required')
+      expect((await decide(asked.body.returnId, 'refunded', { confirmedRefundAmount: 8.03, reason: 'Price after the discount' })).body.return.refundAmount).toBe(8.03)
+    })
+
+    it('blocks the money, not the goods, after an overpaid earlier return', async () => {
+      await sale({ targetBrands: [`Disc ${tag}`] })
+      const order = await place(ALL)
+      const first = await askReturn(order.id, [{ productId: D.a, quantity: 1 }])
+      await decide(first.body.returnId, 'refunded')
+      await prisma.returnRequest.update({ where: { id: first.body.returnId }, data: { refundAmount: 12.35 } })
+      const second = await askReturn(order.id, [{ productId: D.b, quantity: 1 }])
+      expect(await decide(second.body.returnId, 'approved')).toMatchObject({ status: 409, body: { error: 'refund_blocked', refund: { blocked: 'over_refunded', refundedBefore: 12.35 } } })
+      expect(await stockOf(D.b)).toBe(99)
+      expect((await decide(second.body.returnId, 'approved', { withoutRefund: true })).body.return.refundAmount).toBe(0)
+      expect(await stockOf(D.b)).toBe(100)
+      expect((await decide(second.body.returnId, 'refunded')).body.error).toBe('refund_blocked')
+    })
+
+    it('takes goods of an unpaid order back without money and pays only once it is paid', async () => {
+      const order = await place(ALL)
+      await prisma.order.update({ where: { id: order.id }, data: { paymentStatus: 'unpaid' } })
+      const asked = await askReturn(order.id, [{ productId: D.b, quantity: 1 }])
+      expect(asked.body.refundAmount).toBe(0)
+      expect((await decide(asked.body.returnId, 'refunded')).body).toMatchObject({ error: 'refund_blocked', refund: { blocked: 'order_not_paid' } })
+      expect((await decide(asked.body.returnId, 'approved', { withoutRefund: true })).body.return.refundAmount).toBe(0)
+      expect(await stockOf(D.b)).toBe(100)
+      await prisma.order.update({ where: { id: order.id }, data: { paymentStatus: 'paid' } })
+      expect((await decide(asked.body.returnId, 'refunded')).body.return.refundAmount).toBe(9.99)
+      expect(await stockOf(D.b)).toBe(100)
+    })
+
+    it('never pays a return on top of a full refund recorded at the same moment', async () => {
+      const full = async (orderId: string) => {
+        const request = new NextRequest('http://localhost/api/admin/orders/full-refund', {
+          method: 'POST', headers: { origin: 'http://localhost' }, body: JSON.stringify({ orderId, confirmMoneyReturned: true, reason: 'Synthetic full refund' }),
+        })
+        return (await routes.fullRefund.POST(request)).status
+      }
+      for (let round = 0; round < 4; round += 1) {
+        const order = await place([{ id: D.b, quantity: 1 }])
+        const asked = await askReturn(order.id, [{ productId: D.b, quantity: 1 }])
+        expect((await decide(asked.body.returnId, 'approved')).status).toBe(200)
+        auth.user = staff
+        const payout = () => routes.decision.PATCH(send(`/api/returns/${asked.body.returnId}`, { status: 'refunded' }, 'PATCH'), { params: Promise.resolve({ id: asked.body.returnId }) })
+        const [refundStatus, payoutResponse] = round % 2 ? await Promise.all([full(order.id), payout()]) : (await Promise.all([payout(), full(order.id)])).reverse() as [number, Response]
+        expect(refundStatus).toBe(200)
+        const row = await prisma.returnRequest.findUniqueOrThrow({ where: { id: asked.body.returnId } })
+        // Whichever took the order first; a payout after the full refund is refused.
+        expect([payoutResponse.status, row.status]).toEqual(payoutResponse.status === 200 ? [200, 'refunded'] : [409, 'approved'])
+        auth.user = buyer
+        const late = await decide(asked.body.returnId, 'refunded')
+        expect(late.body.error ?? late.body.return.status).toBe(payoutResponse.status === 200 ? 'refunded' : 'refund_blocked')
+      }
+    })
+
+    it('decides concurrent returns and a repeated decision within the payment and the stock', async () => {
+      await sale({ targetBrands: [`Disc ${tag}`] })
+      const order = await place(ALL)
+      const asked: string[] = []
+      for (const productId of [D.a, D.b, D.a, D.c]) asked.push((await askReturn(order.id, [{ productId, quantity: 1 }])).body.returnId)
+      auth.user = staff
+      const approve = (id: string) => routes.decision.PATCH(send(`/api/returns/${id}`, { status: 'approved' }, 'PATCH'), { params: Promise.resolve({ id }) })
+      const results = await Promise.all([...asked, asked[0], asked[1]].map(approve))
+      auth.user = buyer
+      expect(results.every(({ status }) => status === 200)).toBe(true)
+      const rows = await prisma.returnRequest.findMany({ where: { orderId: order.id } })
+      expect(rows.reduce((sum, row) => sum + cents(row.refundAmount), 0)).toBe(cents(order.total) - cents(order.delivery))
+      expect(cents(rows.find((row) => row.id === asked[1])?.refundAmount)).toBe(999)
+      expect(await Promise.all([D.a, D.b, D.c].map(stockOf))).toEqual([100, 100, 100])
+    })
+
+    it('lets two corrections share only what is left', async () => {
+      const order = await historical()
+      const paid = cents(order.total) - cents(order.delivery)
+      const first = await askReturn(order.id, [{ productId: D.a, quantity: 2 }])
+      const second = await askReturn(order.id, [{ productId: D.c, quantity: 1 }])
+      const extra = { confirmedRefundAmount: paid / 100, reason: 'Synthetic correction' }
+      const results = await Promise.all([decide(first.body.returnId, 'approved', extra), decide(second.body.returnId, 'approved', extra)])
+      expect(results.map(({ status }) => status).sort()).toEqual([200, 409])
+      expect(results.find(({ status }) => status === 409)?.body).toMatchObject({ error: 'refund_exceeds_remaining', refund: { remaining: 0 } })
+    })
   })
 })

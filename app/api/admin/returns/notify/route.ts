@@ -6,6 +6,8 @@ import { sendEmail } from '@/lib/mailer'
 import { prisma } from '@/lib/prisma'
 import { appendServerAudit } from '@/lib/server-audit'
 import { toNum } from '@/lib/decimal'
+import { loadReturnRefund } from '@/lib/return-decision'
+import { DECIDED_STATUSES } from '@/lib/return-refund'
 
 export const runtime = 'nodejs'
 
@@ -87,6 +89,16 @@ export async function POST(request: NextRequest): Promise<Response> {
       return NextResponse.json({ error: 'not_found' }, { status: 404 })
     }
 
+    const decided = DECIDED_STATUSES.includes(record.status)
+    // The letter names the amount as final, so an amount that staff have not confirmed, or that the
+    // order no longer allows, must not go out.
+    if (record.status === 'approved' && toNum(record.refundAmount) > 0) {
+      const refund = await loadReturnRefund(prisma, record)
+      if (!refund.ok || !refund.settled) {
+        return NextResponse.json({ error: 'refund_confirmation_required', refund }, { status: 409 })
+      }
+    }
+
     const to = record.email
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
       return NextResponse.json({ error: 'invalid_email' }, { status: 400 })
@@ -100,7 +112,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     const statusDetail = statusCopy?.detail ?? ''
     const firstName = escHtml(record.firstName || 'Клиент')
     const orderId = record.orderId
-    const refundAmount = toNum(record.refundAmount)
+    const refundAmount = decided ? toNum(record.refundAmount) : 0
     const resolution = body.resolution ?? record.resolution ?? undefined
 
     const html = `

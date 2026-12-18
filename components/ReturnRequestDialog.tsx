@@ -266,7 +266,9 @@ export default function ReturnRequestDialog({
                                     <span className="font-semibold text-foreground">{refund ? formatEuro(refund.refundAmount, locale) : '…'}</span>
                                 </p>
                             )}
-                            {order.discount > 0 && <p className="mt-1 text-xs">{t('returns.refundPaidHint')}</p>}
+                            {refund?.ok && (refund.blocked || refund.preliminary) ? (
+                                <p className="mt-1 text-xs">{t(refund.blocked === 'order_not_paid' ? 'returns.refundNotPaidHint' : 'returns.refundPreliminaryHint')}</p>
+                            ) : order.discount > 0 && <p className="mt-1 text-xs">{t('returns.refundPaidHint')}</p>}
                         </div>
                     )}
 

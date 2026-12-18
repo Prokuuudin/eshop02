@@ -25,7 +25,8 @@ import { scheduleImmediateAdminOrderNotification } from '@/lib/order-admin-notif
 import { ORDER_BONUS_SHORTFALL, readOrderBonusShortfalls } from '@/lib/order-bonus'
 import { getInvoiceCustomerNumbers } from '@/lib/invoice-customer-number'
 import { NEW_SHOP_ORDER_WHERE } from '@/lib/order-origin'
-import { withCampaignSplit } from '@/lib/orders-data-mapping'
+import { splitDiscount } from '@/lib/discount-split'
+import { withCampaignSplit, withDiscountShare } from '@/lib/orders-data-mapping'
 import { toCents } from '@/lib/second-item-discount'
 import { evaluateStaffOrderGifts } from '@/lib/staff-order-gifts'
 
@@ -179,6 +180,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const manualDiscount = Math.min(input.discount, subtotal)
     const giftApplies = gift.discount > manualDiscount
     const discount = giftApplies ? gift.discount : manualDiscount
+    const manualShares = splitDiscount(discount, items, items.map((_, index) => index))
     const shippingSettings = await getShippingSettings()
     const destination = validateOrderDelivery(input, shippingSettings)
     const delivery = calcDeliveryFee(input.deliveryMethod, subtotal - discount, input.country, shippingSettings)
@@ -192,7 +194,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     const orderBase: Omit<ServerOrder, 'id'> = {
       createdAt: new Date().toISOString(),
-      items: giftApplies ? items.map((item, index) => withCampaignSplit(item, index, gift)) : items,
+      items: giftApplies ? items.map((item, index) => withCampaignSplit(item, index, gift))
+        // Staff give a manual discount or a promo percentage on the whole order.
+        : items.map((item, index) => withDiscountShare(item, manualShares?.[index])),
       subtotal,
       tax: 0,
       delivery,

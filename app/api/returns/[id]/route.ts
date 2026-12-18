@@ -4,9 +4,13 @@ import { prisma } from '@/lib/prisma'
 import { getServerUser } from '@/lib/server-auth'
 import { appendServerAudit } from '@/lib/server-audit'
 import { releaseOrderStock, StockLedgerError } from '@/lib/stock-ledger'
+import { z } from 'zod'
 import { toNum } from '@/lib/decimal'
 import type { ExtendedTransactionClient } from '@/lib/prisma'
-import { evaluateReturn, type RefundOrderItem, type ReturnRow } from '@/lib/return-refund'
+import type { ReturnRequest } from '@/generated/prisma/client'
+import { loadReturnRefund, REFUND_CONFIRMED_ACTION } from '@/lib/return-decision'
+import { DECIDED_STATUSES, RETURN_TRANSITIONS } from '@/lib/return-refund'
+import { toCents } from '@/lib/second-item-discount'
 
 export const runtime = 'nodejs'
 
@@ -26,33 +30,66 @@ class ReturnStockRestoreError extends Error {
 }
 
 class ReturnDecisionError extends Error {
-  constructor(readonly error: string, readonly productId: string) {
+  constructor(readonly error: string, readonly details: object = {}, readonly status = 409) {
     super(error)
   }
 }
 
-const DECIDED_STATUSES = ['approved', 'refunded', 'completed']
+const decisionSchema = z.object({
+  /** Amount staff saw and confirmed. Required while the calculated one is only preliminary. */
+  confirmedRefundAmount: z.number().finite().min(0).max(1_000_000).optional(),
+  /** Take the goods back although no money may be refunded. */
+  withoutRefund: z.literal(true).optional(),
+  reason: z.string().trim().max(1000).optional(),
+})
+type Decision = z.infer<typeof decisionSchema>
+
+const MIN_REASON_LENGTH = 10
+
+type DecidedRefund = { amount: number; confirmation?: { before: object; after: object } }
 
 /**
- * The amount of a request is an estimate that assumed every other open request would be accepted.
- * The decision fixes it from the returns accepted so far, under the order lock: whatever is
- * rejected or reopened meanwhile, the accepted returns never add up to more than was paid.
- * Null when the order no longer exists.
+ * Fixes the amount of a return under the order lock. The amount of a request is an estimate that
+ * assumed every other open request would be accepted; here only the payment and the returns
+ * accepted so far count, so concurrent decisions never add up to more than was paid.
  */
-async function decideRefundAmount(tx: ExtendedTransactionClient, ret: { id: string; orderId: string; items: unknown }): Promise<number | null> {
-  await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${ret.orderId} FOR UPDATE`
-  const order = await tx.order.findUnique({ where: { id: ret.orderId }, select: { items: true, discount: true, delivery: true, total: true } })
-  if (!order) return null
-  const decided = await tx.returnRequest.findMany({
-    where: { orderId: ret.orderId, id: { not: ret.id }, status: { in: DECIDED_STATUSES } }, select: { items: true, refundAmount: true },
-  })
-  const evaluated = evaluateReturn(
-    { items: order.items as RefundOrderItem[], discount: toNum(order.discount), delivery: toNum(order.delivery), total: toNum(order.total) },
-    ret.items as ReturnRow[],
-    decided.map((other) => ({ items: other.items, refundAmount: toNum(other.refundAmount) })),
-  )
-  if (!evaluated.ok) throw new ReturnDecisionError(evaluated.error, evaluated.productId)
-  return evaluated.refundAmount
+async function decideRefund(tx: ExtendedTransactionClient, ret: ReturnRequest, status: string, decision: Decision): Promise<DecidedRefund> {
+  const refund = await loadReturnRefund(tx, ret)
+  if (!refund.ok) throw new ReturnDecisionError(refund.error, { productId: refund.productId })
+  const { refundAmount: calculated, preliminary, paid, refundedBefore, remaining, blocked, settled } = refund
+  const stored = toNum(ret.refundAmount)
+  const { confirmedRefundAmount: confirmed, withoutRefund } = decision
+  const reason = decision.reason ?? ''
+
+  const result = ((): DecidedRefund => {
+    const confirm = (amount: number): DecidedRefund => ({
+      amount,
+      confirmation: {
+        before: { refundAmount: stored, calculatedAmount: calculated, preliminary, paid, refundedBefore, remaining },
+        after: { refundAmount: amount, status, ...(blocked ? { withoutRefund: true, blocked } : {}) },
+      },
+    })
+    if (blocked) {
+      if (!withoutRefund || status === 'refunded') throw new ReturnDecisionError('refund_blocked', { refund })
+      return confirm(0)
+    }
+    if (settled && stored > 0 && (confirmed === undefined || toCents(confirmed) === toCents(stored))) return { amount: stored }
+    if (!preliminary) {
+      // An amount promised earlier that no longer fits is replaced only with staff knowing it.
+      const replaces = ret.status === 'approved' && stored > 0
+      if (confirmed === undefined ? replaces : toCents(confirmed) !== toCents(calculated)) throw new ReturnDecisionError('refund_amount_changed', { refund })
+      return replaces ? confirm(calculated) : { amount: calculated }
+    }
+    if (confirmed === undefined) throw new ReturnDecisionError('refund_confirmation_required', { refund })
+    const amount = toCents(confirmed) / 100
+    if (Math.abs(confirmed - amount) > 1e-9) throw new ReturnDecisionError('invalid_refund_amount', {}, 400)
+    if (toCents(amount) > toCents(remaining)) throw new ReturnDecisionError('refund_exceeds_remaining', { refund })
+    if (toCents(amount) !== toCents(calculated) && reason.length < MIN_REASON_LENGTH) throw new ReturnDecisionError('refund_reason_required', {}, 400)
+    return confirm(amount)
+  })()
+  // "Refunded" tells the customer that money is on its way.
+  if (status === 'refunded' && result.amount <= 0) throw new ReturnDecisionError('nothing_to_refund', { refund })
+  return result
 }
 
 export async function GET(
@@ -73,6 +110,8 @@ export async function GET(
 
     return NextResponse.json({
       return: { ...ret, createdAt: ret.createdAt.toISOString(), resolvedAt: ret.resolvedAt?.toISOString() ?? null },
+      // Staff only: what a decision would refund now and why it may need a confirmation.
+      ...(user.platformRole === 'admin' ? { refund: await loadReturnRefund(prisma, ret) } : {}),
     })
   } catch (e) {
     logApiError("[returns/:id GET]", e)
@@ -114,54 +153,76 @@ export async function PATCH(
       return NextResponse.json({ error: 'no_allowed_fields' }, { status: 400 })
     }
 
-    const STOCK_RESTORE_STATUSES = new Set(['approved', 'refunded'])
-    const requestedStatus = typeof data.status === 'string' ? data.status : null
+    const requestedStatus = data.status
+    if (requestedStatus !== undefined && (typeof requestedStatus !== 'string' || !(requestedStatus in RETURN_TRANSITIONS))) {
+      return NextResponse.json({ error: 'invalid_status' }, { status: 400 })
+    }
+    const decision = decisionSchema.safeParse(body)
+    if (!decision.success) return NextResponse.json({ error: 'invalid_decision', issues: decision.error.issues }, { status: 400 })
 
     const updated = await prisma.$transaction(async (tx) => {
-      let after
-      let changed = true
-      if (requestedStatus && DECIDED_STATUSES.includes(requestedStatus) && !DECIDED_STATUSES.includes(ret.status)) {
-        const refundAmount = await decideRefundAmount(tx, ret)
-        if (refundAmount !== null) data.refundAmount = refundAmount
-      }
-      if (requestedStatus && STOCK_RESTORE_STATUSES.has(requestedStatus)) {
-        const transitioned = await tx.returnRequest.updateMany({
-          where: { id, status: { notIn: [...STOCK_RESTORE_STATUSES] } },
-          data,
-        })
-        if (transitioned.count !== 1) {
-          changed = false
-          after = await tx.returnRequest.findUniqueOrThrow({ where: { id } })
-        } else {
-          type ReturnItem = { productId: string; quantity: number }
-          const returnItems = ret.items as ReturnItem[]
-          const items = returnItems.map((item) => ({ id: item.productId, quantity: item.quantity }))
-          try {
-            await releaseOrderStock(tx, {
-              orderId: ret.orderId,
-              items,
-              reason: 'returned',
-              includeDeletedLocal: true,
-              requireLocalProduct: true,
-            })
-          } catch (error) {
-            if (error instanceof StockLedgerError && error.code === 'local_product_not_found') {
-              throw new ReturnStockRestoreError(error.productIds[0] ?? 'unknown')
-            }
-            throw error
-          }
-          after = await tx.returnRequest.findUniqueOrThrow({ where: { id } })
-        }
-      } else {
-        after = await tx.returnRequest.update({ where: { id }, data })
-      }
-      if (changed) {
+      if (requestedStatus === undefined) {
+        const after = await tx.returnRequest.update({ where: { id }, data })
         await appendServerAudit(tx, req, user, {
           action: user.platformRole === 'admin' ? 'return.admin_updated' : 'return.comment_updated',
           entityType: 'return', entityId: id, entityTitle: ret.orderId, before: ret, after,
-          reason: typeof body.reason === 'string' ? body.reason.slice(0, 1000) : null,
+        })
+        return after
+      }
+      // The order first, as everywhere else: payments, full refunds and other decisions wait here.
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${ret.orderId} FOR UPDATE`
+      await tx.$queryRaw`SELECT id FROM "ReturnRequest" WHERE id = ${id} FOR UPDATE`
+      const current = await tx.returnRequest.findUniqueOrThrow({ where: { id } })
+      // Staff may settle the amount of an accepted return before any money moves.
+      const same = current.status === requestedStatus
+      const settling = same && requestedStatus === 'approved' && decision.data.confirmedRefundAmount !== undefined
+        ? await decideRefund(tx, current, requestedStatus, decision.data) : undefined
+      if (same && !settling?.confirmation) {
+        // Already there, e.g. the same decision sent twice: only a new note is saved.
+        const notes = Object.fromEntries((['resolution', 'comment'] as const)
+          .flatMap((key) => data[key] !== undefined && data[key] !== current[key] ? [[key, data[key]]] : []))
+        if (Object.keys(notes).length === 0) return current
+        const after = await tx.returnRequest.update({ where: { id }, data: notes })
+        await appendServerAudit(tx, req, user, {
+          action: 'return.admin_updated', entityType: 'return', entityId: id, entityTitle: ret.orderId, before: current, after,
+        })
+        return after
+      }
+      if (!same && !RETURN_TRANSITIONS[current.status]?.includes(requestedStatus)) throw new ReturnDecisionError('return_closed', { status: current.status })
+
+      const reason = decision.data.reason || null
+      const refund = settling ?? (DECIDED_STATUSES.includes(requestedStatus) && current.status !== 'refunded'
+        ? await decideRefund(tx, current, requestedStatus, decision.data) : undefined)
+      const after = await tx.returnRequest.update({ where: { id }, data: { ...data, ...(refund ? { refundAmount: refund.amount } : {}) } })
+
+      // Goods and money are separate: an accepted return is back in stock even without a refund,
+      // and paying for it later does not add the goods again.
+      if (['approved', 'refunded'].includes(requestedStatus) && current.status !== 'approved') {
+        type ReturnItem = { productId: string; quantity: number }
+        const items = (current.items as ReturnItem[]).map((item) => ({ id: item.productId, quantity: item.quantity }))
+        try {
+          await releaseOrderStock(tx, {
+            orderId: ret.orderId,
+            items,
+            reason: 'returned',
+            includeDeletedLocal: true,
+            requireLocalProduct: true,
+          })
+        } catch (error) {
+          if (error instanceof StockLedgerError && error.code === 'local_product_not_found') {
+            throw new ReturnStockRestoreError(error.productIds[0] ?? 'unknown')
+          }
+          throw error
+        }
+      }
+      if (refund?.confirmation) {
+        await appendServerAudit(tx, req, user, {
+          action: REFUND_CONFIRMED_ACTION, entityType: 'return', entityId: id, entityTitle: ret.orderId, ...refund.confirmation, reason,
         })
       }
+      await appendServerAudit(tx, req, user, {
+        action: 'return.admin_updated', entityType: 'return', entityId: id, entityTitle: ret.orderId, before: current, after, reason,
+      })
       return after
     })
 
@@ -170,7 +231,7 @@ export async function PATCH(
     })
   } catch (e) {
     if (e instanceof ReturnDecisionError) {
-      return NextResponse.json({ error: e.error, productId: e.productId }, { status: 409 })
+      return NextResponse.json({ error: e.error, ...e.details }, { status: e.status })
     }
     if (e instanceof ReturnStockRestoreError) {
       return NextResponse.json({ error: 'return_stock_restore_failed', productId: e.productId }, { status: 409 })

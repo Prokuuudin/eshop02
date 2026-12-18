@@ -6,7 +6,8 @@ import { getServerUser } from '@/lib/server-auth'
 import { parseOffsetPagination } from '@/lib/pagination'
 import { returnRequestSchema } from '@/lib/api-schemas'
 import { toNum } from '@/lib/decimal'
-import { evaluateReturn, type RefundOrderItem, type ReturnRow } from '@/lib/return-refund'
+import { REFUND_ORDER_SELECT, toRefundOrder } from '@/lib/return-decision'
+import { DECIDED_STATUSES, evaluateReturn, isPreliminaryRefund, type ReturnRow } from '@/lib/return-refund'
 
 export const runtime = 'nodejs'
 
@@ -48,14 +49,16 @@ export async function GET(req: NextRequest): Promise<Response> {
     ])
     const orderIds = [...new Set(returns.map((item) => item.orderId))]
     const orders = orderIds.length > 0
-      ? await prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, items: true } })
+      ? await prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, ...REFUND_ORDER_SELECT } })
       : []
+    const preliminaryOrders = new Set(user.platformRole === 'admin' ? orders.filter((order) => isPreliminaryRefund(toRefundOrder(order))).map((order) => order.id) : [])
     const orderItemsById = new Map(orders.map((order) => [
       order.id, Array.isArray(order.items) ? order.items as Array<Record<string, unknown>> : [],
     ]))
     return NextResponse.json({
       returns: returns.map((item) => ({
         ...item,
+        ...(preliminaryOrders.has(item.orderId) ? { refundPreliminary: true } : {}),
         items: (Array.isArray(item.items) ? item.items as Array<Record<string, unknown>> : []).map((returnItem) => {
           const orderLines = orderItemsById.get(item.orderId)?.filter((line) => line.id === returnItem.productId) ?? []
           const orderItem = orderLines.find((line) => line.lineKey === returnItem.lineKey) ?? orderLines[0]
@@ -103,15 +106,15 @@ export async function POST(req: NextRequest): Promise<Response> {
 
       const priorReturns = await tx.returnRequest.findMany({
         where: { orderId: body.orderId, status: { not: 'rejected' } },
-        select: { items: true, refundAmount: true },
+        select: { items: true, refundAmount: true, status: true },
       })
       // The decision on the request calculates the amount again, see app/api/returns/[id].
-      const evaluated = evaluateReturn({
-        items: order.items as RefundOrderItem[], discount: toNum(order.discount), delivery: toNum(order.delivery), total: toNum(order.total), paymentStatus: order.paymentStatus,
-      }, items, priorReturns.map((prior) => ({ items: prior.items, refundAmount: toNum(prior.refundAmount) })))
+      const evaluated = evaluateReturn(toRefundOrder(order), items, priorReturns.map((prior) => ({
+        items: prior.items, refundAmount: toNum(prior.refundAmount), open: !DECIDED_STATUSES.includes(prior.status),
+      })))
       if (!evaluated.ok) throw new ReturnValidationError(evaluated.error, 400, evaluated.productId)
-      const { refundAmount } = evaluated
-      if (body.preview) return { refundAmount }
+      const { refundAmount, preliminary, blocked } = evaluated
+      if (body.preview) return { refundAmount, preliminary, ...(blocked ? { blocked } : {}) }
 
       const created = await tx.returnRequest.create({
         data: {

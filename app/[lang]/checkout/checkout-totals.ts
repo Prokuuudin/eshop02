@@ -16,7 +16,6 @@ type CheckoutTotalsInput = {
     bonusApplied: boolean;
     bonusBalance: number;
     maxBonusSpendPercent: number;
-    bonusToEarn: number;
     /** Lines and program settings for the forecast; points are credited only after payment. */
     earnItems: BonusLineItem[];
     earnConfig: PaymentEarnConfig;
@@ -33,6 +32,9 @@ export function calculateCheckoutTotals(input: CheckoutTotalsInput): {
     bonusSpentPoints: number;
     bonusDiscount: number;
     finalGrandTotal: number;
+    /** Forecast before points are spent. */
+    bonusToEarn: number;
+    /** Forecast for the amount actually paid, spent points included. */
     adjustedBonusToEarn: number;
 } {
     const promoDiscount = input.appliedPromo && input.appliedPromoDiscountPct !== null
@@ -54,13 +56,15 @@ export function calculateCheckoutTotals(input: CheckoutTotalsInput): {
     const finalGrandTotal = grandTotal - bonusDiscount;
     // Same formula the server uses when the payment is confirmed: goods actually paid
     // after promo/campaign discount and spent bonuses, delivery excluded, floored.
-    const adjustedBonusToEarn = calcEarnedPointsForPayment({
+    const forecast = (total: number): number => calcEarnedPointsForPayment({
         items: input.earnItems,
         goodsSubtotal: input.subtotal,
-        total: finalGrandTotal,
+        total,
         delivery: deliveryFee,
         config: input.earnConfig,
     });
+    const bonusToEarn = forecast(grandTotal);
+    const adjustedBonusToEarn = forecast(finalGrandTotal);
 
     return {
         discount,
@@ -73,6 +77,7 @@ export function calculateCheckoutTotals(input: CheckoutTotalsInput): {
         bonusSpentPoints,
         bonusDiscount,
         finalGrandTotal,
+        bonusToEarn,
         adjustedBonusToEarn,
     };
 }

@@ -4,6 +4,8 @@ import Image from 'next/image';
 import Link from '@/components/LocalizedLink';
 import { useRouter } from 'next/navigation';
 import { useCart } from '@/lib/cart-store';
+import { useAdminStore } from '@/lib/admin-store';
+import { getCartDrawerSummary } from '@/lib/cart-drawer-summary';
 import { useCartSelection, isLineSelected } from '@/lib/cart-selection-store';
 import { extractVat } from '@/lib/tax';
 import { Button } from '@/components/ui/button';
@@ -29,7 +31,7 @@ import {
     getMinimumOrderQuantity,
     getWholesaleOrderGuard,
 } from '@/lib/customer-segmentation';
-import { calcOrderBonus, pointsToEuros } from '@/lib/bonus-program';
+import { pointsToEuros } from '@/lib/bonus-program';
 import AnimatedPrice from '@/components/AnimatedPrice';
 import { getLocalizedCartItemTitle } from '@/lib/cart-localization';
 import { useCartCampaignOffer } from '@/hooks/useCartCampaignOffer';
@@ -52,6 +54,7 @@ export default function CartPage(): React.ReactElement {
     React.useEffect(() => {
         queueMicrotask(() => setCurrentUser(getCurrentUser()));
     }, []);
+    const bonusProgram = useAdminStore((s) => s.bonusProgram);
     const isCheckoutAllowedForRole = canPlaceOrders(currentUser);
     const selectedItems = items.filter((item) => isLineSelected(deselectedLineKeys, item.lineKey));
     const campaignOffer = useCartCampaignOffer(selectedItems);
@@ -105,13 +108,7 @@ export default function CartPage(): React.ReactElement {
     const taxAmount = extractVat(subtotalAfterDiscount);
     const grandTotal = subtotalAfterDiscount;
     const wholesaleGuard = getWholesaleOrderGuard(subtotal);
-    const bonusToEarn = calcOrderBonus(
-        selectedItems.map((item) => ({
-            price: calculatePrice(item, item.quantity),
-            quantity: item.quantity,
-            bonusRate: item.bonusRate,
-        }))
-    );
+    const { bonusToEarn } = getCartDrawerSummary(items, deselectedLineKeys, discount, bonusProgram);
     const userBonusBalance = currentUser?.bonusPoints ?? 0;
     const selectedIdsParam = selectedItemIds.join(',');
     const checkoutHref =

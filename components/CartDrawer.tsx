@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useTranslation } from '@/lib/use-translation';
 import Image from 'next/image';
 import { useCart } from '@/lib/cart-store';
+import { useAdminStore } from '@/lib/admin-store';
 import { useCartSelection } from '@/lib/cart-selection-store';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -54,6 +55,7 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps): React.
     const { rendered, closing } = usePresence(isOpen, 280);
     const [templateOpen, setTemplateOpen] = React.useState(false);
     const currentUser = getCurrentUser();
+    const bonusProgram = useAdminStore((s) => s.bonusProgram);
     const isCheckoutAllowedForRole = canPlaceOrders(currentUser);
 
     const selectedItems = getCartDrawerSummary(items, deselectedLineKeys).selectedItems;
@@ -61,7 +63,7 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps): React.
     const {
         selectedItemIds, bonusToEarn, tax, netSubtotal,
         finalTotal, discount, wholesaleGuard, checkoutHref,
-    } = getCartDrawerSummary(items, deselectedLineKeys, campaignOffer.discount);
+    } = getCartDrawerSummary(items, deselectedLineKeys, campaignOffer.discount, bonusProgram);
     const userBonusBalance = currentUser?.bonusPoints ?? 0;
 
     React.useEffect(() => {

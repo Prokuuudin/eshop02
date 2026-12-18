@@ -1,6 +1,6 @@
 import type { CartItem } from './cart-store'
 import { isLineSelected } from './cart-selection-store'
-import { calcOrderBonus } from './bonus-program'
+import { calcEarnedPointsForPayment, DEFAULT_BONUS_PROGRAM_CONFIG, type PaymentEarnConfig } from './bonus-program'
 import { calculatePrice, getWholesaleOrderGuard } from './customer-segmentation'
 import { extractVat } from './tax'
 
@@ -17,7 +17,12 @@ type CartDrawerSummary = {
   checkoutHref: string
 }
 
-export function getCartDrawerSummary(items: CartItem[], deselectedLineKeys: string[], campaignDiscount = 0): CartDrawerSummary {
+export function getCartDrawerSummary(
+  items: CartItem[],
+  deselectedLineKeys: string[],
+  campaignDiscount = 0,
+  bonusConfig: PaymentEarnConfig = DEFAULT_BONUS_PROGRAM_CONFIG
+): CartDrawerSummary {
   const selectedItems = items.filter((item) => isLineSelected(deselectedLineKeys, item.lineKey))
   const selectedItemIds = selectedItems.map((item) => item.lineKey)
   const subtotal = selectedItems.reduce(
@@ -27,11 +32,18 @@ export function getCartDrawerSummary(items: CartItem[], deselectedLineKeys: stri
   const discount = Number.isFinite(campaignDiscount) ? Math.min(subtotal, Math.max(0, campaignDiscount)) : 0
   const finalTotal = Math.round((subtotal - discount) * 100) / 100
   const tax = extractVat(finalTotal)
-  const bonusToEarn = calcOrderBonus(selectedItems.map((item) => ({
-    price: calculatePrice(item, item.quantity),
-    quantity: item.quantity,
-    bonusRate: item.bonusRate,
-  })))
+  // Delivery is not known in the cart and never earns points.
+  const bonusToEarn = calcEarnedPointsForPayment({
+    items: selectedItems.map((item) => ({
+      price: calculatePrice(item, item.quantity),
+      quantity: item.quantity,
+      bonusRate: item.bonusRate,
+    })),
+    goodsSubtotal: subtotal,
+    total: finalTotal,
+    delivery: 0,
+    config: bonusConfig,
+  })
 
   return {
     selectedItems,

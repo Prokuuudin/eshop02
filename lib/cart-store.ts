@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Product, SelectedVariant } from '@/data/products'
-import { isVariantParent, resolveVariantsForSale, sumPriceAdjustment, variantUnitPrice } from '@/lib/product-variants'
+import { buildProductConfigurationKey, isVariantParent, resolveVariantsForSale, sumPriceAdjustment, variantUnitPrice } from '@/lib/product-variants'
 import { getCurrentUser } from '@/lib/auth'
 import { isBoundedCart, MAX_CART_QUANTITY, MAX_LINE_QUANTITY, MAX_PRICED_LINES } from '@/lib/cart-limits'
 
@@ -13,7 +13,14 @@ export const cartLimitTranslationParams = {
 
 export type { SelectedVariant }
 
-export function buildLineKey(id: string, selectedVariants?: SelectedVariant[]): string {
+/** Cart keys use the canonical configuration and can be joined in checkout URLs without delimiters inside a key. */
+export function buildLineKey(id: string, selectedVariants?: Parameters<typeof buildProductConfigurationKey>[1]): string {
+  if (!selectedVariants?.length) return encodeURIComponent(id)
+  return `variant:${encodeURIComponent(buildProductConfigurationKey(id, selectedVariants))}`
+}
+
+/** Preserve the existing stored order-line reference format for orders and staff edits. */
+export function buildOrderLineKey(id: string, selectedVariants?: SelectedVariant[]): string {
   if (!selectedVariants || selectedVariants.length === 0) return id
   return id + '::' + selectedVariants.map((v) => `${v.groupName}=${v.value}`).join(',')
 }
@@ -78,6 +85,7 @@ export type PersistedCartState = {
 type CartStore = PersistedCartState & {
   items: CartItem[]
   limitWarning: number
+  restoredLineKeys: Record<string, string[]>
   addItem: (product: AddableProduct, quantity: number, selectedVariants?: SelectedVariant[]) => boolean
   removeItem: (lineKey: string) => void
   updateQuantity: (lineKey: string, quantity: number) => void
@@ -105,6 +113,42 @@ function toCartLine(item: Pick<CartItem, 'id' | 'lineKey' | 'quantity' | 'select
 function toLineDetails(item: CartItem): CartLineDetails {
   const { quantity: _quantity, ...details } = item
   return details
+}
+
+/** Rekey a saved cart and combine equivalent configurations without discarding excess units. */
+function normalizeCart(lines: CartLine[], details: Record<string, CartLineDetails>) {
+  const byKey = new Map<string, CartLine>()
+  const normalized: CartLine[] = []
+  const normalizedDetails: Record<string, CartLineDetails> = Object.create(null)
+  const restoredLineKeys: Record<string, string[]> = Object.create(null)
+  let changed = false
+  for (const line of lines) {
+    // Let catalogue restoration report malformed quantities as it did before.
+    if (!Number.isSafeInteger(line.quantity) || line.quantity <= 0) {
+      normalized.push(line)
+      continue
+    }
+    const key = buildLineKey(line.id, line.selectedVariants)
+    if (key !== line.lineKey) {
+      const aliases = restoredLineKeys[line.lineKey] ?? []
+      if (!aliases.includes(key)) restoredLineKeys[line.lineKey] = [...aliases, key]
+      changed = true
+    }
+    const existing = byKey.get(key)
+    if (existing) {
+      existing.quantity += line.quantity
+      changed = true
+    } else {
+      const entry = { ...line, lineKey: key }
+      byKey.set(key, entry)
+      normalized.push(entry)
+    }
+    const detail = details[line.lineKey]
+    if (detail && !normalizedDetails[key] && buildLineKey(detail.id, detail.selectedVariants) === key) {
+      normalizedDetails[key] = { ...detail, lineKey: key }
+    }
+  }
+  return { lines: changed ? normalized : lines, details: changed ? normalizedDetails : details, restoredLineKeys, changed }
 }
 
 function buildLineDetails(product: AddableProduct, selectedVariants?: SelectedVariant[]): CartLineDetails {
@@ -194,15 +238,17 @@ export function mergePersistedCart(persistedState: unknown, currentState: CartSt
   const persistedOwnerId = typeof persistedState.ownerId === 'string' ? persistedState.ownerId : null
   const ownerId = getCurrentUser()?.id ?? null
   // Детали с ценами хранятся только за активным пользователем.
-  const details = ownerId && ownerId === persistedOwnerId && isRecord(persistedState.details)
+  const savedDetails = ownerId && ownerId === persistedOwnerId && isRecord(persistedState.details)
     ? persistedState.details as Record<string, CartLineDetails>
     : {}
+  const normalized = normalizeCart(ownerId ? linesByUser[ownerId] ?? [] : [], savedDetails)
   return {
     ...currentState,
     ownerId,
-    linesByUser,
-    details,
-    items: ownerId ? composeCartItems(linesByUser[ownerId], details) : [],
+    linesByUser: ownerId && normalized.changed ? { ...linesByUser, [ownerId]: normalized.lines } : linesByUser,
+    details: normalized.details,
+    restoredLineKeys: normalized.restoredLineKeys,
+    items: ownerId ? composeCartItems(normalized.lines, normalized.details) : [],
   }
 }
 
@@ -216,8 +262,13 @@ const MAX_PRODUCT_BATCH = 100 // = MAX_BATCH_IDS в app/api/products/route.ts
  * Возвращает число удалённых строк.
  */
 export async function restoreCartForUser(userId: string): Promise<number> {
-  const { linesByUser, details } = useCart.getState()
-  const ids = [...new Set((linesByUser[userId] ?? []).filter((line) => !details[line.lineKey]).map((line) => line.id))]
+  const state = useCart.getState()
+  if (state.ownerId !== userId) return 0
+  const normalized = normalizeCart(state.linesByUser[userId] ?? [], state.details)
+  if (normalized.changed) {
+    useCart.setState({ ...withOwnerLines(state, normalized.lines, normalized.details), restoredLineKeys: normalized.restoredLineKeys })
+  }
+  const ids = [...new Set(normalized.lines.filter((line) => !normalized.details[line.lineKey] || !Number.isSafeInteger(line.quantity) || line.quantity <= 0).map((line) => line.id))]
   if (ids.length === 0) return 0
 
   const products: Product[] = []
@@ -248,17 +299,18 @@ export async function restoreCartForUser(userId: string): Promise<number> {
       const product = byId.get(line.id)
       // A linked variant parent is never sold itself: only its shades (own ids) are.
       const variants = product && !product.priceUnavailable && Number.isFinite(product.price) && !isVariantParent(product)
-        && Number.isInteger(line.quantity) && line.quantity > 0
+        && Number.isSafeInteger(line.quantity) && line.quantity > 0
         ? resolveVariantsForSale({ price: product.price, technicalSpecs: product.technicalSpecs }, line.selectedVariants)
         : null
       if (!product || !variants) {
-        delete nextDetails[line.lineKey]
         removed += 1
         return false
       }
       nextDetails[line.lineKey] = buildLineDetails(product, variants)
       return true
     })
+    const remainingKeys = new Set(nextLines.map((line) => line.lineKey))
+    for (const key of Object.keys(nextDetails)) if (!remainingKeys.has(key)) delete nextDetails[key]
     return withOwnerLines(state, nextLines, nextDetails)
   })
   return removed
@@ -272,10 +324,11 @@ export const useCart = create<CartStore>()(
       details: {},
       items: [],
       limitWarning: 0,
+      restoredLineKeys: {},
       syncCartUser: async (userId: string | null) => {
         if (get().ownerId !== userId) {
           // Корзина прежнего пользователя остаётся в linesByUser; его названия и цены — нет.
-          set({ ownerId: userId, details: {}, items: [] })
+          set({ ownerId: userId, details: {}, items: [], restoredLineKeys: {} })
         }
         if (!userId) return 0
         const removed = await restoreCartForUser(userId)
@@ -338,14 +391,16 @@ export const useCart = create<CartStore>()(
         const user = typeof window === 'undefined' ? null : getCurrentUser()
         if (user && get().ownerId !== user.id) void get().syncCartUser(user.id)
         if (!get().ownerId) return false
-        if (!isBoundedCart(items)) {
+        const canonicalItems = items.map((item) => ({ ...item, lineKey: buildLineKey(item.id, item.selectedVariants) }))
+        const normalized = normalizeCart(canonicalItems.map(toCartLine), Object.fromEntries(canonicalItems.map((item) => [item.lineKey, toLineDetails(item)])))
+        if (!isBoundedCart(normalized.lines)) {
           set((state) => ({ limitWarning: state.limitWarning + 1 }))
           return false
         }
         set((state) => withOwnerLines(
           state,
-          items.map(toCartLine),
-          Object.fromEntries(items.map((item) => [item.lineKey, toLineDetails(item)]))
+          normalized.lines,
+          normalized.details
         ))
         return true
       },

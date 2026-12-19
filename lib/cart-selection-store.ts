@@ -54,7 +54,19 @@ export function isLineSelected(deselectedLineKeys: string[], lineKey: string): b
 // Оба стора гидрируются синхронно из localStorage при создании, поэтому подписка
 // не видит промежуточного пустого состояния корзины.
 if (typeof window !== 'undefined') {
-  useCart.subscribe((state) => {
-    useCartSelection.getState().prune(state.items.map((item) => item.lineKey))
+  const reconcile = (state: ReturnType<typeof useCart.getState>, remap: boolean) => {
+    if (remap && Object.keys(state.restoredLineKeys).length > 0) {
+      // If any old line was deselected, keep the merged configuration deselected.
+      const keys = useCartSelection.getState().deselectedLineKeys
+      useCartSelection.setState({ deselectedLineKeys: [...new Set(keys.flatMap((key) => [key, ...(state.restoredLineKeys[key] ?? [])]))] })
+    }
+    const lines = state.ownerId ? state.linesByUser[state.ownerId] ?? [] : []
+    useCartSelection.getState().prune(lines.map((line) => line.lineKey))
+  }
+  const initial = useCart.getState()
+  if (Object.keys(initial.restoredLineKeys).length > 0) reconcile(initial, true)
+  useCart.subscribe((state, previous) => {
+    if (state.ownerId !== previous.ownerId) useCartSelection.getState().prune([])
+    reconcile(state, state.restoredLineKeys !== previous.restoredLineKeys)
   })
 }

@@ -24,7 +24,7 @@ import { ExistingCheckoutOrderError, type ServerOrderLegalDetails } from '@/lib/
 import { buildOrderItemSnapshot, ORDER_ITEM_SNAPSHOT_SELECT, withCampaignSplit } from '@/lib/orders-data-mapping'
 import { buildVariantKey, isSelectedVariantsInput, resolveSelectedVariants } from '@/lib/product-variants'
 import { toCents } from '@/lib/second-item-discount'
-import { buildLineKey } from '@/lib/cart-store'
+import { buildOrderLineKey } from '@/lib/cart-store'
 import type { SelectedVariant } from '@/data/products'
 import { setAdminOrderNotificationPaymentStatusOverride } from '@/lib/order-admin-notification-outbox'
 import { scheduleImmediateAdminOrderNotification } from '@/lib/order-admin-notification-dispatch'
@@ -371,7 +371,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         return [withCampaignSplit(buildOrderItemSnapshot(product, {
           quantity: priced.quantity,
           price: priced.price,
-          lineKey: buildLineKey(product.id, selectedVariants),
+          lineKey: buildOrderLineKey(product.id, selectedVariants),
           variantLabel: selectedVariants.map((variant) => `${variant.groupName}: ${variant.value}`).join(', ') || undefined,
           selectedVariants,
         }), idx, pricing)]

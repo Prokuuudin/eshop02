@@ -13,7 +13,7 @@ import { createServerOrder, ExistingCheckoutOrderError, InsufficientStockError, 
 import { CheckoutKeyReusedError, isSamePurchase } from '@/lib/checkout-idempotency'
 import { parseOrderCustomerComment } from '@/lib/order-customer-comment'
 import { withCampaignSplit } from '@/lib/orders-data-mapping'
-import { buildLineKey } from '@/lib/cart-store'
+import { buildOrderLineKey } from '@/lib/cart-store'
 import { buildVariantKey, isSelectedVariantsInput, resolveSelectedVariants } from '@/lib/product-variants'
 import { scheduleImmediateAdminOrderNotification } from '@/lib/order-admin-notification-dispatch'
 
@@ -173,7 +173,7 @@ export async function POST(req: NextRequest): Promise<Response> {
         stock: p?.stock ?? 0,
         quantity: line.quantity,
         ...(selectedVariants.length > 0 ? {
-          lineKey: buildLineKey(line.id, selectedVariants),
+          lineKey: buildOrderLineKey(line.id, selectedVariants),
           variantLabel: selectedVariants.map((variant) => `${variant.groupName}: ${variant.value}`).join(', '),
           selectedVariants,
         } : {}),

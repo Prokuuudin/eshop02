@@ -24,13 +24,18 @@ export function getMissingRequiredGroups(
 }
 
 /**
- * Identity of a variant choice for promotions: the same options always give the same key,
- * in whatever order they were chosen. Cart line keys keep the click order and are not changed.
+ * Identity of a variant choice: the same options always give the same key,
+ * in whatever order they were chosen.
  */
 export function buildVariantKey(selected: ReadonlyArray<Pick<SelectedVariant, 'groupName' | 'value'>> | undefined | null): string | undefined {
   if (!selected?.length) return undefined
   return JSON.stringify(selected.map(({ groupName, value }) => [groupName, value])
     .sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0)))
+}
+
+/** Identity of a product/configuration shared by cart merging and server request validation. */
+export function buildProductConfigurationKey(id: string, selected: Parameters<typeof buildVariantKey>[0]): string {
+  return JSON.stringify([id, buildVariantKey(selected) ?? ''])
 }
 
 /** The choice behind a variant key; null when the value was not made by buildVariantKey. */

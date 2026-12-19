@@ -1,4 +1,4 @@
-import { buildVariantKey, isSelectedVariantsInput, parseVariantKey } from '@/lib/product-variants'
+import { buildProductConfigurationKey, isSelectedVariantsInput, parseVariantKey } from '@/lib/product-variants'
 import type { SelectedVariant } from '@/data/products'
 
 /** The same envelope for a storefront quote, checkout and partner order. */
@@ -41,7 +41,7 @@ export function isPriceableCart(items: ReadonlyArray<CartLine | null>, source: '
     if (source === 'preview' && typeof item.variantKey === 'string' && item.variantKey.length > 50_000) return false
     const variants = source === 'preview' ? parseVariantKey(item.variantKey) : (item.selectedVariants ?? []) as SelectedVariant[]
     if (!variants) return false
-    const key = JSON.stringify([id, buildVariantKey(variants) ?? ''])
+    const key = buildProductConfigurationKey(id, variants)
     if (seen.has(key)) return false
     seen.add(key)
   }

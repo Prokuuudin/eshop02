@@ -23,7 +23,7 @@ import { findCampaignProducts, isGiftRule, isSecondItemCampaign, readPromoCampai
 import { allocatePromotions, type PromotionRule, type PromotionTerm } from '@/lib/promotion-allocation'
 import { buyXGetYGroupKey } from '@/lib/buy-x-get-y'
 import { buildVariantKey, resolveVariantsForSale, variantUnitPrice } from '@/lib/product-variants'
-import { buildLineKey } from '@/lib/cart-store'
+import { buildOrderLineKey } from '@/lib/cart-store'
 import { resolveLineItems } from '@/lib/server-pricing'
 import { splitDiscount } from '@/lib/discount-split'
 import { isSecondItemProductEligible, toCents } from '@/lib/second-item-discount'
@@ -553,7 +553,7 @@ export async function updateServerOrderByAdmin(
       return buildOrderItemSnapshot(product, {
         quantity: item.quantity,
         price: variantUnitPrice(basePrice, selectedVariants),
-        lineKey: added ? buildLineKey(product.id, selectedVariants) : item.lineKey,
+        lineKey: added ? buildOrderLineKey(product.id, selectedVariants) : item.lineKey,
         variantLabel: added ? selectedVariants.map(({ groupName, value }) => `${groupName}: ${value}`).join(', ') : ordered?.variantLabel ?? item.variantLabel,
         selectedVariants,
       })

@@ -30,6 +30,8 @@ import { useCartSelection } from './cart-selection-store'
 import { getCurrentUser } from '@/lib/auth'
 import { toStorefrontProduct } from '@/lib/product-sellability'
 import { redactProductPrices } from '@/lib/product-price-visibility'
+import { buildProductConfigurationKey, buildVariantKey } from '@/lib/product-variants'
+import { isPriceableCart } from '@/lib/cart-limits'
 
 type CatalogProduct = Record<string, unknown> & { id: string }
 
@@ -74,7 +76,7 @@ beforeEach(() => {
   vi.unstubAllGlobals()
   serveCatalog([])
   vi.mocked(getCurrentUser).mockReturnValue(null)
-  useCart.setState({ ownerId: null, linesByUser: {}, details: {}, items: [], limitWarning: 0 })
+  useCart.setState({ ownerId: null, linesByUser: {}, details: {}, items: [], limitWarning: 0, restoredLineKeys: {} })
   useCartSelection.setState({ deselectedLineKeys: [] })
 })
 
@@ -85,8 +87,8 @@ describe('buildLineKey', () => {
   })
 
   it('builds a composite key from selected variants', () => {
-    expect(buildLineKey('p1', [{ groupName: 'Krāsu numurs', value: 'A-11' }]))
-      .toBe('p1::Krāsu numurs=A-11')
+    const variants = [{ groupName: 'Krāsu numurs', value: 'A-11' }]
+    expect(buildLineKey('p1', variants)).toBe(`variant:${encodeURIComponent(buildProductConfigurationKey('p1', variants))}`)
   })
 
   it('produces different keys for different variants of the same product', () => {
@@ -96,11 +98,132 @@ describe('buildLineKey', () => {
   })
 
   it('combines multiple groups deterministically', () => {
-    const key = buildLineKey('p1', [
+    const variants = [
       { groupName: 'Krāsu numurs', value: 'A-11' },
       { groupName: 'Izmērs', value: 'M' },
-    ])
-    expect(key).toBe('p1::Krāsu numurs=A-11,Izmērs=M')
+    ]
+    const key = buildLineKey('p1', variants)
+    expect(key).toBe(buildLineKey('p1', [...variants].reverse()))
+    expect(key).not.toContain(',')
+    expect(decodeURIComponent(key.slice('variant:'.length))).toBe(buildProductConfigurationKey('p1', variants))
+  })
+})
+
+describe('canonical cart configurations', () => {
+  const colorSize = [{ groupName: 'Color', value: 'Red' }, { groupName: 'Size', value: 'M' }]
+  const sizeColor = [...colorSize].reverse()
+  const other = [{ groupName: 'Color', value: 'Blue' }, { groupName: 'Size', value: 'M' }]
+  const catalog = product('p', 10, { technicalSpecs: { __variantGroupsJson: JSON.stringify([
+    { name: 'Color', required: true, options: [{ value: 'Red' }, { value: 'Blue' }] },
+    { name: 'Size', required: true, options: [{ value: 'M' }] },
+  ]) } })
+  const legacyItem = (quantity: number, selectedVariants = colorSize) => ({
+    id: 'p', lineKey: `p::${selectedVariants.map((v) => `${v.groupName}=${v.value}`).join(',')}`,
+    title: 'P', brand: 'Brand', price: 10, quantity, selectedVariants,
+  })
+  const state = () => useCart.getState()
+  const add = (quantity: number, variants = colorSize) => state().addItem(catalog as never, quantity, variants)
+  const key = buildLineKey('p', colorSize)
+  const assertPriceable = () => {
+    expect(isPriceableCart(state().items, 'checkout')).toBe(true)
+    expect(isPriceableCart(state().items.map((item) => ({ ...item, variantKey: buildVariantKey(item.selectedVariants) })))).toBe(true)
+  }
+
+  it('combines reversed selections up to 1000 and keeps distinct configurations separate', async () => {
+    await loginAs('u1')
+    expect(add(600)).toBe(true)
+    expect(add(400, sizeColor)).toBe(true)
+    expect(state().items).toEqual([expect.objectContaining({ lineKey: key, quantity: 1000 })])
+    expect(add(1, other)).toBe(true)
+    expect(state().items).toHaveLength(2)
+    state().updateQuantity(buildLineKey('p', sizeColor), 999)
+    expect(state().items[0].quantity).toBe(999)
+    state().updateQuantity(key, 1000)
+    expect(state().items[0].quantity).toBe(1000)
+    assertPriceable()
+  })
+
+  it('rejects 600 + 500 in reversed order without changing any existing line and signals the limit', async () => {
+    await loginAs('u1')
+    expect(add(600)).toBe(true)
+    expect(add(2, other)).toBe(true)
+    const before = state().items
+    expect(add(500, sizeColor)).toBe(false)
+    expect(state().items).toBe(before)
+    expect(state().limitWarning).toBe(1)
+    assertPriceable()
+  })
+
+  it('uses the same identity when applying items from a legacy template', async () => {
+    await loginAs('u1')
+    expect(add(600)).toBe(true)
+    const rejected = legacyItem(500, sizeColor)
+    expect(state().addItem(toAddableProduct(rejected), rejected.quantity, rejected.selectedVariants)).toBe(false)
+    expect(state().limitWarning).toBe(1)
+    const accepted = legacyItem(400, sizeColor)
+    expect(state().addItem(toAddableProduct(accepted), accepted.quantity, accepted.selectedVariants)).toBe(true)
+    expect(state().items).toEqual([expect.objectContaining({ lineKey: key, quantity: 1000 })])
+    assertPriceable()
+  })
+
+  it('normalizes repeat-order replacement before applying the line limit', async () => {
+    await loginAs('u1')
+    expect(add(1, other)).toBe(true)
+    const before = state().items
+    expect(state().replaceWithItems([legacyItem(600), legacyItem(500, sizeColor)])).toBe(false)
+    expect(state().items).toBe(before)
+    expect(state().limitWarning).toBe(1)
+    expect(state().replaceWithItems([legacyItem(600), legacyItem(400, sizeColor), legacyItem(2, other)])).toBe(true)
+    expect(state().items.map((item) => item.quantity)).toEqual([1000, 2])
+    assertPriceable()
+  })
+
+  it('rehydrates cached legacy rows, keeps all units and deselects a merged configuration if either row was deselected', async () => {
+    const first = legacyItem(600)
+    const second = legacyItem(500, sizeColor)
+    const distinct = legacyItem(2, other)
+    const lines = [first, second, distinct]
+    vi.mocked(getCurrentUser).mockReturnValue({ id: 'u1' } as never)
+    useCart.setState({ ownerId: 'u1' })
+    useCartSelection.setState({ deselectedLineKeys: [second.lineKey] })
+    useCart.setState(mergePersistedCart({ ownerId: 'u1', linesByUser: { u1: lines }, details: Object.fromEntries(lines.map((line) => [line.lineKey, line])) }, state()))
+    expect(state().items.map((item) => [item.lineKey, item.quantity])).toEqual([[key, 1100], [buildLineKey('p', other), 2]])
+    expect(useCartSelection.getState().deselectedLineKeys).toEqual([key])
+    expect(await loginAs('u1')).toBe(0)
+    expect(state().limitWarning).toBe(1)
+    expect(add(1, sizeColor)).toBe(false)
+    state().updateQuantity(key, 1099)
+    expect(state().items[0].quantity).toBe(1099)
+    state().updateQuantity(key, 1000)
+    assertPriceable()
+    expect(state().items[1].quantity).toBe(2)
+    state().removeItem(key)
+    expect(state().items).toEqual([expect.objectContaining({ lineKey: buildLineKey('p', other), quantity: 2 })])
+  })
+
+  it('restores legacy rows after login and merges before pricing or adding more units', async () => {
+    const first = legacyItem(600)
+    const second = legacyItem(400, sizeColor)
+    useCart.setState({ linesByUser: { u1: [first, second, legacyItem(2, other)] } })
+    serveCatalog([catalog])
+    expect(await loginAs('u1')).toBe(0)
+    expect(state().items.map((item) => [item.lineKey, item.quantity])).toEqual([[key, 1000], [buildLineKey('p', other), 2]])
+    expect(add(1, sizeColor)).toBe(false)
+    assertPriceable()
+    await loginAs(null)
+    expect(await loginAs('u1')).toBe(0)
+    expect(state().items.map((item) => item.quantity)).toEqual([1000, 2])
+    assertPriceable()
+  })
+
+  it('combines v1 saved template configurations on hydration without losing quantities', () => {
+    vi.mocked(getCurrentUser).mockReturnValue({ id: 'u1' } as never)
+    const migrated = migrateCartState({ items: [legacyItem(600), legacyItem(400, sizeColor), legacyItem(2, other)] }, 1, 'u1')
+    useCart.setState(mergePersistedCart(migrated, state()))
+    expect(state().items.map((item) => [item.lineKey, item.quantity])).toEqual([[key, 1000], [buildLineKey('p', other), 2]])
+    expect(add(1, sizeColor)).toBe(false)
+    expect(state().limitWarning).toBe(1)
+    assertPriceable()
   })
 })
 
@@ -283,14 +406,14 @@ describe('per-user cart', () => {
     expect(useCart.getState().items).toEqual([
       expect.objectContaining({
         id: 'pv',
-        lineKey: 'pv::Krāsu numurs=A-11',
+        lineKey: buildLineKey('pv', [{ groupName: 'Krāsu numurs', value: 'A-11' }]),
         price: 12,
         quantity: 2,
         variantLabel: 'Krāsu numurs: A-11',
         selectedVariants: [{ groupName: 'Krāsu numurs', value: 'A-11', priceAdjustment: 2 }],
       }),
     ])
-    expect(useCart.getState().linesByUser.u1.map((line) => line.lineKey)).toEqual(['pv::Krāsu numurs=A-11'])
+    expect(useCart.getState().linesByUser.u1.map((line) => line.lineKey)).toEqual([buildLineKey('pv', [{ groupName: 'Krāsu numurs', value: 'A-11' }])])
   })
 
   it('drops a line that names no option of a required group, as checkout refuses it', async () => {
@@ -308,7 +431,7 @@ describe('per-user cart', () => {
     loginAs('u1')
     const ordered = { id: 'pv', lineKey: 'x', title: 'P', brand: 'B', price: 827.04, quantity: 1, selectedVariants: [{ groupName: 'Base', value: 'XM', priceAdjustment: 46.04 }] }
     useCart.getState().addItem(toAddableProduct(ordered), 1, ordered.selectedVariants)
-    expect(useCart.getState().items).toEqual([expect.objectContaining({ lineKey: 'pv::Base=XM', price: 827.04 })])
+    expect(useCart.getState().items).toEqual([expect.objectContaining({ lineKey: buildLineKey('pv', ordered.selectedVariants), price: 827.04 })])
   })
 
   it('drops a linked variant parent line, with or without a shade choice, and keeps its shade line', async () => {
@@ -628,7 +751,7 @@ describe('migrateCartState', () => {
     }, 0, 'u1') as { linesByUser: Record<string, CartLine[]> }
     expect(migrated.linesByUser.u1).toEqual([{
       id: 'p1',
-      lineKey: 'p1::Krāsu numurs=A-11',
+      lineKey: buildLineKey('p1', [{ groupName: 'Krāsu numurs', value: 'A-11' }]),
       quantity: 1,
       selectedVariants: [{ groupName: 'Krāsu numurs', value: 'A-11' }],
     }])

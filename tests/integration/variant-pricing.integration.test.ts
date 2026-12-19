@@ -321,7 +321,8 @@ describe('after the order', () => {
     const response = await repeatRoute(new NextRequest(`http://localhost/api/orders/${body.orderId}/repeat`, { method: 'POST' }), { params: Promise.resolve({ id: body.orderId }) })
     const { items, changes } = await response.json() as { items: Array<{ price: number; lineKey: string; selectedVariants: unknown[] }>; changes: unknown[] }
     expect(items[0].price).toBe(827.04)
-    expect(items[0].lineKey).toBe('chair::Bāze=BASE XM,Krāsa=Black')
+    const { buildLineKey } = await import('@/lib/cart-store')
+    expect(items[0].lineKey).toBe(buildLineKey('chair', choose('BASE XM')))
     expect(changes).toEqual([])
   })
 

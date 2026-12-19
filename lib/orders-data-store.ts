@@ -24,7 +24,7 @@ import { allocatePromotions, type PromotionRule, type PromotionTerm } from '@/li
 import { buyXGetYGroupKey } from '@/lib/buy-x-get-y'
 import { buildVariantKey, resolveVariantsForSale, variantUnitPrice } from '@/lib/product-variants'
 import { buildLineKey } from '@/lib/cart-store'
-import { resolveLineItems } from '@/lib/server-pricing'
+import { companyPromoRefusal, resolveLineItems } from '@/lib/server-pricing'
 import { splitDiscount } from '@/lib/discount-split'
 import { isSecondItemProductEligible, toCents } from '@/lib/second-item-discount'
 import { getValidOldPrice } from '@/lib/product-campaign-price'
@@ -75,11 +75,14 @@ export type CreateOrderOptions = {
   notificationCorrelationId?: string
   /** Whether the order found under the same checkout key is the one this request asks for. Default: same owner. */
   isSameCheckout?: (existing: ServerOrder) => boolean
+  /** API key order with a promo code: personal limits are counted for this company, see companyPromoRefusal. */
+  promoCompanyId?: string
 }
 
 /** Namespaces of transaction-scoped advisory locks, next to 602519-602522 of the mailings. */
 const ORDER_NUMBER_LOCK = 602523
 const CHECKOUT_KEY_LOCK = 602524
+const COMPANY_PROMO_LOCK = 602525
 
 /**
  * Orders placed together queue for a connection and for the order number; the default limits
@@ -89,7 +92,7 @@ const CREATE_ORDER_LIMITS = { maxWait: 10_000, timeout: 20_000 }
 
 /**
  * Create the order row plus its side effects (stock, promo usage, bonus balance) atomically.
- * Lock order: checkout key, owner, products, promo code, order number. The number is taken last:
+ * Lock order: checkout key, company promo (API only), owner, products, promo code, order number. The number is taken last:
  * everything that can wait or fail is done by then, so orders queue only for the final inserts.
  */
 const createOrderWithSideEffects = async (presetId: string | undefined, initialOrder: Omit<ServerOrder, 'id'>, prepare?: PrepareOrder, options: CreateOrderOptions = {}): Promise<PrismaOrder> => {
@@ -101,6 +104,11 @@ const createOrderWithSideEffects = async (presetId: string | undefined, initialO
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CHECKOUT_KEY_LOCK}::int, hashtext(${initialOrder.checkoutKey}))`
       const existing = await tx.order.findUnique({ where: { checkoutKey: initialOrder.checkoutKey } })
       if (existing) throw new ExistingCheckoutOrderError(mapDbToServerOrder(existing))
+    }
+    // Parallel API orders of one company price their codes one after another: each sees what the
+    // previous one used, also when the codes differ ("first order only").
+    if (options.promoCompanyId) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${COMPANY_PROMO_LOCK}::int, hashtext(${options.promoCompanyId}))`
     }
     // Order.userId and PromoCodeRedemption.userId have no foreign key: lock the owner like an FK
     // would, so an account merge cannot leave this order pointing at a deleted account.
@@ -134,7 +142,7 @@ const createOrderWithSideEffects = async (presetId: string | undefined, initialO
       throw error
     })
     if (!stock.held) throw new InsufficientStockError(stock.insufficientProductIds)
-    const promoCodeId = order.promoCode ? await claimPromoUse(tx, order.promoCode, order) : undefined
+    const promoCodeId = order.promoCode ? await claimPromoUse(tx, order.promoCode, order, options.promoCompanyId) : undefined
 
     const id = presetId ?? await takeNextOrderId(tx)
     const created = await tx.order.create({ data: { id, ...buildOrderData(order) } })
@@ -185,7 +193,7 @@ const createOrderWithSideEffects = async (presetId: string | undefined, initialO
  * Atomically reserve a promo use. The pricing lookup happens in this same transaction, but this
  * conditional update is the concurrency guard: only one checkout can claim the final available use.
  */
-async function claimPromoUse(tx: ExtendedTransactionClient, promoCode: string, customer: { userId?: string; email: string }): Promise<string> {
+async function claimPromoUse(tx: ExtendedTransactionClient, promoCode: string, customer: { userId?: string; email: string }, companyId?: string): Promise<string> {
   const code = promoCode.toUpperCase()
   const promoUse = await tx.promoCode.updateMany({
     where: {
@@ -196,9 +204,12 @@ async function claimPromoUse(tx: ExtendedTransactionClient, promoCode: string, c
     data: { usedCount: { increment: 1 } },
   })
   if (promoUse.count !== 1) throw new PromoCodeUsageLimitError()
-  const promo = await tx.promoCode.findFirst({ where: { code, active: true }, select: { id: true, perUserLimit: true } })
+  const promo = await tx.promoCode.findFirst({ where: { code, active: true }, select: { id: true, perUserLimit: true, firstOrderOnly: true } })
   if (!promo) throw new PromoCodeUsageLimitError()
-  if (promo.perUserLimit) {
+  if (companyId) {
+    // The site does not take the company lock: a colleague may have ordered there since the pricing.
+    if (await companyPromoRefusal(promo, companyId, tx)) throw new PromoCodeUsageLimitError()
+  } else if (promo.perUserLimit) {
     const identity = customer.userId ? { userId: customer.userId } : { email: customer.email.toLowerCase() }
     const priorUses = await tx.promoCodeRedemption.count({ where: { promoCodeId: promo.id, ...identity } })
     if (priorUses >= promo.perUserLimit) throw new PromoCodeUsageLimitError()

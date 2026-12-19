@@ -157,6 +157,16 @@ x-api-key: your-api-key
 
 Create a new order (API key required).
 
+The order belongs to the company of the key, not to a user account, and earns no bonus points.
+Send the buyer's address in `email`.
+
+**Promo codes.** A code limited per customer is counted for the whole company: its orders on the site
+and through the API together. "First order only" means the first order of the company. Another e-mail
+or another key of the company does not give a new use. Such codes need an `email` and a key bound to
+the company (issued in the account, or configured as `key:companyId`); otherwise the order is created
+without the discount. On the site these limits are counted per user account. If the last use is taken
+while the order is being created, the answer is `409 promo_code_usage_limit` and no order is created.
+
 **Body:**
 
 ```json

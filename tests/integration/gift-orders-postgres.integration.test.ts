@@ -150,7 +150,7 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     expect(shop.items.map((item) => item.price)).toEqual([12, 10, 8])
 
     const partner = await routes.partner.POST(send('/api/v1/orders', {
-      items: ABC.map(({ id, quantity }) => ({ productId: id, quantity })), deliveryMethod: 'pickup', pickupStoreId: 'riga-office', address: { country: 'LV' },
+      items: ABC.map(({ id, quantity }) => ({ productId: id, quantity })), deliveryMethod: 'pickup', pickupStoreId: 'riga-office', address: { country: 'LV' }, email: buyer.email,
     }))
     const partnerBody = await partner.json()
     expect(partner.status, JSON.stringify(partnerBody)).toBeLessThan(300)
@@ -266,7 +266,7 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     expect(shop.items[1]).toMatchObject({ promotionDiscount: 2, promotions: [{ campaignId: 'sale', units: 1, discount: 2 }] })
 
     const partner = await routes.partner.POST(send('/api/v1/orders', {
-      items: [...items].reverse().map(({ id, quantity }) => ({ productId: id, quantity })), deliveryMethod: 'pickup', pickupStoreId: 'riga-office', address: { country: 'LV' },
+      items: [...items].reverse().map(({ id, quantity }) => ({ productId: id, quantity })), deliveryMethod: 'pickup', pickupStoreId: 'riga-office', address: { country: 'LV' }, email: buyer.email,
     }))
     expect(partner.status, JSON.stringify(await partner.json())).toBeLessThan(300)
     const [partnerOrder] = await prisma.order.findMany({ where: { email: buyer.email, id: { not: shop.id } } }) as unknown as ServerOrder[]
@@ -423,7 +423,7 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
       auth.user = buyer
       await sale({ targetBrands: [`Disc ${tag}`] })
       await routes.partner.POST(send('/api/v1/orders', {
-        items: ALL.map(({ id, quantity }) => ({ productId: id, quantity })), deliveryMethod: 'pickup', pickupStoreId: 'riga-office', address: { country: 'LV' },
+        items: ALL.map(({ id, quantity }) => ({ productId: id, quantity })), deliveryMethod: 'pickup', pickupStoreId: 'riga-office', address: { country: 'LV' }, email: buyer.email,
       }))
       const [partnerOrder] = await prisma.order.findMany({ where: { email: buyer.email, id: { not: staffOrder.id } } }) as unknown as ServerOrder[]
       expect(shares(partnerOrder)).toEqual([8.64, 0, 2.72])

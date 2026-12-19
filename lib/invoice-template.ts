@@ -3,6 +3,7 @@ import { Order } from '@/lib/orders-store'
 import { translations } from '@/data/translations'
 import { displayOrderTax } from '@/lib/tax'
 import { giftInvoiceText, giftUnitsOf } from '@/lib/gift-offer-text'
+import { localizeVariantLabel } from '@/lib/variant-group-label'
 import { COMPANY } from '@/data/company'
 import { stores } from '@/data/stores'
 
@@ -209,11 +210,13 @@ export function buildInvoiceHtml(
       const localTitle = titles?.[item.id] || translations[lang][`products.${item.id}.title`] || item.title
       const unitPrice = eur(item.price)
       const lineTotal = eur(item.price * item.quantity)
+      // From the order, never the catalog: the option may have been renamed or removed since.
+      const variantNote = item.variantLabel ? `<br/><small>${esc(localizeVariantLabel(item.variantLabel, lang))}</small>` : ''
       const gift = giftUnitsOf(item)
       const giftNote = gift ? `<br/><small>${giftInvoiceText(gift, eur(gift.discount), lang)}</small>` : ''
       return `
         <tr>
-          <td>${esc(localTitle)}${giftNote}</td><td>${esc(item.sku ?? '')}</td><td>${unitPrice}</td><td>${item.quantity}</td><td>${lineTotal}</td>
+          <td>${esc(localTitle)}${variantNote}${giftNote}</td><td>${esc(item.sku ?? '')}</td><td>${unitPrice}</td><td>${item.quantity}</td><td>${lineTotal}</td>
         </tr>`
     })
     .join('')

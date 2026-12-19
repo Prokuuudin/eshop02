@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import Image from 'next/image';
 import { RefreshCw, X, Check } from 'lucide-react';
 import { useTranslation } from '@/lib/use-translation';
+import { VariantLabel } from '@/components/VariantLabel';
 import { toAddableProduct, useCart } from '@/lib/cart-store';
 import { getReorderSuggestions } from '@/lib/reorder-suggestions';
 import type { Order } from '@/lib/orders-store';
@@ -60,7 +61,7 @@ export const AccountReorderSuggestionsWidget: React.FC<AccountReorderSuggestions
     };
 
     return (
-        <div className="flex flex-col rounded-2xl border border-amber-100 bg-amber-50 p-5 shadow-sm dark:border-amber-900 dark:bg-amber-950/30">
+        <div className="reorder-suggestions flex flex-col rounded-2xl border border-amber-100 bg-amber-50 p-5 shadow-sm dark:border-amber-900 dark:bg-amber-950/30">
             <div className="mb-4 flex items-center justify-between">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/80 text-amber-500 shadow-sm dark:bg-gray-950/40 dark:text-amber-400">
                     <RefreshCw className="h-5 w-5" />
@@ -91,6 +92,7 @@ export const AccountReorderSuggestionsWidget: React.FC<AccountReorderSuggestions
                             <p className="truncate text-xs font-medium text-gray-800 dark:text-gray-200">
                                 {item.title}
                             </p>
+                            <VariantLabel label={item.variantLabel} />
                             <p className="text-xs text-amber-600 dark:text-amber-400 font-semibold mt-0.5">
                                 {item.price.toFixed(2)} €
                             </p>

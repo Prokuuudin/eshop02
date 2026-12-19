@@ -14,5 +14,6 @@ describe('variant group labels', () => {
 
   it('localizes group names inside a stored label, keeping values', () => {
     expect(localizeVariantLabel('Procents: 6%, Izmērs: M-BLM', 'ru')).toBe('Концентрация: 6%, Размер: M-BLM')
+    expect(localizeVariantLabel('BASE: Melns, matēts: 2', 'lv')).toBe('Bāze: Melns, matēts: 2')
   })
 })

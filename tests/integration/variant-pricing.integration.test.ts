@@ -38,6 +38,7 @@ let socket: PGLiteSocketServer
 let db: typeof import('@/lib/prisma').prisma
 let createSession: typeof import('@/lib/server-auth').createSession
 let ordersRoute: typeof import('@/app/api/orders/route').POST
+let invoicesRoute: typeof import('@/app/api/invoices/route')
 let repeatRoute: typeof import('@/app/api/orders/[id]/repeat/route').POST
 let updateServerOrderByAdmin: typeof import('@/lib/orders-data-store').updateServerOrderByAdmin
 let realFetch: typeof fetch
@@ -88,6 +89,7 @@ beforeAll(async () => {
   db = (await import('@/lib/prisma')).prisma
   createSession = (await import('@/lib/server-auth')).createSession
   ordersRoute = (await import('@/app/api/orders/route')).POST
+  invoicesRoute = await import('@/app/api/invoices/route')
   repeatRoute = (await import('@/app/api/orders/[id]/repeat/route')).POST
   updateServerOrderByAdmin = (await import('@/lib/orders-data-store')).updateServerOrderByAdmin
 
@@ -353,6 +355,49 @@ describe('after the order', () => {
       expect(unavailableItems).toEqual([expect.objectContaining({ id: 'chair' })])
     } finally {
       await db.product.update({ where: { id: 'chair' }, data: { technicalSpecs: { __variantGroupsJson: JSON.stringify(CHAIR_GROUPS) } } })
+    }
+  })
+})
+
+describe('the company invoice', () => {
+  const setChair = (groups: unknown[]) => db.product.update({ where: { id: 'chair' }, data: { technicalSpecs: { __variantGroupsJson: JSON.stringify(groups) } } })
+  const onBase = (change: (group: (typeof CHAIR_GROUPS)[number]) => object | null) =>
+    CHAIR_GROUPS.flatMap((group) => (group.name === 'Bāze' ? change(group) ?? [] : group))
+
+  beforeAll(async () => {
+    await db.user.create({ data: { id: 'firm', email: 'firm@example.test', passwordHash: 'x', platformRole: 'customer', companyId: 'firm-co', teamRole: 'buyer' } })
+  })
+
+  it.each([
+    ['renamed', () => onBase((group) => ({ ...group, name: 'Pamatne', options: group.options.map((option) => ({ ...option, value: `${option.value} 2027` })) }))],
+    ['without the ordered option', () => onBase((group) => ({ ...group, options: group.options.filter(({ value }) => value === 'BASE XC') }))],
+    ['without the group', () => onBase(() => null)],
+  ])('names the options as ordered when the catalog is %s by the time it is issued', async (name, groups) => {
+    jar.session = await createSession('firm')
+    const { status, body } = await placeOrder([
+      { id: 'chair', quantity: 1, selectedVariants: choose('BASE XM') },
+      { id: 'chair', quantity: 2, selectedVariants: choose('BASE XT', 'White') },
+      { id: 'plain', quantity: 1 },
+    ])
+    expect(status).toBe(200)
+    await setChair(groups())
+    try {
+      const id = `inv-${name.replaceAll(' ', '-')}`
+      const response = await invoicesRoute.POST(new NextRequest('http://localhost/api/invoices', {
+        method: 'POST', body: JSON.stringify({ id, invoiceNumber: id, companyId: 'firm-co', orderId: body.orderId, items: [{ variantLabel: 'forged' }] }),
+      }))
+      expect(response.status).toBe(200)
+      const listed = await (await invoicesRoute.GET(new NextRequest('http://localhost/api/invoices?companyId=firm-co'))).json() as
+        { invoices: Array<{ id: string; total: number; items: unknown[] }> }
+      const invoice = listed.invoices.find((candidate) => candidate.id === id)
+      expect(invoice?.items).toEqual([
+        { productId: 'chair', productTitle: 'PANDA GALAXY BASIC', variantLabel: 'Bāze: BASE XM, Krāsa: Black', quantity: 1, unitPrice: 827.04, total: 827.04 },
+        { productId: 'chair', productTitle: 'PANDA GALAXY BASIC', variantLabel: 'Bāze: BASE XT, Krāsa: White', quantity: 2, unitPrice: 748.6, total: 1497.2 },
+        { productId: 'plain', productTitle: 'Plain', quantity: 1, unitPrice: 25.5, total: 25.5 },
+      ])
+      expect(invoice?.total).toBe(2349.74)
+    } finally {
+      await setChair(CHAIR_GROUPS)
     }
   })
 })

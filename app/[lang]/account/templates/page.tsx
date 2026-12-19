@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import ConfirmActionDialog from '@/components/ConfirmActionDialog';
+import { VariantLabel } from '@/components/VariantLabel';
 import { useOrderTemplatesStore, OrderTemplate } from '@/lib/order-templates-store';
 import { toAddableProduct, useCart } from '@/lib/cart-store';
 import { useAuthStore } from '@/lib/auth-store';
@@ -89,8 +90,11 @@ function TemplateCard({
     };
 
     const renderItem = (item: OrderTemplate['items'][number]) => (
-        <div key={item.id} className="flex items-center justify-between gap-2 text-xs">
-            <span className="text-gray-700 dark:text-gray-300 truncate">{item.title}</span>
+        <div key={item.lineKey || item.id} className="flex items-center justify-between gap-2 text-xs">
+            <div className="min-w-0">
+                <p className="text-gray-700 dark:text-gray-300 truncate">{item.title}</p>
+                <VariantLabel label={item.variantLabel} />
+            </div>
             <span className="shrink-0 text-gray-400 font-medium tabular-nums">× {item.quantity}</span>
         </div>
     );

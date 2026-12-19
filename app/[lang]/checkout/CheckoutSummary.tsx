@@ -10,8 +10,9 @@ import WholesaleMinimumAlert from '@/components/WholesaleMinimumAlert';
 import ConfirmActionDialog from '@/components/ConfirmActionDialog';
 import { calculatePrice, getMinimumOrderQuantity } from '@/lib/customer-segmentation';
 import { pointsToEuros } from '@/lib/bonus-program';
-import { getLocalizedCartItemTitle } from '@/lib/cart-localization';
+import { getLocalizedCartItemTitle, getLocalizedCartLineName } from '@/lib/cart-localization';
 import { GiftHints, GiftNote } from '@/components/GiftNote';
+import { VariantLabel } from '@/components/VariantLabel';
 import { giftLine } from '@/lib/gift-offer-text';
 import type { useCheckoutPage } from './useCheckoutPage';
 import type React from 'react';
@@ -83,12 +84,14 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                         <div className="checkout__summary-items mb-4 max-h-80 space-y-3 overflow-y-auto pr-3">
                             {checkoutItems.map((item, index) => {
                                 const localizedTitle = getLocalizedCartItemTitle(item, language, t);
+                                const lineName = getLocalizedCartLineName(item, language, t);
                                 const unitPrice = calculatePrice(item, item.quantity);
                                 const minQuantity = getMinimumOrderQuantity(item);
                                 return (
                                     <div
                                         key={item.lineKey}
-                                        className="checkout__summary-item flex min-h-14 items-center gap-3"
+                                        // A phone leaves the text about 40px beside the controls: with options they take a row of their own.
+                                        className={`checkout__summary-item flex min-h-14 items-center gap-3${item.variantLabel ? ' flex-wrap sm:flex-nowrap' : ''}`}
                                     >
                                         <div className="product-image-surface relative h-14 w-14 shrink-0 overflow-hidden rounded-md border border-border">
                                             <Image
@@ -99,13 +102,14 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                                                 className="object-contain p-1"
                                             />
                                         </div>
-                                        <div className="min-w-0 flex-1">
+                                        <div className={`min-w-0 flex-1${item.variantLabel ? ' basis-[calc(100%-5rem)] sm:basis-0' : ''}`}>
                                             <Link
                                                 href={`/product/${item.id}`}
                                                 className="block truncate text-sm font-medium text-foreground hover:text-primary"
                                             >
                                                 {localizedTitle}
                                             </Link>
+                                            <VariantLabel label={item.variantLabel} />
                                             {item.brand && (
                                                 <p className="truncate text-xs text-muted-foreground">
                                                     {item.brand}
@@ -121,7 +125,7 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                                                     onClick={() => updateQuantity(item.lineKey, item.quantity - 1)}
                                                     disabled={item.quantity <= minQuantity}
                                                     className="flex h-7 w-7 items-center justify-center hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40"
-                                                    aria-label={`${t('checkout.items.decrease')}: ${localizedTitle}`}
+                                                    aria-label={`${t('checkout.items.decrease')}: ${lineName}`}
                                                 >
                                                     <Minus className="h-3.5 w-3.5" aria-hidden="true" />
                                                 </button>
@@ -132,7 +136,7 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                                                     type="button"
                                                     onClick={() => updateQuantity(item.lineKey, item.quantity + 1)}
                                                     className="flex h-7 w-7 items-center justify-center hover:bg-muted"
-                                                    aria-label={`${t('checkout.items.increase')}: ${localizedTitle}`}
+                                                    aria-label={`${t('checkout.items.increase')}: ${lineName}`}
                                                 >
                                                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                                                 </button>
@@ -150,7 +154,7 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                                                     <Hint content={t('checkout.items.removeFromOrder')}><button
                                                         type="button"
                                                         className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                                        aria-label={`${t('checkout.items.removeFromOrder')}: ${localizedTitle}`}
+                                                        aria-label={`${t('checkout.items.removeFromOrder')}: ${lineName}`}
                                                     >
                                                         <Trash2 className="h-4 w-4" aria-hidden="true" />
                                                     </button></Hint>

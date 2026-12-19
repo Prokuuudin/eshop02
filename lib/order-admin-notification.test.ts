@@ -63,6 +63,18 @@ describe('admin order notification', () => {
     expect(html.match(/1 шт\. бесплатно \(−€8\.00\)/g)).toHaveLength(1)
   })
 
+  it('names the chosen option of each line in Russian, escaped, and adds nothing to a plain line', async () => {
+    const { html } = await buildAdminOrderNotificationEmail({ ...ORDER, items: [
+      { ...ORDER.items[0], variantLabel: 'BASE: BASE XM' },
+      { ...ORDER.items[0], variantLabel: 'BASE: BASE XT, Izmērs: 5" <b>A&B</b>' },
+      { ...ORDER.items[0], id: 'p2', title: 'Plain' },
+    ] })
+    expect(html).toContain('Основа: BASE XM')
+    expect(html).toContain('Основа: BASE XT, Размер: 5&quot; &lt;b&gt;A&amp;B&lt;/b&gt;')
+    expect(html).not.toContain('<b>A&B')
+    expect(html).toContain('<td style="padding:4px 8px">Plain</td>')
+  })
+
   it('renders all required order data with human-readable Russian labels and discount details', async () => {
     const { subject, html } = await buildAdminOrderNotificationEmail(ORDER)
 

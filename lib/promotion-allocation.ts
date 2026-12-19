@@ -1,4 +1,5 @@
 import { calculateBuyXGetY, limitGroups, type BuyXGetYRule, type BuyXGetYSettings } from '@/lib/buy-x-get-y'
+import { PricingComplexityError } from '@/lib/cart-limits'
 import { splitDiscount } from '@/lib/discount-split'
 import { calculateDiscount } from '@/lib/promo-codes'
 import { toCents } from '@/lib/second-item-discount'
@@ -20,8 +21,9 @@ import { toCents } from '@/lib/second-item-discount'
  *    time (`improve`);
  *  - always the calculation used before campaigns added up (`previousAllocations`, every single
  *    percentage in `choosePercents`), so the discount is never below it.
- * The work is counted in steps, never in time: the same cart gets the same result in the cart, at
- * the checkout and in a return, however busy the server is.
+ * The optional search and rounding tables share the deterministic step budget. New quotes
+ * require affordable, stable rounding of the lower bound; historical recalculation retains
+ * the original legacy allocation when its optional rounding table is too large.
  */
 
 /**
@@ -66,9 +68,8 @@ export type PromotionAllocation = {
 }
 
 /**
- * Elementary steps one calculation may spend on looking for a better allocation, some 20 to 60 ms.
- * What has to be done anyway (preparation, the previous calculation, the prices) is bounded by the
- * number of lines and campaigns alone.
+ * Elementary steps shared by the search and rounding tables. Mandatory preparation and
+ * legacy campaign comparisons are bounded separately by the public pricing envelope.
  */
 export const MAX_WORK = 4_000_000
 
@@ -556,33 +557,58 @@ function choosePercents(lines: readonly Line[], left: readonly number[]): Array<
   return chosen
 }
 
-/** Largest table for spreadPairs; with more units of one price they are handed out by product. */
-const MAX_SPREAD = 200_000
+/** Exact half-cent rounding: maximize the number of lines with an odd discounted quantity. */
+function spreadHalfCents(available: readonly number[], discounted: number): number[] {
+  const order = available.map((quantity, index) => ({ quantity, index })).filter(({ quantity }) => quantity > 0)
+    .sort((a, b) => b.quantity % 2 - a.quantity % 2 || a.index - b.index)
+  const oddCapacities = order.filter(({ quantity }) => quantity % 2 === 1).length
+  const total = available.reduce((sum, quantity) => sum + quantity, 0)
+  let odd = Math.min(discounted, order.length)
+  if (odd % 2 !== discounted % 2) odd -= 1
+  while (total - Math.abs(oddCapacities - odd) < discounted) odd -= 2
+  const result = available.map(() => 0)
+  for (const { index } of order.slice(0, odd)) result[index] = 1
+  let left = discounted - odd
+  for (const { index, quantity } of order) {
+    const more = Math.min(left, 2 * Math.floor((quantity - result[index]) / 2))
+    result[index] += more
+    left -= more
+  }
+  return result
+}
 
 /**
  * Units of equal price are interchangeable, but every line of a second-item campaign is rounded on
  * its own. Hands the `discounted` units out so that the rounding is the best for the customer, which
  * also makes the discount independent of the order of the lines. Null when nothing can be gained.
  */
-function spreadPairs(available: readonly number[], discounted: number, unitValue: number): number[] | null {
+function spreadPairs(available: readonly number[], discounted: number, unitValue: number, work: Work): number[] | null | undefined {
   const rest = unitValue % 100
-  if (rest === 0 || available.length < 2) return null
-  // Units of one line that bring 1, 2, 3… cents more than the whole cents of every unit.
+  if (rest === 0 || available.length < 2 || discounted === 0) return null
+  if (rest === 50) return spreadHalfCents(available, discounted)
+  const maxDiscounted = Math.min(discounted, Math.max(...available))
+  const stepCount = (units: number) => Math.floor((Math.min(units, discounted) * rest + 50) / 100)
+  if (stepCount(maxDiscounted) === 0) return null
+  // Check before allocating either the steps or the DP tables, across all price candidates.
+  // A line visits only the rounding levels that its own quantity can attain.
+  const stepsOfTable = available.reduce((sum, limit) => sum + (stepCount(limit) + 2) * (discounted + 1), 0)
+  if (!spend(work, stepsOfTable)) return undefined
+  // Minimum units of one line that bring another cent above its whole cents per unit.
   const steps: number[] = []
-  for (let units = Math.ceil(50 / rest); units <= discounted; units = Math.ceil((100 * steps.length + 50) / rest)) steps.push(units)
-  if (steps.length * available.length * discounted > MAX_SPREAD) return null
+  for (let units = Math.ceil(50 / rest); units <= maxDiscounted; units = Math.ceil((100 * steps.length + 50) / rest)) steps.push(units)
 
   let best = new Int32Array(discounted + 1)
   const taken = available.map((limit) => {
     const next = best.slice()
     const choice = new Int32Array(discounted + 1)
-    steps.forEach((units, i) => {
-      for (let total = units; units <= limit && total <= discounted; total += 1) {
+    for (let i = 0; i < steps.length && steps[i] <= limit; i += 1) {
+      const units = steps[i]
+      for (let total = units; total <= discounted; total += 1) {
         if (best[total - units] + i + 1 <= next[total]) continue
         next[total] = best[total - units] + i + 1
         choice[total] = units
       }
-    })
+    }
     best = next
     return choice
   })
@@ -600,7 +626,7 @@ function spreadPairs(available: readonly number[], discounted: number, unitValue
 }
 
 /** Money of an assignment: every campaign is calculated and rounded on the units it got. */
-function price(lines: readonly Line[], assigned: Assignment): PromotionAllocation {
+function price(lines: readonly Line[], assigned: Assignment, work: Work, legacyPairs = false, stableRounding = false): PromotionAllocation {
   const shares: PromotionShare[] = []
   const used: PromotionAllocation['used'] = []
   const left = lines.map((line) => line.quantity)
@@ -608,7 +634,10 @@ function price(lines: readonly Line[], assigned: Assignment): PromotionAllocatio
     const own = lines.flatMap((line, position) => (taken[position] > 0
       ? [{ index: line.index, key: line.key, price: line.price, unitCents: line.unitCents, quantity: taken[position], position, used: 0, discounted: 0 }] : []))
     const byIndex = new Map(own.map((line) => [line.index, line]))
-    const result = calculateBuyXGetY(campaign.settings, own)
+    // The pre-stage-3 second-item calculation broke equal-price ties by original line index.
+    // Keep that real allocation as a lower bound even if rounding optimization is too expensive.
+    const result = calculateBuyXGetY(campaign.settings, legacyPairs && !stableRounding && !campaign.gift
+      ? own.map((line) => ({ ...line, key: String(line.index).padStart(16, '0') })) : own)
     for (const { index, units } of result.used) byIndex.get(index)!.used = units
     for (const { index, discountedUnits } of result.lines) byIndex.get(index)!.discounted = discountedUnits
 
@@ -618,7 +647,10 @@ function price(lines: readonly Line[], assigned: Assignment): PromotionAllocatio
       const { unitCents } = own[start]
       while (end < own.length && own[end].unitCents === unitCents) end += 1
       const equal = own.slice(start, end)
-      const spread = spreadPairs(equal.map((line) => line.quantity), equal.reduce((sum, line) => sum + line.discounted, 0), unitCents * campaign.weight)
+      const spread = spreadPairs(equal.map((line) => line.quantity), equal.reduce((sum, line) => sum + line.discounted, 0), unitCents * campaign.weight, work)
+      // A new quote must be independent of line order. Historical recalculation can always fall
+      // back to the real legacy allocation, keeping its financial lower bound.
+      if (spread === undefined && legacyPairs && stableRounding) throw new PricingComplexityError()
       const total = (units: readonly number[]) => units.reduce((sum, count) => sum + cents(unitCents, count), 0)
       if (!spread || total(spread) <= total(equal.map((line) => line.discounted))) continue
       let paid = equal.reduce((sum, line) => sum + line.used - line.discounted, 0)
@@ -661,10 +693,14 @@ function price(lines: readonly Line[], assigned: Assignment): PromotionAllocatio
   }
 }
 
-/** `subtotalCents`: the order value that minimum order amounts are compared with, by default all given lines. */
+/** `subtotalCents`: the order value that minimum order amounts are compared with.
+ * `stableRounding`: a new quote must be invariant to line order, even at the work limit.
+ * Historical recalculation can use its original line order when the rounding table is unaffordable.
+ */
 export function allocatePromotions(
   input: readonly PromotionLine[],
   subtotalCents = input.reduce((sum, line) => sum + toCents(line.price) * line.quantity, 0),
+  stableRounding = false,
 ): PromotionAllocation {
   const rules = new Map<string, PromotionRule>()
   for (const line of input) {
@@ -688,11 +724,15 @@ export function allocatePromotions(
   const campaigns = ordered.filter((rule) => isGift(rule) || rule.type === 'second_item')
     .map((rule) => toGroupCampaign(rule, lines, (line) => coveredBy.get(line.index)!.has(rule.campaignId)))
 
-  const plain = price(lines, new Map())
+  const work = { left: MAX_WORK }
+  const plain = price(lines, new Map(), work)
   if (campaigns.length === 0) return plain
   const previous = previousAllocations(campaigns, lines)
+  // Price the guaranteed lower bound before optional searches consume the shared budget.
+  const legacyPairs = price(lines, previous[1], work, true, stableRounding)
+  const legacyGifts = price(lines, previous[0], work)
+  const combined = price(lines, assignGroups(campaigns, lines, previous, work), work)
   // Only a real gain is worth a group: otherwise the units keep their simpler percentage.
-  return [assignGroups(campaigns, lines, previous, { left: MAX_WORK }), ...previous]
-    .map((assigned) => price(lines, assigned))
+  return [combined, legacyGifts, legacyPairs]
     .reduce((best, result) => (result.discountCents > best.discountCents ? result : best), plain)
 }

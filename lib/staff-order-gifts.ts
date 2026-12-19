@@ -1,4 +1,5 @@
 import 'server-only'
+import { isPriceableCart, PricingComplexityError } from '@/lib/cart-limits'
 import { prisma } from '@/lib/prisma'
 import { evaluateGiftCampaigns, isBuyXGetYEnabled, type CampaignResult } from '@/lib/promo-campaigns'
 import { resolveLineItems } from '@/lib/server-pricing'
@@ -9,6 +10,7 @@ export async function evaluateStaffOrderGifts(
   db: Parameters<typeof resolveLineItems>[1] = prisma,
 ): Promise<CampaignResult> {
   if (!isBuyXGetYEnabled()) return { discount: 0, eligibleAmount: 0, freeShipping: false }
+  if (!isPriceableCart(items)) throw new PricingComplexityError()
   const resolved = await resolveLineItems(items.map(({ id, quantity }) => ({ id, quantity })), db)
   return evaluateGiftCampaigns(resolved.map((item, index) => ({ ...item, price: items[index].unitPrice })), db ?? prisma)
 }

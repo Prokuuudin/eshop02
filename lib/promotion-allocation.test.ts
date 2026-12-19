@@ -166,6 +166,26 @@ describe('the result in whole cents', () => {
     expect(allocatePromotions(lines).discountCents).toBe(1202)
   })
 
+  it('preserves the legacy second-item discount beyond the rounding table limit', () => {
+    const rules = [second('s', 50)]
+    const lines = cart(...Array.from({ length: 26 }, (_, i): [string, number, number, PromotionRule[]] =>
+      [`k${String(i ^ 1).padStart(2, '0')}`, 10.01, i % 2 === 0 ? 11 : 9, rules]))
+    const result = allocatePromotions(lines)
+    expect(result.discountCents).toBeGreaterThanOrEqual(65_078)
+    expect(allocatePromotions(lines, 260_260, true).discountCents).toBe(result.discountCents)
+    expect(allocatePromotions([...lines].reverse().map((line, index) => ({ ...line, index }))).discountCents).toBe(result.discountCents)
+    expectValid(lines, result)
+  })
+
+  it('bounds expensive rounding while retaining the legacy allocation for historical recalculation', () => {
+    const lines = cart(...Array.from({ length: 50 }, (_, i): [string, number, number, PromotionRule[]] =>
+      [`k${i}`, 10.01, 200, [second('s', 33)]]))
+    expect(() => allocatePromotions(lines, 10_010_000, true)).toThrow('pricing_too_complex')
+    const result = allocatePromotions(lines)
+    expect(result.discountCents).toBeGreaterThanOrEqual(previousCents(lines))
+    expectValid(lines, result)
+  })
+
   it('rounds pairs of equally priced products the same way in every order', () => {
     // 15% of 3.33 = 0.4995, of 6.66 = 0.999, of 9.99 = 1.4985.
     const rules = [second('s', 15)]
@@ -196,7 +216,22 @@ function previousCents(lines: PromotionLine[]): number {
     best.own.used.forEach(({ index }) => closed.add(index))
     waiting = waiting.filter((rule) => rule !== best.rule)
   }
-  return Math.max(0, gifts, ...percentages)
+  closed.clear()
+  let pairs = 0
+  for (const rule of rules) {
+    if (!('type' in rule) || rule.type !== 'second_item') continue
+    const own = covered(rule, closed).sort((a, b) => b.price - a.price || a.index - b.index)
+    const count = Math.min(Math.floor(own.reduce((sum, line) => sum + line.quantity, 0) / 2), rule.maxPairs ?? Infinity)
+    let position = 0
+    for (const line of own) {
+      closed.add(line.index)
+      const end = Math.min(position + line.quantity, count * 2)
+      const discounted = Math.max(0, Math.floor(end / 2) - Math.floor(position / 2))
+      pairs += Math.floor((Math.round(line.price * 100) * discounted * rule.percent + 50) / 100)
+      position += line.quantity
+    }
+  }
+  return Math.max(0, gifts, pairs, ...percentages)
 }
 
 describe('never below the previous calculation', () => {
@@ -217,7 +252,7 @@ describe('never below the previous calculation', () => {
       const rules: PromotionRule[] = Array.from({ length: 8 + next(8) }, (_, i) => gift(`g${i}`, 1 + next(6), 1 + next(2), {
         maxApplications: next(2) ? 1 + next(3) : null, giftMechanic: next(3) ? 'cheapest' : 'same_product', createdAt: `2026-0${1 + next(9)}-01`,
       }))
-      rules.push(percent('p1', 1 + next(40)), percent('p2', 1 + next(40)))
+      rules.push(percent('p1', 1 + next(40)), percent('p2', 1 + next(40)), second('s', 1 + next(100), { maxPairs: 8 }))
       const lines = cart(...Array.from({ length: 2 + next(10) }, (_, i): [string, number, number, PromotionRule[]] =>
         [`k${String(i).padStart(2, '0')}`, (30 + next(4000)) / 100, 1 + next(9), rules.filter(() => next(3) > 0)]))
       const result = allocatePromotions(lines)

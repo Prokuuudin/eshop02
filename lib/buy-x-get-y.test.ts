@@ -179,6 +179,13 @@ describe('buyXGetYHints', () => {
 })
 
 describe('limitGroups', () => {
+  it('counts runs of whole groups and groups spanning several lines without expanding quantities', () => {
+    const settings = { giftMechanic: 'same_product' as const, buyQuantity: 2, getQuantity: 1, maxApplications: 999 }
+    const mixed = { groups: 1002, lines: [{ quantity: 2, unitCents: 1000 }, { quantity: 2998, unitCents: 700 }, { quantity: 6, unitCents: 100 }] }
+    const other = { groups: 3, lines: [{ quantity: 9, unitCents: 800 }] }
+    expect(limitGroups([mixed, other], settings)).toEqual([996, 3])
+  })
+
   it('gives a limit to the most valuable groups of all pools, the first pool on a tie', () => {
     const settings = { giftMechanic: 'same_product' as const, buyQuantity: 1, getQuantity: 1, maxApplications: 3 }
     const pool = (groups: number, unitCents: number) => ({ groups, lines: [{ quantity: groups * 2, unitCents }] })

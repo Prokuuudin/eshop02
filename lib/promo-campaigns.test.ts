@@ -19,6 +19,14 @@ function db(value: unknown, lines: unknown[] = [], links: unknown[] = []) {
 }
 
 describe('evaluatePromoCampaigns', () => {
+  it('refuses too many applicable campaigns without silently dropping discounts', async () => {
+    const campaigns = Array.from({ length: 33 }, (_, i) => ({
+      id: `c${i}`, name: `Campaign ${i}`, description: '', type: 'discount', discountPercent: 10,
+      startDate: '2026-01-01', endDate: '', active: true, targetCategories: ['hair'], minOrderAmount: 0,
+    }))
+    await expect(evaluatePromoCampaigns([item('hair')], db(campaigns), new Date('2026-12-19'))).rejects.toThrow('pricing_too_complex')
+  })
+
   it('applies a 10% line campaign only to its one directly linked product', async () => {
     const campaign: PromoCampaign = {
       id: 'keratin-10', name: 'Keratin 10%', description: '', type: 'discount', discountPercent: 10,

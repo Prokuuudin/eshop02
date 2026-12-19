@@ -1,3 +1,4 @@
+import { isPriceableCart, PricingComplexityError } from '@/lib/cart-limits'
 import { assertGrinsCheckoutOpen, CheckoutMaintenanceError } from '@/lib/grins-import-maintenance'
 import { isAccountOwnerMissing } from '@/lib/account-owner-lock'
 import { prisma } from '@/lib/prisma'
@@ -244,6 +245,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         ...(item.selectedVariants?.length ? { selectedVariants: item.selectedVariants } : {}),
       }
     })
+    if (!isPriceableCart(lines, 'checkout')) return NextResponse.json({ error: 'invalid_items' }, { status: 400 })
     const destination = validateOrderDelivery(order, await getShippingSettings())
     const { country } = destination
     const pickupStore = destination.pickupStoreId ? stores.find(store => store.id === destination.pickupStoreId) : undefined
@@ -467,6 +469,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     return NextResponse.json({ success: true, orderId: created.id, order: created, deliveryLocation: created.deliveryLocation, ...(paymentUrl ? { paymentUrl } : {}) })
   } catch (error) {
+    if (error instanceof PricingComplexityError) return NextResponse.json({ error: error.message }, { status: 422 })
     if (error instanceof CheckoutMaintenanceError) return NextResponse.json({ error: 'checkout_maintenance' }, { status: 503 })
     // The signed-in account was merged into another one while this order was being placed.
     if (isAccountOwnerMissing(error)) return NextResponse.json({ error: 'account_changed' }, { status: 409 })

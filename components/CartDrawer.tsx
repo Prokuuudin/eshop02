@@ -327,6 +327,9 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps): React.
                             />
                         )}
 
+                        {currentUser && campaignOffer.evaluationStatus === 'failed' && (
+                            <p role="alert" className="text-sm text-destructive">{t('checkout.errors.campaignEvaluation')}</p>
+                        )}
                         <GiftHints hints={campaignOffer.giftHints?.filter((hint) => hint.index === undefined)} />
 
                         {/* Разбивка */}

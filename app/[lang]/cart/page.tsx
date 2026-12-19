@@ -325,6 +325,9 @@ export default function CartPage(): React.ReactElement {
                             />
                         )}
 
+                        {currentUser && campaignOffer.evaluationStatus === 'failed' && (
+                            <p role="alert" className="text-sm text-destructive">{t('checkout.errors.campaignEvaluation')}</p>
+                        )}
                         <div className="cart__summary-gift mb-4 empty:hidden">
                             <GiftHints hints={campaignOffer.giftHints?.filter((hint) => hint.index === undefined)} />
                         </div>

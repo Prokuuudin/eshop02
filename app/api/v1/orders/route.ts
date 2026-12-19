@@ -1,4 +1,4 @@
-import { isPriceableCart } from '@/lib/cart-limits'
+import { isPriceableCart, PricingComplexityError } from '@/lib/cart-limits'
 import { CheckoutMaintenanceError } from '@/lib/grins-import-maintenance'
 import { isAccountOwnerMissing } from '@/lib/account-owner-lock'
 import { validateOrderDelivery, OrderDeliveryError } from '@/lib/validate-order-delivery'
@@ -117,7 +117,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       customerComment?: string
     }
 
-    if (!Array.isArray(items) || items.length === 0 || !isPriceableCart(items)) {
+    if (!Array.isArray(items) || items.length === 0 || !isPriceableCart(items, 'partner')) {
       return errorResponse('Invalid items', 400)
     }
     if (!address) {
@@ -256,6 +256,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       201
     )
   } catch (error) {
+    if (error instanceof PricingComplexityError) return errorResponse(error.message, 422)
     if (error instanceof CheckoutMaintenanceError) return errorResponse('checkout_maintenance', 503)
     if (isAccountOwnerMissing(error)) return errorResponse('account_changed', 409)
     if (error instanceof OrderDeliveryError) return errorResponse(error.message, 400)

@@ -83,10 +83,36 @@ export function limitGroups(
   // Groups of one pool never get more valuable, so a pool always gives its first ones.
   const offers = pools.flatMap(({ groups, lines }, pool) => {
     if (groups === 0) return []
-    if (lines.length === 1) return [{ pool, value: settings.getQuantity * lines[0].unitCents, count: groups }]
-    const priced = lines.map((line, index) => ({ ...line, index, key: '' }))
-    const valueOf = (count: number) => sumCents(freeUnits(priced, count, settings))
-    return Array.from({ length: Math.min(groups, limit) }, (_, taken) => ({ pool, value: valueOf(taken + 1) - valueOf(taken), count: 1 }))
+    // Only groups crossing a price/line boundary need individual calculation. A run of whole
+    // groups within one line has one value, regardless of the quantity or application limit.
+    const offers: Array<{ pool: number; value: number; count: number }> = []
+    const size = settings.buyQuantity + settings.getQuantity
+    let remaining = Math.min(groups, limit) * size
+    let inGroup = 0
+    let value = 0
+    for (const line of lines) {
+      let units = Math.min(line.quantity, remaining)
+      remaining -= units
+      while (units > 0) {
+        if (inGroup === 0 && units >= size) {
+          const count = Math.floor(units / size)
+          offers.push({ pool, value: settings.getQuantity * line.unitCents, count })
+          units -= count * size
+          continue
+        }
+        const taken = Math.min(units, size - inGroup)
+        value += (Math.max(0, inGroup + taken - settings.buyQuantity) - Math.max(0, inGroup - settings.buyQuantity)) * line.unitCents
+        inGroup += taken
+        units -= taken
+        if (inGroup === size) {
+          offers.push({ pool, value, count: 1 })
+          inGroup = 0
+          value = 0
+        }
+      }
+      if (remaining === 0) break
+    }
+    return offers
   }).sort((a, b) => b.value - a.value || a.pool - b.pool)
   const result = pools.map(() => 0)
   let left = limit
@@ -94,6 +120,7 @@ export function limitGroups(
     const taken = Math.min(left, count)
     result[pool] += taken
     left -= taken
+    if (left === 0) break
   }
   return result
 }

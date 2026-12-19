@@ -285,6 +285,11 @@ function useCheckoutPageState() {
     /** `expectedTotal` is the amount the customer agreed to; the server refuses any other one. */
     const placeOrder = async (expectedTotal: number | undefined): Promise<void> => {
         setChangedTotal(null);
+        if (campaignOffer.evaluationStatus !== 'ready') {
+            showToast(t('checkout.errors.campaignEvaluation'), 'error');
+            if (campaignOffer.evaluationStatus === 'failed') setOfferRevision((revision) => revision + 1);
+            return;
+        }
         if (!shippingSettings.shippingReady || !isDeliveryAvailable(deliveryMethod, formData.country ?? 'LV', shippingSettings, { city: formData.city })) {
             showToast(t('checkout.deliveryUnavailable', 'Delivery is unavailable. Select another method.'), 'error');
             return;

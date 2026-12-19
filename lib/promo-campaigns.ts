@@ -1,4 +1,5 @@
 import 'server-only'
+import { isBoundedCart, MAX_APPLICABLE_CAMPAIGNS, MAX_RUNNING_CAMPAIGNS, PricingComplexityError } from '@/lib/cart-limits'
 import type { ExtendedTransactionClient } from '@/lib/prisma'
 import type { ResolvedLineItem } from '@/lib/server-pricing'
 import type { Product } from '@/data/products'
@@ -92,6 +93,17 @@ export function isCampaignActive(campaign: PromoCampaign, now = new Date()): boo
   const end = campaign.endDate ? new Date(`${campaign.endDate.slice(0, 10)}T23:59:59.999`) : null
   return !!campaign.active && Number.isFinite(start.getTime()) && now >= start
     && (!end || (Number.isFinite(end.getTime()) && now <= end))
+}
+
+/** Stop before preparing the calculation when the active set itself exceeds the envelope. */
+function boundedRunningCampaigns(campaigns: readonly PromoCampaign[], now: Date): PromoCampaign[] {
+  const active: PromoCampaign[] = []
+  for (const campaign of campaigns) {
+    if (!campaign || !isCampaignActive(campaign, now)) continue
+    active.push(campaign)
+    if (active.length > MAX_RUNNING_CAMPAIGNS) throw new PricingComplexityError()
+  }
+  return active
 }
 
 export function campaignBrandLineIds(campaign: PromoCampaign): string[] {
@@ -355,7 +367,8 @@ export async function evaluatePromoCampaigns(
   db: CampaignDb,
   now = new Date(),
 ): Promise<CampaignResult> {
-  const campaigns = await readPromoCampaigns(db)
+  if (!isBoundedCart(items)) throw new PricingComplexityError()
+  const campaigns = boundedRunningCampaigns(await readPromoCampaigns(db), now)
   const brandLines = await loadCampaignBrandLines(db, campaigns, items.map((item) => item.id), now)
   const result: CampaignResult = { freeShipping: false, ...evaluateDiscounts(items, campaigns, brandLines, now) }
 
@@ -396,7 +409,8 @@ function evaluateDiscounts(
     index, key: buyXGetYGroupKey(item.id, item.variantKey), quantity: item.quantity, price: item.price,
     rules: running.filter(({ campaign }) => isCampaignItemEligible(campaign, item, brandLines?.get(item.id))).map(({ rule }) => rule),
   }))
-  const allocation = allocatePromotions(lines, subtotalCents)
+  if (new Set(lines.flatMap((line) => line.rules.map((rule) => rule.campaignId))).size > MAX_APPLICABLE_CAMPAIGNS) throw new PricingComplexityError()
+  const allocation = allocatePromotions(lines, subtotalCents, true)
   const applied = running.map(({ rule }) => rule).filter((rule) => allocation.campaignIds.includes(rule.campaignId))
 
   // Units that another campaign already discounts are not promised to a gift.
@@ -452,7 +466,8 @@ function evaluateDiscounts(
  */
 export async function evaluateGiftCampaigns(items: ResolvedLineItem[], db: CampaignDb, now = new Date()): Promise<CampaignResult> {
   if (!isBuyXGetYEnabled()) return { discount: 0, eligibleAmount: 0, freeShipping: false }
-  const campaigns = (await readPromoCampaigns(db)).filter((campaign) => campaign?.type === BUY_X_GET_Y_TYPE)
+  if (!isBoundedCart(items)) throw new PricingComplexityError()
+  const campaigns = boundedRunningCampaigns((await readPromoCampaigns(db)).filter((campaign) => campaign?.type === BUY_X_GET_Y_TYPE), now)
   return { freeShipping: false, ...evaluateDiscounts(items, campaigns, await loadCampaignBrandLines(db, campaigns, items.map((item) => item.id), now), now) }
 }
 

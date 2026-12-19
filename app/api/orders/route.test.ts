@@ -208,9 +208,28 @@ it('rejects a released idempotent checkout instead of clearing the customer cart
     giftRules: [0, 1].map((index) => ({ index, rules: [{ campaignId: 'g', giftMechanic: 'cheapest' as const, buyQuantity: 2, getQuantity: 1, maxApplications: null, minOrderAmount: 0 }] })),
   }
 
+  it('returns a controlled error when a campaign quote is too complex', async () => {
+    const { PricingComplexityError } = await import('@/lib/cart-limits')
+    vi.mocked(recomputeOrderPricing).mockRejectedValueOnce(new PricingComplexityError())
+    const response = await POST(makeRequest(VALID_ORDER))
+    expect(response.status).toBe(422)
+    expect(await response.json()).toEqual({ error: 'pricing_too_complex' })
+    expect(scheduleImmediateAdminOrderNotification).not.toHaveBeenCalled()
+  })
+
+  it('rejects duplicate configurations and excessive total quantity before pricing', async () => {
+    for (const items of [[{ id: 'p1', quantity: 1 }, { id: 'p1', quantity: 2 }],
+      Array.from({ length: 11 }, (_, i) => ({ id: `p${i}`, quantity: i === 10 ? 1 : 1000 }))]) {
+      const res = await POST(makeRequest({ ...VALID_ORDER, items }))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'invalid_items' })
+    }
+    expect(recomputeOrderPricing).not.toHaveBeenCalled()
+  })
+
   it('stores the gift units and the rule of every participating line', async () => {
     vi.mocked(recomputeOrderPricing).mockResolvedValue(giftPricing)
-    const res = await POST(makeRequest({ ...VALID_ORDER, items: [{ id: 'p1', quantity: 3 }, { id: 'p1', quantity: 1 }] }))
+    const res = await POST(makeRequest({ ...VALID_ORDER, items: [{ id: 'p1', quantity: 3 }, { id: 'p1', quantity: 1, selectedVariants: [{ groupName: 'Size', value: '1000ml' }] }] }))
     expect(res.status).toBe(200)
     const items = (await res.json()).order.items
     expect(items[0]).toMatchObject({ price: 25, promotionDiscount: 25, promotionDiscountedUnits: 1, promotionId: 'g', promotionRules: giftPricing.giftRules[0].rules })

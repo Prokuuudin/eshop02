@@ -7,6 +7,7 @@ import { escapeHtml as escHtml } from '@/lib/escape-html'
 import { getLocaleConfig } from '@/lib/locale-config-server-store'
 import { sendEmail } from '@/lib/mailer'
 import { logOperationalEvent } from '@/lib/observability'
+import { localizeVariantLabel } from '@/lib/variant-group-label'
 import type { ServerOrder } from '@/lib/orders-data-store'
 import { stores } from '@/data/stores'
 import { translations } from '@/data/translations'
@@ -98,8 +99,10 @@ export async function buildAdminOrderNotificationEmail(order: ServerOrder): Prom
     const gift = giftUnitsOf(item)
     return gift ? `<br/><span style="color:#15803d">${giftUnitsText(gift.units, 'ru')} (−${money(gift.discount)})</span>` : ''
   }
+  const variantNote = (item: ServerOrder['items'][number]): string =>
+    item.variantLabel ? `<br/><span style="color:#6b7280">${escHtml(localizeVariantLabel(item.variantLabel, 'ru'))}</span>` : ''
   const itemRows = items.map((item) => `<tr>
-    <td style="padding:4px 8px">${escHtml(item.title ?? '—')}${giftNote(item)}</td>
+    <td style="padding:4px 8px">${escHtml(item.title ?? '—')}${variantNote(item)}${giftNote(item)}</td>
     <td style="padding:4px 8px;text-align:center">${item.quantity ?? 1}</td>
     <td style="padding:4px 8px;text-align:right">${money(item.price)}</td>
     <td style="padding:4px 8px;text-align:right">${money((item.price ?? 0) * (item.quantity ?? 1))}</td>

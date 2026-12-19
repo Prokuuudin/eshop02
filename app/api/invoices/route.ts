@@ -74,6 +74,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       items: order.items.map((it) => ({
         productId: it.id,
         productTitle: it.title,
+        ...(it.variantLabel ? { variantLabel: it.variantLabel } : {}),
         quantity: it.quantity,
         unitPrice: it.price,
         total: it.price * it.quantity,

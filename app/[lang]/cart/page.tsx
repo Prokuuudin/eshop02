@@ -33,9 +33,10 @@ import {
 } from '@/lib/customer-segmentation';
 import { pointsToEuros } from '@/lib/bonus-program';
 import AnimatedPrice from '@/components/AnimatedPrice';
-import { getLocalizedCartItemTitle } from '@/lib/cart-localization';
+import { getLocalizedCartItemTitle, getLocalizedCartLineName } from '@/lib/cart-localization';
 import { useCartCampaignOffer } from '@/hooks/useCartCampaignOffer';
 import { GiftHints, GiftNote } from '@/components/GiftNote';
+import { VariantLabel } from '@/components/VariantLabel';
 import { giftLine } from '@/lib/gift-offer-text';
 import { useRemoveUnsellableCartItems } from '@/hooks/useRemoveUnsellableCartItems';
 
@@ -171,6 +172,7 @@ export default function CartPage(): React.ReactElement {
                             const minQuantity = getMinimumOrderQuantity(item);
                             const unitPrice = calculatePrice(item, item.quantity);
                             const localizedTitle = getLocalizedCartItemTitle(item, language, t);
+                            const lineName = getLocalizedCartLineName(item, language, t);
                             const offerIndex = selectedItemIds.indexOf(item.lineKey);
                             const isSelected = offerIndex >= 0;
                             return (
@@ -192,7 +194,7 @@ export default function CartPage(): React.ReactElement {
                                                                 className="select-none"
                                                                 aria-label={`${t(
                                                                     'cart.selectForCheckout'
-                                                                )}: ${localizedTitle}`}
+                                                                )}: ${lineName}`}
                                                             />
                                                         </span>
                                                     </TooltipTrigger>
@@ -224,6 +226,7 @@ export default function CartPage(): React.ReactElement {
                                             >
                                                 {localizedTitle}
                                             </Link>
+                                            <VariantLabel label={item.variantLabel} />
                                             <div className="cart__item-brand text-sm text-muted-foreground mt-1">
                                                 {item.brand}
                                             </div>

@@ -5,6 +5,7 @@ import { Invoice, PaymentRecord } from '@/lib/invoices-store'
 import { useTranslation } from '@/lib/use-translation'
 import { formatEuro, getLocaleFromLanguage } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { VariantLabel } from '@/components/VariantLabel'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
@@ -147,8 +148,9 @@ export default function InvoiceViewer({ invoice, onClose, onRecordPayment }: Inv
               <div className="space-y-2">
                 {invoice.items.map((item, idx) => (
                   <div key={idx} className="flex justify-between text-sm text-gray-700 dark:text-gray-300 pb-2 border-b border-border">
-                    <div>
+                    <div className="min-w-0">
                       <p className="font-medium">{item.productTitle}</p>
+                      <VariantLabel label={item.variantLabel} />
                       <p className="text-muted-foreground">
                         {item.quantity} × {formatPrice(item.unitPrice)}
                       </p>

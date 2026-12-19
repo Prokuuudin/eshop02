@@ -39,6 +39,8 @@ export interface Invoice {
   items?: Array<{
     productId: string
     productTitle: string
+    /** Options as ordered, in catalog names; absent for products without options and on older invoices. */
+    variantLabel?: string
     quantity: number
     unitPrice: number
     total: number

@@ -40,7 +40,10 @@ describe('/api/invoices tenant and money boundaries', () => {
     vi.mocked(getServerUser).mockResolvedValue(user as never)
     vi.mocked(getServerOrderById).mockResolvedValue({
       id: 'o1', companyId: 'company-a', subtotal: 100, tax: 21, total: 121,
-      items: [{ id: 'p1', title: 'Product', price: 50, quantity: 2 }],
+      items: [
+        { id: 'p1', title: 'Product', price: 50, quantity: 2 },
+        { id: 'p2', title: 'Chair', price: 0, quantity: 1, variantLabel: 'BASE: BASE XM' },
+      ],
     } as never)
     vi.mocked(canAccessOrder).mockReturnValue(true)
     vi.mocked(createInvoiceInDb).mockImplementation(async (invoice) => invoice as never)
@@ -52,7 +55,12 @@ describe('/api/invoices tenant and money boundaries', () => {
     expect(response.status).toBe(200)
     expect(createInvoiceInDb).toHaveBeenCalledWith(expect.objectContaining({
       companyId: 'company-a', orderId: 'o1', subtotal: 100, taxRate: 21, taxAmount: 21, total: 121,
-      status: 'issued', items: [{ productId: 'p1', productTitle: 'Product', quantity: 2, unitPrice: 50, total: 100 }],
+      status: 'issued', items: [
+        { productId: 'p1', productTitle: 'Product', quantity: 2, unitPrice: 50, total: 100 },
+        { productId: 'p2', productTitle: 'Chair', variantLabel: 'BASE: BASE XM', quantity: 1, unitPrice: 0, total: 0 },
+      ],
     }))
+    const [{ items }] = vi.mocked(createInvoiceInDb).mock.calls[0]
+    expect(items?.[0]).not.toHaveProperty('variantLabel')
   })
 })

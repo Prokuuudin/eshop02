@@ -28,7 +28,8 @@ import {
     getMinimumOrderQuantity,
 } from '@/lib/customer-segmentation';
 import { pointsToEuros } from '@/lib/bonus-program';
-import { getLocalizedCartItemTitle } from '@/lib/cart-localization';
+import { getLocalizedCartItemTitle, getLocalizedCartLineName } from '@/lib/cart-localization';
+import { VariantLabel } from '@/components/VariantLabel';
 import { getCartDrawerSummary } from '@/lib/cart-drawer-summary';
 import { useCartCampaignOffer } from '@/hooks/useCartCampaignOffer';
 import { GiftHints, GiftNote } from '@/components/GiftNote';
@@ -192,6 +193,7 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps): React.
                         items.map((item) => {
                             const minQuantity = getMinimumOrderQuantity(item);
                             const localizedTitle = getLocalizedCartItemTitle(item, language, t);
+                            const lineName = getLocalizedCartLineName(item, language, t);
                             const offerIndex = selectedItemIds.indexOf(item.lineKey);
                             const isSelected = offerIndex >= 0;
                             return (
@@ -211,7 +213,7 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps): React.
                                                             onCheckedChange={() => toggleSelected(item.lineKey)}
                                                             aria-label={`${t(
                                                                 'cart.selectForCheckout'
-                                                            )}: ${localizedTitle}`}
+                                                            )}: ${lineName}`}
                                                         />
                                                     </span>
                                                 </TooltipTrigger>
@@ -234,10 +236,11 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps): React.
                                             className="object-contain p-1"
                                         />
                                     </div>
-                                    <div className="flex-1">
+                                    <div className="min-w-0 flex-1">
                                         <h3 className="text-sm font-medium line-clamp-2 text-foreground mb-1">
                                             {localizedTitle}
                                         </h3>
+                                        <VariantLabel label={item.variantLabel} className="mb-1" />
                                         <div className="flex items-center justify-between">
                                             <div className="flex items-center gap-1.5">
                                                 <button

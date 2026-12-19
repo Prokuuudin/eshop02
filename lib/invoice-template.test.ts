@@ -66,6 +66,38 @@ describe('buildInvoiceHtml', () => {
     expect(html).toContain('Konts: LV 66 HABA 0551 0366 0410 7')
   })
 
+  describe('the chosen option of a line', () => {
+    const withLabels = (...labels: Array<string | undefined>) => ({
+      ...order, items: labels.map((variantLabel, index) => ({ ...order.items[0], lineKey: `k${index}`, variantLabel })),
+    }) as Order
+
+    it('stands under the title, with the group in the language of the invoice and the value as ordered', () => {
+      const lines = withLabels('BASE: BASE XM, Procents: 6%', 'BASE: BASE XT')
+      const lv = buildInvoiceHtml(lines)
+      expect(lv).toContain('5000мл<br/><small>Bāze: BASE XM, Koncentrācija: 6%</small></td>')
+      expect(lv).toContain('<small>Bāze: BASE XT</small>')
+      const en = buildInvoiceHtml(lines, undefined, 'en')
+      expect(en).toContain('<small>Base: BASE XM, Concentration: 6%</small>')
+      expect(en).toContain('<small>Base: BASE XT</small>')
+    })
+
+    it('comes from the order even when the title comes from the catalog', () => {
+      const html = buildInvoiceHtml(withLabels('Izmērs: M-BLM'), { '12483': 'Jauns nosaukums' })
+      expect(html).toContain('<td>Jauns nosaukums<br/><small>Izmērs: M-BLM</small></td>')
+    })
+
+    it('is escaped', () => {
+      const html = buildInvoiceHtml(withLabels('Izmērs: 5" <b>A&B</b> \'x\''))
+      expect(html).not.toContain('<b>A&B')
+      expect(html).toContain('&lt;b&gt;A&amp;B&lt;/b&gt;')
+    })
+
+    it('leaves a line without options as it was', () => {
+      expect(buildInvoiceHtml(withLabels(undefined))).toContain('5000мл</td>')
+      expect(buildInvoiceHtml(withLabels(''))).toContain('5000мл</td>')
+    })
+  })
+
   it('converts euro totals to Latvian and English words', () => {
     expect(amountInWords(16.14)).toBe('Sešpadsmit eiro un 14 centi')
     expect(amountInWords(1021.05)).toBe('Viens tūkstotis divdesmit viens eiro un 05 centi')

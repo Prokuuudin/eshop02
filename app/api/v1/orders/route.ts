@@ -9,6 +9,7 @@ import { authenticateRequest, successResponse, errorResponse, parsePagination } 
 import { prisma } from '@/lib/prisma'
 import { ProductUnavailableError, recomputeOrderPricing } from '@/lib/server-pricing'
 import { createServerOrder, ExistingCheckoutOrderError, InsufficientStockError, type ServerOrder } from '@/lib/orders-data-store'
+import { CheckoutKeyReusedError, isSamePurchase } from '@/lib/checkout-idempotency'
 import { parseOrderCustomerComment } from '@/lib/order-customer-comment'
 import { withCampaignSplit } from '@/lib/orders-data-mapping'
 import { buildLineKey } from '@/lib/cart-store'
@@ -233,7 +234,12 @@ export async function POST(req: NextRequest): Promise<Response> {
           ? body.promoCode.trim().toUpperCase() : undefined,
         total: pricing.total,
       }
-    }, { notificationSource: 'api_v1', notificationCorrelationId: correlationId })
+    }, {
+      notificationSource: 'api_v1',
+      notificationCorrelationId: correlationId,
+      // The key belongs to the company, so a colleague may repeat the request.
+      isSameCheckout: (existing) => existing.companyId === auth.user.companyId && isSamePurchase(existing, order),
+    })
     scheduleImmediateAdminOrderNotification(created.id, correlationId)
 
     return successResponse(
@@ -252,6 +258,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (error instanceof CheckoutMaintenanceError) return errorResponse('checkout_maintenance', 503)
     if (isAccountOwnerMissing(error)) return errorResponse('account_changed', 409)
     if (error instanceof OrderDeliveryError) return errorResponse(error.message, 400)
+    if (error instanceof CheckoutKeyReusedError) return errorResponse('idempotency_key_reused', 409)
     if (error instanceof ExistingCheckoutOrderError) {
       if (error.order.stockReservationStatus === 'released' || (error.order.stockReservationStatus === 'reserved'
         && (!error.order.stockReservedUntil || new Date(error.order.stockReservedUntil) <= new Date()))) {

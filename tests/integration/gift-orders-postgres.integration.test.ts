@@ -402,6 +402,28 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
       expect(rows.reduce((sum, row) => sum + cents(row.refundAmount), 0)).toBe(paid)
     })
 
+    it('lets staff refund the payment of an old order with VAT on top, and never changes that order', async () => {
+      const { id } = await place(ALL)
+      const row = await prisma.order.findUniqueOrThrow({ where: { id } })
+      const goods = cents(row.total) - cents(row.delivery)
+      const paid = Math.round(goods * 1.21)
+      await prisma.order.update({ where: { id }, data: { tax: (paid - goods) / 100, total: (paid + cents(row.delivery)) / 100 } })
+      const historicalRow = await prisma.order.findUniqueOrThrow({ where: { id } })
+
+      const first = await askReturn(id, [{ productId: D.b, quantity: 1 }])
+      expect((await decide(first.body.returnId, 'refunded')).body).toMatchObject({
+        error: 'refund_confirmation_required', refund: { refundAmount: 9.99, preliminaryReason: 'paid_above_goods', remaining: paid / 100 },
+      })
+      const reason = 'Paid with VAT on top'
+      expect((await decide(first.body.returnId, 'refunded', { confirmedRefundAmount: 12.09, reason })).body.return).toMatchObject({ status: 'refunded', refundAmount: 12.09 })
+
+      const rest = await askReturn(id, [{ productId: D.a, quantity: 2 }, { productId: D.c, quantity: 1 }])
+      const left = (paid - 1209) / 100
+      expect((await decide(rest.body.returnId, 'refunded', { confirmedRefundAmount: left + 0.01, reason })).body.error).toBe('refund_exceeds_remaining')
+      expect((await decide(rest.body.returnId, 'refunded', { confirmedRefundAmount: left, reason })).body.return.refundAmount).toBe(left)
+      expect(await prisma.order.findUniqueOrThrow({ where: { id } })).toEqual(historicalRow)
+    })
+
     it('does not announce or pay an amount an older release approved without a confirmation', async () => {
       const order = await historical()
       const asked = await askReturn(order.id, [{ productId: D.a, quantity: 1 }])

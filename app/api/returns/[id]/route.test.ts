@@ -120,6 +120,22 @@ describe('PATCH /api/returns/:id decisions', () => {
     })
   })
 
+  describe('an old order with VAT on top', () => {
+    const order = { total: 36.3 }
+
+    it('needs a confirmation, up to what was really paid', async () => {
+      given({ items: [{ productId: 'p1', quantity: 3 }] }, order)
+      expect(await patch({ status: 'refunded' })).toMatchObject({
+        status: 409, body: { error: 'refund_confirmation_required', refund: { refundAmount: 30, preliminary: true, preliminaryReason: 'paid_above_goods', remaining: 36.3 } },
+      })
+      expect((await patch({ status: 'refunded', confirmedRefundAmount: 36.3 })).body.error).toBe('refund_reason_required')
+      expect((await patch({ status: 'refunded', confirmedRefundAmount: 36.31, reason: 'Payment with VAT' })).body.error).toBe('refund_exceeds_remaining')
+      untouched()
+      expect((await patch({ status: 'refunded', confirmedRefundAmount: 36.3, reason: 'Payment with VAT' })).body.return.refundAmount).toBe(36.3)
+      expect(audits()[0]).toMatchObject({ action: 'return.refund_confirmed', before: { calculatedAmount: 30, preliminary: true }, after: { refundAmount: 36.3 } })
+    })
+  })
+
   describe('an order without a discount split', () => {
     const order = { discount: 6, total: 24 }
 

@@ -53,6 +53,7 @@ jobs:
       ALLOW_VARIANT_DB_TESTS: isolated-postgres
       ALLOW_MAIL_DRAFT_DB_TESTS: isolated-postgres
       ALLOW_GIFT_DB_TESTS: isolated-postgres
+      ALLOW_CHECKOUT_DB_TESTS: isolated-postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,7 +63,7 @@ jobs:
       - run: npm ci
       - run: npx prisma generate
       - run: npx prisma db push --url "$DATABASE_URL"
-      - run: npx vitest run --config vitest.integration.config.ts tests/integration/account-merge-postgres.integration.test.ts tests/integration/account-merge-undo-postgres.integration.test.ts tests/integration/variant-links-postgres.integration.test.ts tests/integration/variant-checkout-postgres.integration.test.ts tests/integration/mail-drafts-postgres.integration.test.ts tests/integration/mail-draft-send-postgres.integration.test.ts tests/integration/mail-templates-postgres.integration.test.ts tests/integration/mail-send-postgres.integration.test.ts tests/integration/mail-test-send-postgres.integration.test.ts tests/integration/scheduled-mailings-postgres.integration.test.ts tests/integration/gift-orders-postgres.integration.test.ts
+      - run: npx vitest run --config vitest.integration.config.ts tests/integration/account-merge-postgres.integration.test.ts tests/integration/account-merge-undo-postgres.integration.test.ts tests/integration/variant-links-postgres.integration.test.ts tests/integration/variant-checkout-postgres.integration.test.ts tests/integration/mail-drafts-postgres.integration.test.ts tests/integration/mail-draft-send-postgres.integration.test.ts tests/integration/mail-templates-postgres.integration.test.ts tests/integration/mail-send-postgres.integration.test.ts tests/integration/mail-test-send-postgres.integration.test.ts tests/integration/scheduled-mailings-postgres.integration.test.ts tests/integration/gift-orders-postgres.integration.test.ts tests/integration/checkout-concurrency-postgres.integration.test.ts
 
   # Node.js 24 LTS is the runtime of the new Linux/Plesk host (the Windows/IIS production stays on 22
   # until the migration is complete). Only the steps whose result can depend on the Node version run

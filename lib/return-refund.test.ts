@@ -87,8 +87,44 @@ describe('refund amount', () => {
     expect(refund(input, [1], [before(input, [1], 7.5)])).toBe(7.5)
   })
 
-  it('leaves VAT added on top by old orders out, as before', () => {
-    expect(refund(order([{ id: 'a', price: 10, quantity: 1 }], { total: 12.1 }), [1])).toBe(10)
+})
+
+describe('an order that cost more than its goods', () => {
+  // Old shop: VAT was added on top of the stored prices, so the goods alone do not explain the payment.
+  const input = order([{ id: 'a', price: 60, quantity: 1 }, { id: 'b', price: 40, quantity: 1 }], { delivery: 5, total: 126 })
+
+  it('gets an estimate from the goods and leaves the rest of the payment to staff', () => {
+    expect(evaluate(input, [1, 1])).toMatchObject({ refundAmount: 100, preliminary: true, preliminaryReason: 'paid_above_goods', paid: 121, remaining: 121 })
+    expect(evaluate(input, [1, 0])).toMatchObject({ refundAmount: 60, preliminary: true, remaining: 121 })
+  })
+
+  it('holds a confirmed amount up to the payment and nothing above it', () => {
+    expect(evaluate(input, [1, 1], [], { refundAmount: 121, confirmed: true }).settled).toBe(true)
+    expect(evaluate(input, [1, 1], [], { refundAmount: 121.01, confirmed: true }).settled).toBe(false)
+    expect(evaluate(input, [1, 1], [], { refundAmount: 100, confirmed: false }).settled).toBe(false)
+  })
+
+  it('counts earlier refunds against the payment', () => {
+    expect(evaluate(input, [0, 1], [before(input, [1, 0], 72.6)])).toMatchObject({ refundAmount: 40, refundedBefore: 72.6, remaining: 48.4 })
+    expect(evaluate(input, [0, 1], [before(input, [1, 0], 100)])).toMatchObject({ refundAmount: 21, remaining: 21 })
+    expect(evaluate(input, [0, 1], [before(input, [1, 0], 121.01)])).toMatchObject({ refundAmount: 0, blocked: 'over_refunded' })
+  })
+
+  it('needs the confirmation also with a stored discount split', () => {
+    const split = order([{ id: 'a', price: 60, quantity: 1, promotionDiscount: 10 }, { id: 'b', price: 40, quantity: 1 }], { discount: 10, total: 108.9 })
+    expect(evaluate(split, [1, 0])).toMatchObject({ refundAmount: 50, preliminary: true, preliminaryReason: 'paid_above_goods' })
+  })
+
+  it.each([
+    ['without a discount', order([{ id: 'a', price: 12.35, quantity: 2 }], { delivery: 4.99 })],
+    ['with a campaign or promo code', order([{ id: 'a', price: 12.35, quantity: 2, promotionDiscount: 8.65 }, { id: 'b', price: 9.99, quantity: 1 }], { discount: 8.65, delivery: 5 })],
+    ['with a free gift', gift({ delivery: 5, total: 24 })],
+    ['with bonus points', order([{ id: 'a', price: 10, quantity: 2 }], { total: 15 })],
+    ['a cent off by rounding', order([{ id: 'a', price: 3.33, quantity: 3 }], { total: 10 })],
+  ])('leaves an order of today alone: %s', (_name, input) => {
+    const result = evaluate(input, input.items.map((_, index) => index === 0 ? 1 : 0))
+    expect(result.preliminary).toBe(false)
+    expect(result.preliminaryReason).toBeUndefined()
   })
 })
 
@@ -96,7 +132,7 @@ describe('an order without a reliable discount split', () => {
   const input = order([{ id: 'a', price: 10, quantity: 1 }, { id: 'b', price: 20, quantity: 1 }], { discount: 3 })
 
   it('gets an estimate that is marked as preliminary', () => {
-    expect(evaluate(input, [1, 0])).toMatchObject({ refundAmount: 9, preliminary: true, paid: 27, remaining: 27 })
+    expect(evaluate(input, [1, 0])).toMatchObject({ refundAmount: 9, preliminary: true, preliminaryReason: 'discount_unknown', paid: 27, remaining: 27 })
   })
 
   it('offers no more than what is left after earlier, corrected refunds', () => {

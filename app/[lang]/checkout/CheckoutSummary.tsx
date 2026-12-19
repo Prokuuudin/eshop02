@@ -11,12 +11,12 @@ import ConfirmActionDialog from '@/components/ConfirmActionDialog';
 import { calculatePrice, getMinimumOrderQuantity } from '@/lib/customer-segmentation';
 import { pointsToEuros } from '@/lib/bonus-program';
 import { getLocalizedCartItemTitle } from '@/lib/cart-localization';
-import { cartLimitTranslationParams } from '@/lib/cart-store';
-import { isBoundedCart } from '@/lib/cart-limits';
 import { GiftHints, GiftNote } from '@/components/GiftNote';
 import { giftLine } from '@/lib/gift-offer-text';
 import type { useCheckoutPage } from './useCheckoutPage';
 import type React from 'react';
+import { cartLimitTranslationParams } from '@/lib/cart-store';
+import { isBoundedCart } from '@/lib/cart-limits';
 
 type CheckoutState = Exclude<ReturnType<typeof useCheckoutPage>, React.ReactElement>;
 

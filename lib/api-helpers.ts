@@ -7,6 +7,8 @@ type AuthUser = {
   email?: string
   companyId?: string
   apiAccess: boolean
+  /** The key itself belongs to `companyId`. False when the company is only named by the `x-company-id` header. */
+  companyBound?: boolean
 }
 
 type AuthResult =
@@ -110,12 +112,15 @@ export async function authenticateRequest(req: NextRequest): Promise<AuthResult>
       } as AuthResult
     }
 
+    const companyId = entry.companyId ?? headerCompany
     return {
       authenticated: true,
       user: {
-        id: `api_${apiKey.substring(0, 8)}`,
-        companyId: entry.companyId ?? headerCompany,
+        // A key acts for a company and has no account. No part of the key may get into stored data.
+        id: `api-key:${companyId ?? 'unscoped'}`,
+        companyId,
         apiAccess: true,
+        companyBound: Boolean(entry.companyId),
       },
     } as AuthResult
   }

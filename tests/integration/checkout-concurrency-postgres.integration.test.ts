@@ -21,7 +21,7 @@ const auth = vi.hoisted(() => ({ user: null as unknown }))
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/server-auth', () => ({ getServerUser: async () => auth.user }))
 vi.mock('@/lib/api-helpers', () => ({
-  authenticateRequest: async () => ({ authenticated: true, user: { ...(auth.user as ServerUser), apiAccess: true } }),
+  authenticateRequest: async () => ({ authenticated: true, user: { ...(auth.user as ServerUser), apiAccess: true, companyBound: true } }),
   parsePagination: () => ({ page: 1, limit: 20, offset: 0 }),
   errorResponse: (error: string, status = 400) => NextResponse.json({ error }, { status }),
   successResponse: (data: object, status = 200) => NextResponse.json(data, { status }),
@@ -66,7 +66,7 @@ suite('checkout under concurrency on isolated PostgreSQL', () => {
   afterEach(async () => {
     vi.unstubAllGlobals()
     const users = (await prisma.user.findMany({ where: { id: { contains: tag } }, select: { id: true } })).map(({ id }) => id)
-    const ids = (await prisma.order.findMany({ where: { userId: { in: users } }, select: { id: true } })).map(({ id }) => id)
+    const ids = (await prisma.order.findMany({ where: { OR: [{ userId: { in: users } }, { companyId: { contains: tag } }] }, select: { id: true } })).map(({ id }) => id)
     await prisma.orderNotificationOutbox.deleteMany({ where: { orderId: { in: ids } } })
     await prisma.stockAllocation.deleteMany({ where: { orderId: { in: ids } } })
     await prisma.promoCode.deleteMany({ where: { id: { contains: tag } } })
@@ -313,6 +313,67 @@ suite('checkout under concurrency on isolated PostgreSQL', () => {
       const answers = await times(2, () => buy(buyer, key(), { bonusSpent: 500, expectedTotal: 5 }))
       expect(answers.filter(({ status }) => status === 200)).toHaveLength(1)
       expect((await prisma.user.findUniqueOrThrow({ where: { id: buyer.id } })).bonusPoints).toBe(0)
+    }, 60_000)
+  })
+
+  describe('parallel partner API orders of one company', () => {
+    const company = (name: string) => customer({ companyId: `co-${tag}-${name}` })
+    const order = (caller: ServerUser, promoCode: string, index: number) => post(partner.POST, caller, key(), {
+      items: [{ productId: P.a, quantity: 1 }], deliveryMethod: 'pickup', pickupStoreId: 'riga-office', address: { country: 'LV' }, promoCode, email: `buyer${index}@example.invalid`,
+    })
+    const discounted = async (caller: ServerUser) => (await prisma.order.findMany({ where: { companyId: caller.companyId }, select: { total: true } })).filter(({ total }) => Number(total) === 9).length
+
+    it.each([1, 3])('use a code limited to %i per customer no more often, and no order is lost', async (limit) => {
+      const [first, second] = [await company(`a${limit}`), await company(`b${limit}`)]
+      const code = await promo({ perUserLimit: limit })
+      const answers = await times(12, (index) => order(index % 2 ? first : second, code, index))
+      expect(answers.map(({ status }) => status)).toEqual(Array(12).fill(201))
+      expect([await discounted(first), await discounted(second)]).toEqual([limit, limit])
+      expect(await prisma.promoCode.findFirstOrThrow({ where: { code }, include: { redemptions: true } })).toMatchObject({ usedCount: 2 * limit, redemptions: { length: 2 * limit } })
+    }, 60_000)
+
+    it('take one first-order discount, also with two different codes', async () => {
+      const caller = await company('first')
+      const codes = [await promo({ firstOrderOnly: true }), await promo({ firstOrderOnly: true })]
+      const answers = await times(8, (index) => order(caller, codes[index % 2], index))
+      expect(answers.map(({ status }) => status)).toEqual(Array(8).fill(201))
+      expect(await discounted(caller)).toBe(1)
+    }, 60_000)
+
+    it('are refused when the company takes the last use on the site between their pricing and their claim', async () => {
+      const caller = await company('site')
+      const code = await promo({ perUserLimit: 1 })
+      const { id: promoCodeId } = await prisma.promoCode.findFirstOrThrow({ where: { code } })
+      const siteOrder = `co-${tag}-site-order`
+      let finish = () => {}
+      const finished = new Promise<void>((resolve) => { finish = resolve })
+      let claimed = () => {}
+      const isClaimed = new Promise<void>((resolve) => { claimed = resolve })
+      // What the site checkout does: it takes the code first and commits its order later.
+      const site = prisma.$transaction(async (tx) => {
+        await tx.promoCode.update({ where: { id: promoCodeId }, data: { usedCount: { increment: 1 } } })
+        claimed()
+        await finished
+        await tx.order.create({ data: {
+          id: siteOrder, createdAt: new Date(), items: [], subtotal: 10, tax: 0, delivery: 0, total: 9, discount: 1, deliveryMethod: 'pickup', paymentMethod: 'bank',
+          firstName: 'Synthetic', lastName: 'Colleague', email: 'colleague@example.invalid', phone: '', address: '', city: '', userId: caller.id, companyId: caller.companyId,
+        } })
+        await tx.promoCodeRedemption.create({ data: { promoCodeId, orderId: siteOrder, userId: caller.id, email: 'colleague@example.invalid', discount: 1 } })
+      }, { timeout: 30_000 })
+      await isClaimed
+      const waiting = order(caller, code, 0)
+      try {
+        await vi.waitFor(async () => {
+          const [{ blocked }] = await prisma.$queryRaw<Array<{ blocked: number }>>`SELECT count(*)::int AS blocked FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`
+          expect(blocked).toBe(1)
+        }, { timeout: 5_000, interval: 25 })
+      } finally {
+        finish()
+        await site
+      }
+      expect(await waiting).toEqual({ status: 409, body: { error: 'promo_code_usage_limit' } })
+      expect(await prisma.promoCode.findFirstOrThrow({ where: { code } })).toMatchObject({ usedCount: 1 })
+      expect(await stockOf(P.a)).toBe(STOCK)
     }, 60_000)
   })
 })

@@ -2,7 +2,6 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
 
 const KEY_PREFIX = 'b2b_live_'
-const PREFIX_DISPLAY_LEN = 12 // "b2b_live_xxxx" shown to identify the key without exposing it
 
 function hashKey(key: string): string {
   return createHash('sha256').update(key).digest('hex')
@@ -19,7 +18,8 @@ export type CompanyApiKeyMeta = {
 export async function generateCompanyApiKey(companyId: string): Promise<{ plaintext: string; meta: CompanyApiKeyMeta }> {
   const plaintext = `${KEY_PREFIX}${randomBytes(24).toString('hex')}`
   const keyHash = hashKey(plaintext)
-  const keyPrefix = plaintext.slice(0, PREFIX_DISPLAY_LEN)
+  // A company has one key, so the public prefix is enough to show; the rest is secret and only hashed.
+  const keyPrefix = KEY_PREFIX
 
   const row = await prisma.companyApiKey.upsert({
     where: { companyId },

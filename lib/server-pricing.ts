@@ -88,7 +88,7 @@ export class InvalidVariantSelectionError extends Error {
  * Fetch authoritative catalog prices for a set of product ids. Only purchasable products
  * (see lib/product-sellability.ts) are returned — anything else has no sale price.
  */
-type PricingDb = Pick<ExtendedTransactionClient, 'product' | 'promoCode' | 'keyValueSetting' | 'order' | 'promoCodeRedemption' | 'brandLine' | 'productBrandLine'>
+type PricingDb = Pick<ExtendedTransactionClient, 'product' | 'promoCode' | 'keyValueSetting' | 'order' | 'promoCodeRedemption' | 'brandLine' | 'productBrandLine' | '$queryRaw'>
 
 export async function getCatalogPrices(ids: string[], db: PricingDb = prisma): Promise<Map<string, CatalogPrice>> {
   const uniqueIds = [...new Set(ids.filter((id) => typeof id === 'string' && id.length > 0))]
@@ -208,12 +208,32 @@ export async function getServerPromoDiscountPct(
   return promo.discount
 }
 
+/**
+ * Why a company may not use a code with personal limits again, or null. Counts the orders of the whole
+ * company, from the site and the API: an API key has no account, and the e-mail in its request is
+ * anything the caller writes.
+ */
+export async function companyPromoRefusal(
+  promo: { id: string; perUserLimit: number | null; firstOrderOnly: boolean },
+  companyId: string,
+  db: PricingDb,
+): Promise<'user_limit' | 'first_order_only' | null> {
+  if (promo.perUserLimit) {
+    const [{ uses }] = await db.$queryRaw<Array<{ uses: number }>>`
+      SELECT count(*)::int AS uses FROM "PromoCodeRedemption" r JOIN "Order" o ON o.id = r."orderId"
+      WHERE r."promoCodeId" = ${promo.id} AND o."companyId" = ${companyId}
+    `
+    if (uses >= promo.perUserLimit) return 'user_limit'
+  }
+  return promo.firstOrderOnly && await db.order.count({ where: { companyId } }) > 0 ? 'first_order_only' : null
+}
+
 export type PromoResult = { valid: boolean; discount: number; code?: string; eligibleAmount: number; eligibleIndexes?: number[]; reason?: string; promoId?: string }
 
 export async function evaluatePromoCode(
   code: string | undefined | null,
   items: ResolvedLineItem[],
-  customer: { userId?: string | null; email?: string | null } = {},
+  customer: { userId?: string | null; email?: string | null; companyId?: string | null } = {},
   db: PricingDb = prisma
 ): Promise<PromoResult> {
   const trimmed = code?.trim().toUpperCase()
@@ -227,8 +247,10 @@ export async function evaluatePromoCode(
   if (promo.maxUses !== null && promo.usedCount >= promo.maxUses) return { valid: false, discount: 0, eligibleAmount: 0, reason: 'max_uses' }
   if (subtotal < promo.minOrder) return { valid: false, discount: 0, eligibleAmount: 0, reason: 'min_order' }
 
-  const identity = customer.userId ? { userId: customer.userId } : customer.email ? { email: customer.email.toLowerCase() } : null
-  if ((promo.perUserLimit || promo.firstOrderOnly) && !identity) return { valid: false, discount: 0, eligibleAmount: 0, reason: 'login_required' }
+  const companyRefusal = customer.companyId ? await companyPromoRefusal(promo, customer.companyId, db) : null
+  if (companyRefusal) return { valid: false, discount: 0, eligibleAmount: 0, reason: companyRefusal }
+  const identity = customer.companyId ? null : customer.userId ? { userId: customer.userId } : customer.email ? { email: customer.email.toLowerCase() } : null
+  if ((promo.perUserLimit || promo.firstOrderOnly) && !identity && !customer.companyId) return { valid: false, discount: 0, eligibleAmount: 0, reason: 'login_required' }
   if (promo.perUserLimit && identity) {
     const count = await db.promoCodeRedemption.count({ where: { promoCodeId: promo.id, ...identity } })
     if (count >= promo.perUserLimit) return { valid: false, discount: 0, eligibleAmount: 0, reason: 'user_limit' }
@@ -279,6 +301,8 @@ export type RecomputeInput = {
   userBonusBalance?: number | null
   userId?: string | null
   email?: string | null
+  /** API key orders: personal promo limits are counted for this company instead of userId or email. */
+  promoCompanyId?: string | null
 }
 
 export type RecomputedPricing = {
@@ -313,7 +337,7 @@ export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb
   if (invalidVariants.length > 0) throw new InvalidVariantSelectionError([...new Set(invalidVariants)])
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
 
-  const promo = await evaluatePromoCode(input.promoCode, items, { userId: input.userId, email: input.email }, db)
+  const promo = await evaluatePromoCode(input.promoCode, items, { userId: input.userId, email: input.email, companyId: input.promoCompanyId }, db)
   const campaign = await evaluatePromoCampaigns(items, db)
   // A promo code never adds up with campaigns: it replaces all of them when it is worth at least as much.
   const usePromo = promo.valid && promo.discount >= campaign.discount

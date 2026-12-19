@@ -8,7 +8,7 @@ import { getCorrelationId, logApiError } from '@/lib/observability'
 import { authenticateRequest, successResponse, errorResponse, parsePagination } from '@/lib/api-helpers'
 import { prisma } from '@/lib/prisma'
 import { InvalidVariantSelectionError, ProductUnavailableError, recomputeOrderPricing } from '@/lib/server-pricing'
-import { createServerOrder, ExistingCheckoutOrderError, InsufficientStockError, type ServerOrder } from '@/lib/orders-data-store'
+import { createServerOrder, ExistingCheckoutOrderError, InsufficientStockError, PromoCodeUsageLimitError, type ServerOrder } from '@/lib/orders-data-store'
 import { CheckoutKeyReusedError, isSamePurchase } from '@/lib/checkout-idempotency'
 import { parseOrderCustomerComment } from '@/lib/order-customer-comment'
 import { withCampaignSplit } from '@/lib/orders-data-mapping'
@@ -142,7 +142,13 @@ export async function POST(req: NextRequest): Promise<Response> {
     }, await getShippingSettings())
     if (payment === 'cash' && (destination.deliveryMethod !== 'pickup' || destination.pickupStoreId !== 'riga-office')) return errorResponse('cash_payment_unavailable', 400)
     if (payment === 'paypal') return errorResponse('payment_method_unavailable', 400)
-    const customerEmail = (typeof body.email === 'string' && body.email) || auth.user.email || 'api-user@example.com'
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+    const customerEmail = email || 'api-user@example.com'
+    const promoCode = typeof body.promoCode === 'string' ? body.promoCode.trim() : ''
+    // Codes with personal limits need a buyer e-mail and a key that belongs to the company: the
+    // x-company-id header of an unbound key is as easy to change as the e-mail. Without them the
+    // pricing has nobody to count the limit for and does not apply such a code.
+    const promoCompanyId = promoCode && email && auth.user.companyBound ? auth.user.companyId : undefined
     // Build full order line items from the catalog (title/brand/etc.) for display.
     const products = await prisma.product.findMany({
       where: { id: { in: normalizedItems.map((i) => i.id) } },
@@ -198,8 +204,8 @@ export async function POST(req: NextRequest): Promise<Response> {
       paymentProvider: payment === 'paysera' ? 'paysera' : 'manual',
       stockReservationStatus: payment === 'paysera' ? 'reserved' : 'committed',
       stockReservedUntil: payment === 'paysera' ? new Date(Date.now() + 35 * 60 * 1000).toISOString() : undefined,
+      // The order belongs to the company: a key has no account, so there is no userId and no bonus.
       companyId: auth.user.companyId,
-      userId: auth.user.id,
       language: 'ru',
       checkoutKey: idempotencyKey
         ? createHash('sha256').update(`${auth.user.companyId}:${idempotencyKey}`).digest('hex')
@@ -212,12 +218,11 @@ export async function POST(req: NextRequest): Promise<Response> {
           const variantKey = buildVariantKey(variants[index])
           return { ...line, ...(variantKey ? { variantKey } : {}) }
         }),
-        promoCode: typeof body.promoCode === 'string' ? body.promoCode : undefined,
+        promoCode: promoCode || undefined,
         deliveryMethod: order.deliveryMethod,
         country: destination.country,
         userBonusBalance: null,
-        userId: auth.user.id,
-        email: customerEmail,
+        promoCompanyId,
       }, tx)
       return {
         ...order,
@@ -230,13 +235,13 @@ export async function POST(req: NextRequest): Promise<Response> {
         tax: pricing.tax,
         delivery: pricing.delivery,
         discount: pricing.discount,
-        promoCode: pricing.promoApplied && typeof body.promoCode === 'string'
-          ? body.promoCode.trim().toUpperCase() : undefined,
+        promoCode: pricing.promoApplied ? promoCode.toUpperCase() : undefined,
         total: pricing.total,
       }
     }, {
       notificationSource: 'api_v1',
       notificationCorrelationId: correlationId,
+      promoCompanyId,
       // The key belongs to the company, so a colleague may repeat the request.
       isSameCheckout: (existing) => existing.companyId === auth.user.companyId && isSamePurchase(existing, order),
     })
@@ -274,6 +279,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       return errorResponse(`Products not available for sale: ${error.items.join(', ')}`, 409)
     }
     if (error instanceof InvalidVariantSelectionError) return errorResponse(error.message, 400)
+    if (error instanceof PromoCodeUsageLimitError) return errorResponse('promo_code_usage_limit', 409)
     if (error instanceof InsufficientStockError) {
       return errorResponse(`Insufficient stock for: ${error.items.join(', ')}`, 409)
     }

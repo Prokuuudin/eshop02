@@ -37,7 +37,7 @@ const tx = {
     findMany: vi.fn(),
     updateMany: vi.fn().mockResolvedValue({ count: 1 }),
   },
-  stockAllocation: { create: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+  stockAllocation: { createMany: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
   orderOperationalException: { upsert: vi.fn().mockResolvedValue({ id: 'exception-1' }) },
   orderStatusRecord: { create: vi.fn(), upsert: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
 }
@@ -86,7 +86,7 @@ describe.each([
     expect(order.paymentStatus).toBe('paid')
     expect(order.stockReservationStatus).toBe('released')
     expect(tx.product.updateMany).not.toHaveBeenCalled()
-    expect(tx.stockAllocation.create).not.toHaveBeenCalled()
+    expect(tx.stockAllocation.createMany).not.toHaveBeenCalled()
     expect(tx.orderOperationalException.upsert).toHaveBeenCalledOnce()
     expect(tx.orderOperationalException.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({ code: 'late_payment_stock_unavailable', productIds: ['p1'] }),
@@ -114,9 +114,9 @@ describe.each([
     expect(tx.product.updateMany).toHaveBeenCalledOnce()
     expect(tx.product.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { stock: { decrement: 1 } } }))
     if (mode === 'ON') {
-      expect(tx.stockAllocation.create).toHaveBeenCalledWith({ data: expect.objectContaining({ orderId: 'o-late', productId: 'p1', quantity: 1, status: 'committed' }) })
+      expect(tx.stockAllocation.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ orderId: 'o-late', productId: 'p1', quantity: 1, status: 'committed' })] })
     } else {
-      expect(tx.stockAllocation.create).not.toHaveBeenCalled()
+      expect(tx.stockAllocation.createMany).not.toHaveBeenCalled()
     }
     expect(tx.orderOperationalException.upsert).not.toHaveBeenCalled()
     expect(logOperationalEvent).not.toHaveBeenCalled()

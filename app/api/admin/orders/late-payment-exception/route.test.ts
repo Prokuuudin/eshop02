@@ -49,7 +49,7 @@ function txFor(options: { order?: Partial<Row> | null; exception?: 'open' | 'res
       findMany: vi.fn(async () => [{ id: 'p1', stock, externalId: 'S1', grinsStock: stock }]),
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
-    stockAllocation: { create: vi.fn() },
+    stockAllocation: { createMany: vi.fn() },
   }
 }
 
@@ -100,8 +100,8 @@ describe.each([['ON', 'true'], ['OFF', 'false']])('POST /api/admin/orders/late-p
     expect(tx.$executeRaw).toHaveBeenCalledBefore(tx.$queryRaw)
     expect(row).toMatchObject({ stockReservationStatus: 'committed', stockReleasedAt: null })
     expect(tx.product.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { stock: { decrement: 2 } } }))
-    if (mode === 'ON') expect(tx.stockAllocation.create).toHaveBeenCalledWith({ data: expect.objectContaining({ orderId: 'o1', status: 'committed', quantity: 2 }) })
-    else expect(tx.stockAllocation.create).not.toHaveBeenCalled()
+    if (mode === 'ON') expect(tx.stockAllocation.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ orderId: 'o1', status: 'committed', quantity: 2 })] })
+    else expect(tx.stockAllocation.createMany).not.toHaveBeenCalled()
     expect(tx.exception).toMatchObject({ status: 'resolved', resolvedBy: 'admin-1', resolvedAt: expect.any(Date) })
     expect(auditMock).toHaveBeenCalledOnce()
     expect(auditMock).toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ id: 'admin-1' }), expect.objectContaining({
@@ -139,7 +139,7 @@ describe.each([['ON', 'true'], ['OFF', 'false']])('POST /api/admin/orders/late-p
     expect(response.status).toBe(409)
     expect(await response.json()).toMatchObject({ error: 'insufficient_stock', productIds: ['p1'] })
     expect(tx.product.updateMany).not.toHaveBeenCalled()
-    expect(tx.stockAllocation.create).not.toHaveBeenCalled()
+    expect(tx.stockAllocation.createMany).not.toHaveBeenCalled()
     expect(row).toMatchObject({ stockReservationStatus: 'released' })
     expect(tx.exception).toMatchObject({ status: 'open' })
     expect(auditMock).not.toHaveBeenCalled()

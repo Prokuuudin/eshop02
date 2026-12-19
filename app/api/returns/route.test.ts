@@ -139,9 +139,9 @@ describe('POST /api/returns refund amount', () => {
     const order = { id: 'o1', userId: 'u1', ...ORDER, discount: 6, total: 29 }
     const preview = async () => (await POST(request([{ productId: 'p1', quantity: 1 }], { preview: true }))).json()
     tx.order.findUnique.mockResolvedValue(order)
-    expect(await preview()).toEqual({ refundAmount: 8, preliminary: true })
+    expect(await preview()).toEqual({ refundAmount: 8, preliminary: true, preliminaryReason: 'discount_unknown' })
     tx.order.findUnique.mockResolvedValue({ ...order, paymentStatus: 'unpaid' })
-    expect(await preview()).toEqual({ refundAmount: 0, preliminary: true, blocked: 'order_not_paid' })
+    expect(await preview()).toEqual({ refundAmount: 0, preliminary: true, preliminaryReason: 'discount_unknown', blocked: 'order_not_paid' })
   })
 
   it('does not treat the estimate of an open request as money already refunded', async () => {

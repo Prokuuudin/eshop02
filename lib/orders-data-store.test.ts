@@ -18,6 +18,7 @@ vi.mock('@/lib/prisma', () => ({
 }))
 
 import { canAccessOrder, createOrderPaymentSession, createServerOrder, ExistingCheckoutOrderError, InsufficientBonusPointsError, InsufficientStockError, PromoCodeUsageLimitError, type ServerOrder } from './orders-data-store'
+import { CheckoutKeyReusedError } from '@/lib/checkout-idempotency'
 import type { ServerUser } from '@/lib/server-auth'
 
 const ORDER: Omit<ServerOrder, 'id'> = {
@@ -41,14 +42,19 @@ const ORDER: Omit<ServerOrder, 'id'> = {
   language: 'ru',
 }
 
-/** The owner lock (lib/account-owner-lock) finds the user; every other raw query returns no rows. */
-const ownerLockAware = (strings: TemplateStringsArray, ...values: unknown[]) =>
-  Promise.resolve(strings.join('?').includes('FOR KEY SHARE') ? [{ id: values[0] }] : [])
+/** The owner lock (lib/account-owner-lock) finds the user, `queryRawMock` the last order number; every other raw query returns no rows. */
+const ownerLockAware = (strings: TemplateStringsArray, ...values: unknown[]) => {
+  const sql = strings.join('?')
+  if (sql.includes('MAX(')) return queryRawMock()
+  return Promise.resolve(sql.includes('FOR KEY SHARE') ? [{ id: values[0] }] : [])
+}
 
 function makeTx() {
   return {
     $queryRaw: vi.fn(ownerLockAware),
+    $executeRaw: vi.fn(async () => 1),
     order: {
+      findUnique: vi.fn(async (): Promise<unknown> => null),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...data })),
     },
     product: {
@@ -115,9 +121,7 @@ describe('createServerOrder — server-side id generation', () => {
   })
 
   it('retries with a fresh id when a concurrent order takes the same id', async () => {
-    queryRawMock
-      .mockResolvedValueOnce([{ max: 1042n }])
-      .mockResolvedValueOnce([{ max: 1043n }])
+    queryRawMock.mockResolvedValueOnce([{ max: 1043n }])
 
     const tx = makeTx()
     transactionMock
@@ -145,6 +149,30 @@ describe('createServerOrder — server-side id generation', () => {
       .rejects.toBeInstanceOf(ExistingCheckoutOrderError)
     expect(transactionMock).toHaveBeenCalledOnce()
     expect(orderFindUniqueMock).toHaveBeenCalledWith({ where: { checkoutKey: 'digest' } })
+  })
+
+  it('finds the order of an attempt that failed after it was saved', async () => {
+    transactionMock.mockRejectedValue(new Error('connection lost on commit'))
+    const saved = { id: '1001', ...ORDER, userId: 'u1', checkoutKey: 'digest', createdAt: new Date(ORDER.createdAt), stockReservationStatus: 'committed' }
+    orderFindUniqueMock.mockResolvedValue(saved)
+    const order = { ...ORDER, userId: 'u1', checkoutKey: 'digest' }
+    await expect(createServerOrder(order)).rejects.toBeInstanceOf(ExistingCheckoutOrderError)
+
+    orderFindUniqueMock.mockResolvedValue({ ...saved, userId: 'somebody-else' })
+    await expect(createServerOrder(order)).rejects.toBeInstanceOf(CheckoutKeyReusedError)
+    orderFindUniqueMock.mockRejectedValue(new Error('db down'))
+    await expect(createServerOrder(order)).rejects.toThrow('connection lost on commit')
+  })
+
+  it('takes the number after everything that can wait or fail', async () => {
+    queryRawMock.mockResolvedValue([{ max: 1042n }])
+    const tx = makeTx()
+    transactionMock.mockImplementation(async (fn) => fn(tx))
+    await createServerOrder(ORDER)
+    const numberLock = tx.$executeRaw.mock.calls.findIndex((call) => (call as unknown[])[1] === 602523)
+    const lockedAt = tx.$executeRaw.mock.invocationCallOrder[numberLock]
+    expect(lockedAt).toBeGreaterThan(tx.product.updateMany.mock.invocationCallOrder[0])
+    expect(lockedAt).toBeLessThan(tx.order.create.mock.invocationCallOrder[0])
   })
 
   it('rethrows non-conflict errors without retrying', async () => {
@@ -182,7 +210,7 @@ describe('createServerOrder — server-side id generation', () => {
     transactionMock.mockImplementation(async (fn) => fn(tx))
 
     await expect(createServerOrder(ORDER)).rejects.toThrow(InsufficientStockError)
-    expect(tx.order.create).toHaveBeenCalledTimes(1) // rolled back with the transaction
+    expect(tx.order.create).not.toHaveBeenCalled()
   })
 
   it('keeps the staff manual-sale path (admin-typed prices) limited to existence and stock', async () => {

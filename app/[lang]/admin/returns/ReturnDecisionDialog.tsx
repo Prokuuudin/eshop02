@@ -175,7 +175,11 @@ export default function ReturnDecisionDialog({ ret, status, statusLabel, l, loca
                         )}
                         {editable && !settled && (
                             <p role="alert" className={`return-decision__preliminary ${WARNING}`}>
-                                {l(
+                                {known.preliminaryReason === 'paid_above_goods' ? l(
+                                    'Сумма предварительная: за заказ оплачено больше стоимости товаров, например НДС добавлялся сверху. Здесь учтены только цены товаров и скидка заказа. Проверьте документы заказа и подтвердите окончательную сумму.',
+                                    'The amount is preliminary: more was paid for the order than its goods cost, for example VAT was added on top. Only the prices of the goods and the discount of the order are counted here. Check the documents of the order and confirm the final amount.',
+                                    'Summa ir provizoriska: par pasūtījumu samaksāts vairāk nekā preču vērtība, piemēram, PVN tika pieskaitīts klāt. Šeit ņemtas vērā tikai preču cenas un pasūtījuma atlaide. Pārbaudiet pasūtījuma dokumentus un apstipriniet galīgo summu.'
+                                ) : l(
                                     'Сумма предварительная: в заказе не сохранено, на какие товары действовала скидка. Здесь она разложена на все товары пропорционально. Проверьте условия заказа и подтвердите окончательную сумму.',
                                     'The amount is preliminary: the order does not say which goods were discounted. Here the discount is spread over all goods proportionally. Check the terms of the order and confirm the final amount.',
                                     'Summa ir provizoriska: pasūtījumā nav saglabāts, kurām precēm bija atlaide. Šeit tā proporcionāli sadalīta pa visām precēm. Pārbaudiet pasūtījuma nosacījumus un apstipriniet galīgo summu.'

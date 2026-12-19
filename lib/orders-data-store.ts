@@ -16,6 +16,7 @@ import { consumeBonusLots, expireBonusPoints } from '@/lib/bonus-ledger'
 import { lockOrderBonusUser, reconcileOrderBonus } from '@/lib/order-bonus'
 import { pointsToEuros } from '@/lib/bonus-program'
 import type { AdminOrderUpdateInput, PrepareOrder, ServerOrder, ServerOrderItem, ServerPaymentStatus } from '@/lib/orders-data-types'
+import { CheckoutKeyReusedError } from '@/lib/checkout-idempotency'
 import { AdminOrderUpdateError, ExistingCheckoutOrderError, InsufficientBonusPointsError, InsufficientStockError, PromoCodeUsageLimitError } from '@/lib/orders-data-types'
 import { buildOrderData, buildOrderItemSnapshot, mapDbToServerOrder, withDiscountShare, withPromotionDiscount } from '@/lib/orders-data-mapping'
 import { findGiftCampaignProducts, isSecondItemCampaign, readPromoCampaigns, sortSecondItemCampaigns } from '@/lib/promo-campaigns'
@@ -29,9 +30,10 @@ import {
   adjustOrderStock,
   assertNoAwaitingAllocation,
   commitOrderAllocations,
-  holdOrderStock,
   releaseOrderStock,
   StockLedgerError,
+  recordOrderAllocations,
+  takeOrderStock,
   tryHoldOrderStock,
 } from '@/lib/stock-ledger'
 import { logOperationalEvent } from '@/lib/observability'
@@ -69,12 +71,35 @@ export type CreateOrderOptions = {
   /** Safe routing metadata persisted with the transactional admin-email outbox event. */
   notificationSource?: AdminOrderNotificationSource
   notificationCorrelationId?: string
+  /** Whether the order found under the same checkout key is the one this request asks for. Default: same owner. */
+  isSameCheckout?: (existing: ServerOrder) => boolean
 }
 
-/** Create the order row plus its side effects (stock, promo usage, bonus balance) atomically. */
-const createOrderWithSideEffects = async (id: string, initialOrder: Omit<ServerOrder, 'id'>, prepare?: PrepareOrder, options: CreateOrderOptions = {}): Promise<PrismaOrder> => {
+/** Namespaces of transaction-scoped advisory locks, next to 602519-602522 of the mailings. */
+const ORDER_NUMBER_LOCK = 602523
+const CHECKOUT_KEY_LOCK = 602524
+
+/**
+ * Orders placed together queue for a connection and for the order number; the default limits
+ * (2 s to start, 5 s to finish) would turn that queue into lost orders.
+ */
+const CREATE_ORDER_LIMITS = { maxWait: 10_000, timeout: 20_000 }
+
+/**
+ * Create the order row plus its side effects (stock, promo usage, bonus balance) atomically.
+ * Lock order: checkout key, owner, products, promo code, order number. The number is taken last:
+ * everything that can wait or fail is done by then, so orders queue only for the final inserts.
+ */
+const createOrderWithSideEffects = async (presetId: string | undefined, initialOrder: Omit<ServerOrder, 'id'>, prepare?: PrepareOrder, options: CreateOrderOptions = {}): Promise<PrismaOrder> => {
   await assertGrinsCheckoutOpen(prisma)
   return prisma.$transaction(async (tx) => {
+    // A repeated request waits here for the first one and then sees its order, before its own
+    // pricing could be refused for the points, promo use or stock the first one has just taken.
+    if (initialOrder.checkoutKey) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CHECKOUT_KEY_LOCK}::int, hashtext(${initialOrder.checkoutKey}))`
+      const existing = await tx.order.findUnique({ where: { checkoutKey: initialOrder.checkoutKey } })
+      if (existing) throw new ExistingCheckoutOrderError(mapDbToServerOrder(existing))
+    }
     // Order.userId and PromoCodeRedemption.userId have no foreign key: lock the owner like an FK
     // would, so an account merge cannot leave this order pointing at a deleted account.
     if (initialOrder.userId) await lockAccountOwner(tx, initialOrder.userId)
@@ -98,8 +123,19 @@ const createOrderWithSideEffects = async (id: string, initialOrder: Omit<ServerO
       await consumeBonusLots(tx, order.userId, spent)
     }
 
-    const data = buildOrderData(order)
-    const created = await tx.order.create({ data: { id, ...data } })
+    // Decrement stock for each item. updateMany's where clause is the actual guard — if
+    // it matches 0 rows the product is missing, deleted, inactive, has no valid B2B price
+    // (customer orders) or doesn't have enough stock. That must fail the whole order,
+    // not silently create it with unaccounted-for items.
+    const stock = await takeOrderStock(tx, { items: order.items, customerSellability: !options.staffPricedSale }).catch((error) => {
+      if (error instanceof StockLedgerError && error.code === 'insufficient_stock') throw new InsufficientStockError(error.productIds)
+      throw error
+    })
+    if (!stock.held) throw new InsufficientStockError(stock.insufficientProductIds)
+    const promoCodeId = order.promoCode ? await claimPromoUse(tx, order.promoCode, order) : undefined
+
+    const id = presetId ?? await takeNextOrderId(tx)
+    const created = await tx.order.create({ data: { id, ...buildOrderData(order) } })
 
     if (order.userId && spent > 0) {
       await tx.bonusTransaction.create({
@@ -114,50 +150,15 @@ const createOrderWithSideEffects = async (id: string, initialOrder: Omit<ServerO
       })
     }
 
-    // Decrement stock for each item. updateMany's where clause is the actual guard — if
-    // it matches 0 rows the product is missing, deleted, inactive, has no valid B2B price
-    // (customer orders) or doesn't have enough stock. That must fail the whole order,
-    // not silently create it with unaccounted-for items.
-    try {
-      await holdOrderStock(tx, {
-        orderId: created.id,
-        items: order.items,
-        status: order.stockReservationStatus === 'reserved' ? 'reserved' : 'committed',
-        eventPrefix: `order:${created.id}:created`,
-        customerSellability: !options.staffPricedSale,
-      })
-    } catch (error) {
-      if (error instanceof StockLedgerError && error.code === 'insufficient_stock') {
-        throw new InsufficientStockError(error.productIds)
-      }
-      throw error
-    }
+    await recordOrderAllocations(tx, {
+      orderId: created.id,
+      status: order.stockReservationStatus === 'reserved' ? 'reserved' : 'committed',
+      eventPrefix: `order:${created.id}:created`,
+    }, stock.allocations)
 
-    // Atomically reserve a promo use. The pricing lookup happens in this same
-    // transaction, but this conditional update is the concurrency guard: only
-    // one checkout can claim the final available use.
-    if (order.promoCode) {
-      const promoUse = await tx.promoCode.updateMany({
-        where: {
-          code: order.promoCode.toUpperCase(),
-          active: true,
-          OR: [{ maxUses: null }, { usedCount: { lt: tx.promoCode.fields.maxUses } }],
-        },
-        data: { usedCount: { increment: 1 } },
-      })
-      if (promoUse.count !== 1) throw new PromoCodeUsageLimitError()
-      const promo = await tx.promoCode.findFirst({
-        where: { code: order.promoCode.toUpperCase(), active: true },
-        select: { id: true, perUserLimit: true },
-      })
-      if (!promo) throw new PromoCodeUsageLimitError()
-      if (promo.perUserLimit) {
-        const identity = order.userId ? { userId: order.userId } : { email: order.email.toLowerCase() }
-        const priorUses = await tx.promoCodeRedemption.count({ where: { promoCodeId: promo.id, ...identity } })
-        if (priorUses >= promo.perUserLimit) throw new PromoCodeUsageLimitError()
-      }
+    if (promoCodeId) {
       await tx.promoCodeRedemption.create({ data: {
-        promoCodeId: promo.id,
+        promoCodeId,
         orderId: created.id,
         userId: order.userId ?? null,
         email: order.email.toLowerCase(),
@@ -175,15 +176,44 @@ const createOrderWithSideEffects = async (id: string, initialOrder: Omit<ServerO
     })
 
     return created
+  }, CREATE_ORDER_LIMITS)
+}
+
+/**
+ * Atomically reserve a promo use. The pricing lookup happens in this same transaction, but this
+ * conditional update is the concurrency guard: only one checkout can claim the final available use.
+ */
+async function claimPromoUse(tx: ExtendedTransactionClient, promoCode: string, customer: { userId?: string; email: string }): Promise<string> {
+  const code = promoCode.toUpperCase()
+  const promoUse = await tx.promoCode.updateMany({
+    where: {
+      code,
+      active: true,
+      OR: [{ maxUses: null }, { usedCount: { lt: tx.promoCode.fields.maxUses } }],
+    },
+    data: { usedCount: { increment: 1 } },
   })
+  if (promoUse.count !== 1) throw new PromoCodeUsageLimitError()
+  const promo = await tx.promoCode.findFirst({ where: { code, active: true }, select: { id: true, perUserLimit: true } })
+  if (!promo) throw new PromoCodeUsageLimitError()
+  if (promo.perUserLimit) {
+    const identity = customer.userId ? { userId: customer.userId } : { email: customer.email.toLowerCase() }
+    const priorUses = await tx.promoCodeRedemption.count({ where: { promoCodeId: promo.id, ...identity } })
+    if (priorUses >= promo.perUserLimit) throw new PromoCodeUsageLimitError()
+  }
+  return promo.id
 }
 
 const isUniqueConflict = (e: unknown): boolean =>
   typeof e === 'object' && e !== null && (e as { code?: string }).code === 'P2002'
 
-/** Next sequential order id: max existing numeric id + 1 (starting from 1001). */
-const generateNextOrderId = async (): Promise<string> => {
-  const rows = await prisma.$queryRaw<Array<{ max: bigint | number | null }>>`
+/**
+ * Next sequential order id: max existing numeric id + 1 (starting from 1001). The lock is held until
+ * the order commits, so the next order reads a maximum that already contains this one.
+ */
+async function takeNextOrderId(tx: ExtendedTransactionClient): Promise<string> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${ORDER_NUMBER_LOCK}::int, 0)`
+  const rows = await tx.$queryRaw<Array<{ max: bigint | number | null }>>`
     SELECT MAX(CAST(id AS BIGINT)) AS max FROM "Order" WHERE id ~ '^[0-9]+$'
   `
   const max = rows[0]?.max
@@ -191,24 +221,31 @@ const generateNextOrderId = async (): Promise<string> => {
   return String(Math.max(maxNum, 1000) + 1)
 }
 
+/** The order a failed attempt left under its checkout key; a failed lookup must not hide the first error. */
+async function findCheckoutOrder(error: unknown, checkoutKey: string | undefined): Promise<ServerOrder | null> {
+  if (error instanceof ExistingCheckoutOrderError) return error.order
+  if (!checkoutKey) return null
+  const row = await prisma.order.findUnique({ where: { checkoutKey } }).catch(() => null)
+  return row ? mapDbToServerOrder(row) : null
+}
+
 /**
  * Create a new order under a server-generated id. The id is never taken from the client:
  * per-browser counters collide across customers and would silently overwrite foreign orders.
- * A concurrent insert can win the generated id — retry with a fresh one.
+ * Only a writer that skips the number lock (an older release during a deploy) can still win the
+ * generated id — retry with a fresh one.
  */
 export const createServerOrder = async (order: Omit<ServerOrder, 'id'>, prepare?: PrepareOrder, options: CreateOrderOptions = {}): Promise<ServerOrder> => {
+  const isSameCheckout = options.isSameCheckout ?? ((existing: ServerOrder) => existing.userId === order.userId)
   let lastError: unknown
   for (let attempt = 0; attempt < 3; attempt++) {
-    const id = await generateNextOrderId()
     try {
-      const row = await createOrderWithSideEffects(id, order, prepare, options)
+      const row = await createOrderWithSideEffects(undefined, order, prepare, options)
       return mapDbToServerOrder(row)
     } catch (e) {
+      const existing = await findCheckoutOrder(e, order.checkoutKey)
+      if (existing) throw isSameCheckout(existing) ? new ExistingCheckoutOrderError(existing) : new CheckoutKeyReusedError()
       if (!isUniqueConflict(e)) throw e
-      if (order.checkoutKey) {
-        const existing = await prisma.order.findUnique({ where: { checkoutKey: order.checkoutKey } })
-        if (existing) throw new ExistingCheckoutOrderError(mapDbToServerOrder(existing))
-      }
       lastError = e
     }
   }

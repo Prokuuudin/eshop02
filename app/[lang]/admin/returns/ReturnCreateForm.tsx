@@ -129,7 +129,9 @@ export default function ReturnCreateForm({ state, reasonLabels }: Props): React.
                                     </span>
                                 ) : formRefund.preliminary && (
                                     <span className="block text-xs text-amber-700 dark:text-amber-400">
-                                        {l('предварительно: распределение скидки не сохранено', 'preliminary: the split of the discount is not stored', 'provizoriski: atlaides sadalījums nav saglabāts')}
+                                        {formRefund.preliminaryReason === 'paid_above_goods'
+                                            ? l('предварительно: заказ оплачен дороже стоимости товаров', 'preliminary: the order was paid above the value of its goods', 'provizoriski: par pasūtījumu samaksāts vairāk nekā preču vērtība')
+                                            : l('предварительно: распределение скидки не сохранено', 'preliminary: the split of the discount is not stored', 'provizoriski: atlaides sadalījums nav saglabāts')}
                                     </span>
                                 )}
                             </>

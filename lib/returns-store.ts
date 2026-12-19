@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { DECIDED_STATUSES, type RefundBlock, type ReturnRefund } from '@/lib/return-refund'
+import { DECIDED_STATUSES, type PreliminaryReason, type RefundBlock, type ReturnRefund } from '@/lib/return-refund'
 
 export type ReturnStatus = 'pending' | 'approved' | 'rejected' | 'refunded' | 'completed'
 
@@ -81,7 +81,7 @@ export async function previewReturnRefund(
   orderId: string,
   items: ReadonlyArray<Pick<ReturnItem, 'productId' | 'lineKey' | 'quantity'>>,
   signal?: AbortSignal,
-): Promise<{ ok: true; refundAmount: number; preliminary?: boolean; blocked?: RefundBlock } | { ok: false; error?: string }> {
+): Promise<{ ok: true; refundAmount: number; preliminary?: boolean; preliminaryReason?: PreliminaryReason; blocked?: RefundBlock } | { ok: false; error?: string }> {
   try {
     const response = await fetch('/api/returns', {
       method: 'POST',
@@ -90,11 +90,11 @@ export async function previewReturnRefund(
       body: JSON.stringify({ orderId, reason: 'other', items: items.map(toRequestItem), preview: true }),
       signal,
     })
-    const body = (await response.json().catch(() => null)) as { refundAmount?: unknown; preliminary?: boolean; blocked?: RefundBlock; error?: string } | null
+    const body = (await response.json().catch(() => null)) as { refundAmount?: unknown; preliminary?: boolean; preliminaryReason?: PreliminaryReason; blocked?: RefundBlock; error?: string } | null
     return response.ok && typeof body?.refundAmount === 'number'
       ? {
           ok: true, refundAmount: body.refundAmount,
-          ...(body.preliminary ? { preliminary: true } : {}), ...(body.blocked ? { blocked: body.blocked } : {}),
+          ...(body.preliminary ? { preliminary: true, preliminaryReason: body.preliminaryReason } : {}), ...(body.blocked ? { blocked: body.blocked } : {}),
         } : { ok: false, error: body?.error }
   } catch {
     return { ok: false }

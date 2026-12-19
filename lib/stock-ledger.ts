@@ -91,6 +91,22 @@ export interface TryHoldOrderStockResult {
  * A false result is therefore safe to commit: no product or allocation was changed.
  */
 export async function tryHoldOrderStock(tx: Tx, input: HoldOrderStockInput): Promise<TryHoldOrderStockResult> {
+  const { allocations, ...result } = await takeOrderStock(tx, input)
+  await recordOrderAllocations(tx, input, allocations)
+  return result
+}
+
+/** Units of ERP-managed products that still need their allocation rows. */
+export type PendingAllocation = { productId: string; quantity: number }
+
+/**
+ * The part of a hold that needs no order row yet. A new order takes its stock first and its number
+ * last, so it never keeps the other orders waiting while it waits for a product itself.
+ */
+export async function takeOrderStock(
+  tx: Tx,
+  input: Pick<HoldOrderStockInput, 'items' | 'customerSellability'>,
+): Promise<TryHoldOrderStockResult & { allocations: PendingAllocation[] }> {
   const quantities = quantitiesByProduct(input.items)
   const ids = [...quantities.keys()].sort()
   const flags = stockLedgerFlags()
@@ -125,8 +141,9 @@ export async function tryHoldOrderStock(tx: Tx, input: HoldOrderStockInput): Pro
     })
     .map((row) => [row.id, row]))
   const insufficient = ids.filter((id) => (byId.get(id)?.stock ?? -1) < quantities.get(id)!)
-  if (insufficient.length > 0) return { held: false, insufficientProductIds: insufficient }
+  if (insufficient.length > 0) return { held: false, insufficientProductIds: insufficient, allocations: [] }
 
+  const allocations: PendingAllocation[] = []
   for (const productId of ids) {
     const quantity = quantities.get(productId)!
     const changed = await tx.product.updateMany({
@@ -138,18 +155,27 @@ export async function tryHoldOrderStock(tx: Tx, input: HoldOrderStockInput): Pro
     }
     const row = byId.get(productId)!
     if (flags.ledgerEnabled && row.externalId && row.grinsStock !== null) {
-      await tx.stockAllocation.create({
-        data: {
-          orderId: input.orderId,
-          productId,
-          quantity,
-          status: input.status,
-          eventKey: `${input.eventPrefix}:${productId}`,
-        },
-      })
+      allocations.push({ productId, quantity })
     }
   }
-  return { held: true, insufficientProductIds: [] }
+  return { held: true, insufficientProductIds: [], allocations }
+}
+
+export async function recordOrderAllocations(
+  tx: Tx,
+  input: Pick<HoldOrderStockInput, 'orderId' | 'status' | 'eventPrefix'>,
+  allocations: readonly PendingAllocation[],
+): Promise<void> {
+  if (allocations.length === 0) return
+  await tx.stockAllocation.createMany({
+    data: allocations.map(({ productId, quantity }) => ({
+      orderId: input.orderId,
+      productId,
+      quantity,
+      status: input.status,
+      eventKey: `${input.eventPrefix}:${productId}`,
+    })),
+  })
 }
 
 /** Atomically holds availability. Local-only/uninitialised products keep the legacy decrement. */

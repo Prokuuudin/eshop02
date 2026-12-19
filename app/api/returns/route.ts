@@ -7,7 +7,7 @@ import { parseOffsetPagination } from '@/lib/pagination'
 import { returnRequestSchema } from '@/lib/api-schemas'
 import { toNum } from '@/lib/decimal'
 import { REFUND_ORDER_SELECT, toRefundOrder } from '@/lib/return-decision'
-import { DECIDED_STATUSES, evaluateReturn, isPreliminaryRefund, type ReturnRow } from '@/lib/return-refund'
+import { DECIDED_STATUSES, evaluateReturn, preliminaryRefundReason, type ReturnRow } from '@/lib/return-refund'
 
 export const runtime = 'nodejs'
 
@@ -51,7 +51,7 @@ export async function GET(req: NextRequest): Promise<Response> {
     const orders = orderIds.length > 0
       ? await prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, ...REFUND_ORDER_SELECT } })
       : []
-    const preliminaryOrders = new Set(user.platformRole === 'admin' ? orders.filter((order) => isPreliminaryRefund(toRefundOrder(order))).map((order) => order.id) : [])
+    const preliminaryOrders = new Set(user.platformRole === 'admin' ? orders.filter((order) => preliminaryRefundReason(toRefundOrder(order))).map((order) => order.id) : [])
     const orderItemsById = new Map(orders.map((order) => [
       order.id, Array.isArray(order.items) ? order.items as Array<Record<string, unknown>> : [],
     ]))
@@ -113,8 +113,8 @@ export async function POST(req: NextRequest): Promise<Response> {
         items: prior.items, refundAmount: toNum(prior.refundAmount), open: !DECIDED_STATUSES.includes(prior.status),
       })))
       if (!evaluated.ok) throw new ReturnValidationError(evaluated.error, 400, evaluated.productId)
-      const { refundAmount, preliminary, blocked } = evaluated
-      if (body.preview) return { refundAmount, preliminary, ...(blocked ? { blocked } : {}) }
+      const { refundAmount, preliminary, preliminaryReason, blocked } = evaluated
+      if (body.preview) return { refundAmount, preliminary, ...(preliminaryReason ? { preliminaryReason } : {}), ...(blocked ? { blocked } : {}) }
 
       const created = await tx.returnRequest.create({
         data: {

@@ -53,8 +53,9 @@ export type RefundBlock = 'order_not_paid' | 'order_refunded' | 'over_refunded' 
 
 export type RefundEvaluation = {
   refundAmount: number
-  /** The order does not tell which lines its discount belonged to: the amount is an estimate. */
+  /** The order does not explain what was paid for which goods: the amount is an estimate. */
   preliminary: boolean
+  preliminaryReason?: PreliminaryReason
   /** Money received for the goods, without the delivery. */
   paid: number
   refundedBefore: number
@@ -66,8 +67,25 @@ export type RefundEvaluation = {
 
 const isGiftOrder = (order: RefundOrder): boolean => order.items.some((item) => item.promotionRules?.length)
 
-/** The lines the discount belonged to are not known, so a refund can only be estimated. */
-export const isPreliminaryRefund = (order: RefundOrder): boolean => !isGiftOrder(order) && !hasDiscountSplit(order)
+/**
+ * Why a refund can only be estimated and staff have to confirm it:
+ * - `paid_above_goods`: the order cost more than its goods, e.g. old orders with VAT on top of the
+ *   stored prices. What the difference was for is not stored, so it is never guessed;
+ * - `discount_unknown`: the lines the discount belonged to are not known.
+ */
+export type PreliminaryReason = 'paid_above_goods' | 'discount_unknown'
+
+export function preliminaryRefundReason(order: RefundOrder): PreliminaryReason | undefined {
+  // One cent of rounding does not make an order a special one.
+  if (toCents(order.total) - toCents(order.delivery) > goodsCents(order) + 1) return 'paid_above_goods'
+  return !isGiftOrder(order) && !hasDiscountSplit(order) ? 'discount_unknown' : undefined
+}
+
+/** All goods of the order at their stored prices minus its discount. */
+function goodsCents(order: RefundOrder): number {
+  const gross = order.items.reduce((sum, item) => sum + toCents(item.price) * item.quantity, 0)
+  return gross - Math.min(toCents(order.discount), gross)
+}
 
 /** Goods at their prices minus the discount the kept units are entitled to. */
 function keptValueCents(order: RefundOrder, kept: readonly number[]): number {
@@ -139,8 +157,7 @@ export function evaluateReturn(
   const allocated = allocateReturnUnits(items, [...rows, ...earlierRows])
   if (!allocated.ok) return allocated
 
-  const gross = items.reduce((sum, item) => sum + toCents(item.price) * item.quantity, 0)
-  const goods = gross - Math.min(toCents(order.discount), gross)
+  const goods = goodsCents(order)
   const received = order.paymentStatus === 'paid' ? Math.max(0, toCents(order.total) - toCents(order.delivery)) : 0
   const paid = Math.min(goods, received)
   /** What is due back once the units of these rows have been returned. */
@@ -152,7 +169,8 @@ export function evaluateReturn(
   const decided = earlier.filter((other) => !other.open)
   const refunded = decided.reduce((sum, other) => sum + toCents(other.refundAmount), 0)
   const gifts = isGiftOrder(order)
-  const preliminary = isPreliminaryRefund(order)
+  const preliminaryReason = preliminaryRefundReason(order)
+  const preliminary = !!preliminaryReason
   // A cent per return: what a unit brings depends on the rounding of the returns before it.
   const tolerance = decided.length
   const remaining = Math.max(0, received - refunded)
@@ -177,6 +195,7 @@ export function evaluateReturn(
     ok: true,
     refundAmount: Math.max(0, Math.min(amount, remaining)) / 100,
     preliminary,
+    ...(preliminaryReason ? { preliminaryReason } : {}),
     paid: received / 100,
     refundedBefore: refunded / 100,
     remaining: remaining / 100,

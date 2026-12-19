@@ -18,6 +18,7 @@ import { checkRateLimit, gcRateLimitStore } from '@/lib/rate-limit'
 import { isCourierDeliveryMethod } from '@/lib/delivery'
 import { getCorrelationId, logOperationalEvent } from '@/lib/observability'
 import { createHash } from 'node:crypto'
+import { CheckoutKeyReusedError, isSamePurchase } from '@/lib/checkout-idempotency'
 import { ExistingCheckoutOrderError, type ServerOrderLegalDetails } from '@/lib/orders-data-store'
 import { buildOrderItemSnapshot, ORDER_ITEM_SNAPSHOT_SELECT, withCampaignSplit } from '@/lib/orders-data-mapping'
 import { buildVariantKey, isSelectedVariantsInput, resolveSelectedVariants } from '@/lib/product-variants'
@@ -397,7 +398,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         total: pricing.total,
         promoCode: pricing.promoApplied ? promoCode : undefined,
       }
-    }, { notificationSource: 'checkout', notificationCorrelationId: correlationId })
+    }, {
+      notificationSource: 'checkout',
+      notificationCorrelationId: correlationId,
+      isSameCheckout: (existing) => existing.userId === caller.id
+        && isSamePurchase(existing, { items: lines, paymentMethod, deliveryMethod: destination.deliveryMethod }),
+    })
     // Runs after this response (incl. the Paysera step and payment-status hints below).
     scheduleImmediateAdminOrderNotification(created.id, correlationId)
 
@@ -473,6 +479,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     // The signed-in account was merged into another one while this order was being placed.
     if (isAccountOwnerMissing(error)) return NextResponse.json({ error: 'account_changed' }, { status: 409 })
     if (error instanceof OrderDeliveryError) return NextResponse.json({ error: error.message }, { status: 400 })
+    if (error instanceof CheckoutKeyReusedError) return NextResponse.json({ error: 'idempotency_key_reused' }, { status: 409 })
     if (error instanceof ExistingCheckoutOrderError) {
       const existing = error.order
       if (existing.stockReservationStatus === 'released' || (existing.stockReservationStatus === 'reserved'

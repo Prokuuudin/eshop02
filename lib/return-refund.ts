@@ -113,15 +113,18 @@ function keptValueCents(order: RefundOrder, kept: readonly number[]): number {
   const shareOf = (item: RefundOrderItem, index: number) =>
     item.quantity > 0 ? Math.round(toCents(item.promotionDiscount ?? 0) * kept[index] / item.quantity) : 0
   let discount: number
-  if (isGiftOrder(order)) {
-    const recalculated = recalculatedLines(items)
+  const recalculated = isGiftOrder(order) ? recalculatedLines(items) : new Set<number>()
+  // While nothing of those lines comes back and every gift is still earned, their discount is the one the customer paid with.
+  const unchanged = [...recalculated].every((index) => kept[index] === items[index].quantity
+    && (items[index].promotionRules ?? []).every((rule) => gross >= toCents(rule.minOrderAmount)))
+  if (hasDiscountSplit(order) && unchanged) {
+    discount = items.reduce((sum, item, index) => sum + shareOf(item, index), 0)
+  } else if (isGiftOrder(order)) {
     discount = allocatePromotions(items.flatMap((item, index) => recalculated.has(index) ? [{
       index, key: buyXGetYGroupKey(item.id, buildVariantKey(item.selectedVariants)), quantity: kept[index], price: item.price,
       // Only a gift is lost below its minimum order amount; other discounts stay with the goods, with or without a gift in the order.
       rules: [...item.promotionRules ?? [], ...(item.promotionTerms ?? []).map((term) => ({ ...term, minOrderAmount: 0 }))],
     }] : []), gross).discountCents + items.reduce((sum, item, index) => sum + (recalculated.has(index) ? 0 : shareOf(item, index)), 0)
-  } else if (hasDiscountSplit(order)) {
-    discount = items.reduce((sum, item, index) => sum + shareOf(item, index), 0)
   } else {
     // Only an estimate: spread over all goods, because the lines that took part are not known.
     const full = items.reduce((sum, item) => sum + toCents(item.price) * item.quantity, 0)

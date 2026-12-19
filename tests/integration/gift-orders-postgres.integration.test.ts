@@ -366,6 +366,28 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
       await prisma.product.deleteMany({ where: { id: { in: Object.values(D) } } })
     })
 
+    it('refunds a line in full when its own discount was rounded to nothing', async () => {
+      const [dear, cheap] = [`disc-${tag}-dear`, `disc-${tag}-cheap`]
+      for (const [id, price] of [[dear, 100], [cheap, 0.4]] as const) {
+        await prisma.product.create({ data: {
+          id, title: `Synthetic ${id}`, brand: id, price, category: 'hair', isActive: true, stock: 100, image: '/placeholder.png',
+          images: [], badges: [], relatedProductIds: [], oftenBoughtTogether: [], certificates: [], compatibleEquipment: [], technicalSpecs: {},
+        } })
+      }
+      try {
+        await setSetting('promo-campaigns', [
+          campaign({ id: 'quarter', type: 'discount', discountPercent: 25, targetBrands: [dear] }),
+          campaign({ id: 'one', type: 'discount', discountPercent: 1, targetBrands: [cheap] }),
+        ])
+        const order = await place([{ id: dear, quantity: 1 }, { id: cheap, quantity: 1 }])
+        expect(money(order)).toEqual([100.4, 25, 75.4])
+        expect(shares(order)).toEqual([25, 0])
+        expect(await returnUnits(order, [cheap, dear])).toEqual([0.4, 75])
+      } finally {
+        await prisma.product.deleteMany({ where: { id: { in: [dear, cheap] } } })
+      }
+    })
+
     it('adds up campaigns on different brands, compares a promo code with all of them and refunds every line by its own discount', async () => {
       await setSetting('promo-campaigns', [
         campaign({ id: 'one', type: 'discount', discountPercent: 25, targetBrands: [`Disc ${tag}`] }),

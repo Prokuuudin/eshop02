@@ -1,3 +1,4 @@
+import { isPriceableCart } from '@/lib/cart-limits'
 import { CheckoutMaintenanceError } from '@/lib/grins-import-maintenance'
 import { isAccountOwnerMissing } from '@/lib/account-owner-lock'
 import { validateOrderDelivery, OrderDeliveryError } from '@/lib/validate-order-delivery'
@@ -116,7 +117,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       customerComment?: string
     }
 
-    if (!Array.isArray(items) || items.length === 0) {
+    if (!Array.isArray(items) || items.length === 0 || !isPriceableCart(items)) {
       return errorResponse('Invalid items', 400)
     }
     if (!address) {

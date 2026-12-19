@@ -90,6 +90,17 @@ describe('/api/v1/orders', () => {
     expect(pricingMock).toHaveBeenCalledWith(expect.objectContaining({ country }), expect.anything())
   })
 
+  it('refuses an order above the pricing limit before any work', async () => {
+    const response = await POST(request('POST', {
+      items: Array.from({ length: 501 }, (_, i) => ({ productId: `p${i}`, quantity: 1 })),
+      deliveryMethod: 'pickup', pickupStoreId: 'riga-office', address: { country: 'LV' },
+    }))
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'Invalid items' })
+    expect(productFindMock).not.toHaveBeenCalled()
+    expect(persistMock).not.toHaveBeenCalled()
+  })
+
   it('requires company scope before listing orders', async () => {
     authenticateMock.mockResolvedValue({ authenticated: true, user: { id: 'u1', apiAccess: true } })
     expect((await GET(request('GET'))).status).toBe(400)

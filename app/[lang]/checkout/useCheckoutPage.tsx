@@ -47,7 +47,7 @@ function useCheckoutPageState() {
     const shippingSettings = useShippingSettings();
     const { showToast } = useToast();
     const searchParams = useSearchParams();
-    const { items, removeItem, updateQuantity, replaceWithItems } = useCart();
+    const { items, removeItem, updateQuantity } = useCart();
     const { addOrder } = useOrders();
     const { bonusProgram } = useAdminStore();
     const currentUser = getCurrentUser();
@@ -285,6 +285,11 @@ function useCheckoutPageState() {
     /** `expectedTotal` is the amount the customer agreed to; the server refuses any other one. */
     const placeOrder = async (expectedTotal: number | undefined): Promise<void> => {
         setChangedTotal(null);
+        if (campaignOffer.evaluationStatus !== 'ready') {
+            showToast(t('checkout.errors.campaignEvaluation'), 'error');
+            if (campaignOffer.evaluationStatus === 'failed') setOfferRevision((revision) => revision + 1);
+            return;
+        }
         if (!shippingSettings.shippingReady || !isDeliveryAvailable(deliveryMethod, formData.country ?? 'LV', shippingSettings, { city: formData.city })) {
             showToast(t('checkout.deliveryUnavailable', 'Delivery is unavailable. Select another method.'), 'error');
             return;
@@ -446,9 +451,7 @@ function useCheckoutPageState() {
             );
         }
 
-        const selectedSet = new Set(checkoutItems.map((item) => item.lineKey));
-        const remainingItems = items.filter((item) => !selectedSet.has(item.lineKey));
-        replaceWithItems(remainingItems);
+        checkoutItems.forEach((item) => removeItem(item.lineKey));
         setSubmitted(true);
 
         // Redirect to Paysera's hosted payment page when paying online;
@@ -514,7 +517,6 @@ function useCheckoutPageState() {
         items,
         removeItem,
         updateQuantity,
-        replaceWithItems,
         addOrder,
         bonusProgram,
         currentUser,

@@ -12,24 +12,26 @@ export function useCartCampaignOffer(
     items: Array<{ id: string; quantity: number; selectedVariants?: SelectedVariant[] }>,
     enabled = true,
     revision = 0
-): CampaignOffer {
+): CampaignOffer & { evaluationStatus: 'pending' | 'ready' | 'failed' } {
     const signature = JSON.stringify(
         items.map(({ id, quantity, selectedVariants }) => ({ id, quantity, variantKey: buildVariantKey(selectedVariants) }))
     );
-    const [result, setResult] = useState<{ signature: string; offer: CampaignOffer } | null>(null);
+    const [result, setResult] = useState<{ signature: string; revision: number; offer: CampaignOffer | null } | null>(null);
 
     useEffect(() => {
-        if (!enabled) return;
+        if (!enabled || items.length === 0) return;
         const controller = new AbortController();
         void evaluateCampaignOffer(JSON.parse(signature), controller.signal)
             .then((offer) => {
-                if (!controller.signal.aborted) setResult({ signature, offer: offer ?? EMPTY_OFFER });
+                if (!controller.signal.aborted) setResult({ signature, revision, offer });
             })
             .catch(() => {
-                if (!controller.signal.aborted) setResult({ signature, offer: EMPTY_OFFER });
+                if (!controller.signal.aborted) setResult({ signature, revision, offer: null });
             });
         return () => controller.abort();
-    }, [signature, enabled, revision]);
+    }, [signature, enabled, revision, items.length]);
 
-    return enabled && result?.signature === signature ? result.offer : EMPTY_OFFER;
+    if (!enabled || items.length === 0) return { ...EMPTY_OFFER, evaluationStatus: 'ready' };
+    if (result?.signature !== signature || result.revision !== revision) return { ...EMPTY_OFFER, evaluationStatus: 'pending' };
+    return result.offer ? { ...result.offer, evaluationStatus: 'ready' } : { ...EMPTY_OFFER, evaluationStatus: 'failed' };
 }

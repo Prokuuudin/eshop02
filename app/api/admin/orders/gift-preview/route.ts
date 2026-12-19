@@ -1,3 +1,4 @@
+import { PricingComplexityError } from '@/lib/cart-limits'
 import { NextRequest, NextResponse } from 'next/server'
 import { adminOrderGiftPreviewSchema } from '@/lib/api-schemas'
 import { logApiError } from '@/lib/observability'
@@ -17,6 +18,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
     return NextResponse.json(await evaluateStaffOrderGifts(parsed.data.items))
   } catch (error) {
+    if (error instanceof PricingComplexityError) return NextResponse.json({ error: error.message }, { status: 422 })
     logApiError('[admin/orders/gift-preview POST]', error)
     return NextResponse.json({ error: 'server_error' }, { status: 500 })
   }

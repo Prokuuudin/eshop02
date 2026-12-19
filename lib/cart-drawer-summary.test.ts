@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { CartItem } from './cart-store'
+import { buildCartLineKey, type CartItem } from './cart-store'
 import { getCartDrawerSummary } from './cart-drawer-summary'
 
 const item = (lineKey: string, price: number, quantity = 1): CartItem => ({
@@ -38,9 +38,10 @@ describe('getCartDrawerSummary', () => {
   })
 
   it('builds an encoded checkout URL for variant line keys', () => {
-    const summary = getCartDrawerSummary([item('product::size=L,color=red', 10)], [])
-
-    expect(summary.checkoutHref).toBe('/checkout?items=product%3A%3Asize%3DL%2Ccolor%3Dred')
+    const key = buildCartLineKey('product', [{ groupName: 'size', value: 'L' }, { groupName: 'color', value: 'red' }])
+    const summary = getCartDrawerSummary([item(key, 10), item('other', 20)], [])
+    const selected = new URL(summary.checkoutHref, 'https://shop.test').searchParams.get('items')?.split(',')
+    expect(selected).toEqual([key, 'other'])
   })
 
   it('uses the plain checkout route when nothing is selected', () => {

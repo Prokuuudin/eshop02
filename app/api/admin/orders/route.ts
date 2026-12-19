@@ -1,3 +1,4 @@
+import { PricingComplexityError } from '@/lib/cart-limits'
 import { CheckoutMaintenanceError } from '@/lib/grins-import-maintenance'
 import { isAccountOwnerMissing } from '@/lib/account-owner-lock'
 import { validateOrderDelivery, OrderDeliveryError } from '@/lib/validate-order-delivery'
@@ -255,6 +256,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     return NextResponse.json({ order: created, ...(metaWarning ? { warning: metaWarning } : {}) }, { status: 201 })
   } catch (error) {
+    if (error instanceof PricingComplexityError) return NextResponse.json({ error: error.message }, { status: 422 })
     if (error instanceof CheckoutMaintenanceError) return NextResponse.json({ error: 'checkout_maintenance' }, { status: 503 })
     if (error instanceof OrderDeliveryError) return NextResponse.json({ error: error.message }, { status: 400 })
     if (error instanceof InsufficientStockError) {

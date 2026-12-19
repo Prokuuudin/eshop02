@@ -374,7 +374,7 @@ export default function CheckoutPage(): React.ReactElement {
                             disabled={
                                 !shippingSettings.shippingReady || !isDeliveryAvailable(deliveryMethod, formData.country ?? 'LV', shippingSettings, { city: formData.city }) ||
                                 !wholesaleGuard.isMinimumReached ||
-                                isSubmitting ||
+                                isSubmitting || checkoutState.campaignOffer.evaluationStatus === 'pending' ||
                                 (turnstileEnabled && !turnstileToken)
                             }
                         >

@@ -16,6 +16,8 @@ import { VariantLabel } from '@/components/VariantLabel';
 import { giftLine } from '@/lib/gift-offer-text';
 import type { useCheckoutPage } from './useCheckoutPage';
 import type React from 'react';
+import { cartLimitTranslationParams } from '@/lib/cart-store';
+import { isBoundedCart } from '@/lib/cart-limits';
 
 type CheckoutState = Exclude<ReturnType<typeof useCheckoutPage>, React.ReactElement>;
 
@@ -46,6 +48,11 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                             </Button>
                         </div>
 
+                        {!isBoundedCart(checkoutItems) ? (
+                            <p role="alert" className="text-sm text-destructive">{t('cart.limitExceeded', undefined, cartLimitTranslationParams)}</p>
+                        ) : currentUser && campaignOffer.evaluationStatus === 'failed' && (
+                            <p role="alert" className="text-sm text-destructive">{t('checkout.errors.campaignEvaluation')}</p>
+                        )}
                         <div className="checkout__summary-totals mb-4 hidden rounded-lg bg-muted/50 p-3 text-sm text-gray-700 dark:text-gray-300">
                             <div className="grid grid-cols-3 items-start gap-x-4 gap-y-1.5">
                                 <div className="order-1 flex items-baseline gap-x-1 whitespace-nowrap">

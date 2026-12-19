@@ -46,6 +46,16 @@ describe('POST /api/promo/validate', () => {
     expect(resolveLineItemsMock).not.toHaveBeenCalled()
   })
 
+  it('refuses a cart above the pricing limit before any work', async () => {
+    const response = await POST(new Request('http://localhost/api/promo/validate', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: 'LINE20', items: [{ id: 'p1', quantity: 10_001 }] }),
+    }) as never)
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ valid: false, error: 'invalid_items' })
+    expect(resolveLineItemsMock).not.toHaveBeenCalled()
+  })
+
   it('rejects guests before resolving any catalog price, even with a valid code', async () => {
     getServerUserMock.mockResolvedValue(null)
     const response = await POST(new Request('http://localhost/api/promo/validate', {

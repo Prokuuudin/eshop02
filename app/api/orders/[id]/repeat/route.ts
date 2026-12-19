@@ -3,7 +3,7 @@ import { canAccessOrder, getServerOrderById } from '@/lib/orders-data-store'
 import { prisma } from '@/lib/prisma'
 import { getServerUser } from '@/lib/server-auth'
 import { toNum } from '@/lib/decimal'
-import { buildLineKey, type CartItem, type SelectedVariant } from '@/lib/cart-store'
+import { buildCartLineKey, type CartItem, type SelectedVariant } from '@/lib/cart-store'
 import { resolveVariantsForSale, variantUnitPrice } from '@/lib/product-variants'
 import { calculatePrice } from '@/lib/customer-segmentation'
 import { logApiError } from '@/lib/observability'
@@ -90,7 +90,7 @@ export async function POST(_request: NextRequest, context: Context): Promise<Nex
 
       items.push({
         id: product.id,
-        lineKey: buildLineKey(product.id, selectedVariants),
+        lineKey: buildCartLineKey(product.id, selectedVariants),
         selectedVariants: selectedVariants.length > 0 ? selectedVariants : undefined,
         variantLabel: snapshot.variantLabel,
         titleKey: product.titleKey ?? undefined,

@@ -6,7 +6,7 @@ import type { Language } from '@/data/translations'
 import { ToastProvider, useToast } from '@/lib/toast-context'
 import { useTranslation } from '@/lib/use-translation'
 import { useWishlist } from '@/lib/wishlist-store'
-import { useCart } from '@/lib/cart-store'
+import { cartLimitTranslationParams, useCart } from '@/lib/cart-store'
 import { seedTestAccounts } from '@/lib/auth'
 import { useAuthStore } from '@/lib/auth-store'
 import { useAdminStore } from '@/lib/admin-store'
@@ -91,6 +91,14 @@ function CartUserSync(): null {
   const { showToast } = useToast()
   const { t } = useTranslation()
   const notifyRemovedRef = useRef(() => {})
+  const limitWarning = useCart((s) => s.limitWarning)
+  const shownLimitWarning = useRef(0)
+
+  useEffect(() => {
+    if (limitWarning === shownLimitWarning.current) return
+    shownLimitWarning.current = limitWarning
+    showToast(t('cart.limitExceeded', undefined, cartLimitTranslationParams), 'error')
+  }, [limitWarning, showToast, t])
 
   useEffect(() => {
     notifyRemovedRef.current = () => showToast(t('cart.notForSaleRemoved'), 'info')

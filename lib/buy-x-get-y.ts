@@ -71,6 +71,61 @@ function freeUnits(pool: PricedLine[], groups: number, settings: BuyXGetYSetting
 const sumCents = (lines: readonly BuyXGetYLineDiscount[]): number => lines.reduce((sum, line) => sum + line.discountCents, 0)
 
 /**
+ * Groups of every pool when there are more of them than the campaign allows: the most valuable
+ * ones, at equal value those of the first pool.
+ */
+export function limitGroups(
+  pools: ReadonlyArray<{ groups: number; lines: ReadonlyArray<{ quantity: number; unitCents: number }> }>,
+  settings: BuyXGetYSettings,
+): number[] {
+  const limit = settings.maxApplications ?? Number.POSITIVE_INFINITY
+  if (pools.length === 1) return [Math.min(pools[0].groups, limit)]
+  // Groups of one pool never get more valuable, so a pool always gives its first ones.
+  const offers = pools.flatMap(({ groups, lines }, pool) => {
+    if (groups === 0) return []
+    // Only groups crossing a price/line boundary need individual calculation. A run of whole
+    // groups within one line has one value, regardless of the quantity or application limit.
+    const offers: Array<{ pool: number; value: number; count: number }> = []
+    const size = settings.buyQuantity + settings.getQuantity
+    let remaining = Math.min(groups, limit) * size
+    let inGroup = 0
+    let value = 0
+    for (const line of lines) {
+      let units = Math.min(line.quantity, remaining)
+      remaining -= units
+      while (units > 0) {
+        if (inGroup === 0 && units >= size) {
+          const count = Math.floor(units / size)
+          offers.push({ pool, value: settings.getQuantity * line.unitCents, count })
+          units -= count * size
+          continue
+        }
+        const taken = Math.min(units, size - inGroup)
+        value += (Math.max(0, inGroup + taken - settings.buyQuantity) - Math.max(0, inGroup - settings.buyQuantity)) * line.unitCents
+        inGroup += taken
+        units -= taken
+        if (inGroup === size) {
+          offers.push({ pool, value, count: 1 })
+          inGroup = 0
+          value = 0
+        }
+      }
+      if (remaining === 0) break
+    }
+    return offers
+  }).sort((a, b) => b.value - a.value || a.pool - b.pool)
+  const result = pools.map(() => 0)
+  let left = limit
+  for (const { pool, count } of offers) {
+    const taken = Math.min(left, count)
+    result[pool] += taken
+    left -= taken
+    if (left === 0) break
+  }
+  return result
+}
+
+/**
  * Units are sorted by price, most expensive first, and cut into groups of X+Y; the Y
  * cheapest units of every complete group are free. An incomplete group gives nothing.
  * Prices 10/9/8/7/6/5 with 2+1 make 8 and 5 free. Equal prices are ordered by product, so
@@ -94,19 +149,8 @@ export function calculateBuyXGetY(settings: BuyXGetYSettings, lines: readonly Bu
     lines: pool, groups: Math.floor(pool.reduce((sum, line) => sum + line.quantity, 0) / size),
   }))
 
-  const limit = settings.maxApplications ?? Number.POSITIVE_INFINITY
-  if (pools.reduce((sum, pool) => sum + pool.groups, 0) > limit) {
-    // Groups of one pool never get more valuable, so taking the best next group is optimal.
-    const nextValue = (pool: Pool, taken: number): number => taken >= pool.groups ? 0
-      : sumCents(freeUnits(pool.lines, taken + 1, settings)) - sumCents(freeUnits(pool.lines, taken, settings))
-    const taken = pools.map(() => 0)
-    const values = pools.map((pool) => nextValue(pool, 0))
-    for (let used = 0; used < limit; used += 1) {
-      const best = values.reduce((top, value, i) => (value > values[top] ? i : top), 0)
-      taken[best] += 1
-      values[best] = nextValue(pools[best], taken[best])
-    }
-    pools.forEach((pool, i) => { pool.groups = taken[i] })
+  if (pools.reduce((sum, pool) => sum + pool.groups, 0) > (settings.maxApplications ?? Number.POSITIVE_INFINITY)) {
+    limitGroups(pools, settings).forEach((groups, i) => { pools[i].groups = groups })
   }
 
   const discounted = pools.flatMap((pool) => freeUnits(pool.lines, pool.groups, settings)).sort((a, b) => a.index - b.index)
@@ -156,6 +200,8 @@ export type BuyXGetYRule = {
   getQuantity: number
   maxApplications: number | null
   minOrderAmount: number
+  /** Decides between campaigns that bring the same, see lib/promotion-allocation.ts. */
+  createdAt?: string
 }
 
 export type BuyXGetYTargets = {

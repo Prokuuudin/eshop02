@@ -92,6 +92,17 @@ describe('/api/v1/orders', () => {
     expect(pricingMock).toHaveBeenCalledWith(expect.objectContaining({ country }), expect.anything())
   })
 
+  it('refuses an order above the pricing limit before any work', async () => {
+    const response = await POST(request('POST', {
+      items: Array.from({ length: 501 }, (_, i) => ({ productId: `p${i}`, quantity: 1 })),
+      deliveryMethod: 'pickup', pickupStoreId: 'riga-office', address: { country: 'LV' },
+    }))
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'Invalid items' })
+    expect(productFindMock).not.toHaveBeenCalled()
+    expect(persistMock).not.toHaveBeenCalled()
+  })
+
   it('requires company scope before listing orders', async () => {
     authenticateMock.mockResolvedValue({ authenticated: true, user: { id: 'u1', apiAccess: true } })
     expect((await GET(request('GET'))).status).toBe(400)
@@ -220,6 +231,24 @@ describe('/api/v1/orders', () => {
     expect(response.status).toBe(409)
     expect(await response.json()).toEqual({ error: 'Products not available for sale: p1' })
   })
+  it('returns a controlled error when a campaign quote is too complex', async () => {
+    const { PricingComplexityError } = await import('@/lib/cart-limits')
+    productFindMock.mockResolvedValue([])
+    pricingMock.mockRejectedValueOnce(new PricingComplexityError())
+    const response = await POST(request('POST', { items: [{ productId: 'p1', quantity: 1 }], deliveryMethod: 'courier_riga', address: { country: 'LV', address: 'Street 1', city: 'Riga', postalCode: 'LV-1001' } }))
+    expect(response.status).toBe(422)
+    expect(await response.json()).toEqual({ error: 'pricing_too_complex' })
+  })
+
+  it('rejects repeated configurations and an excessive aggregate quantity', async () => {
+    for (const items of [[{ productId: 'p1', quantity: 1 }, { productId: 'p1', quantity: 1 }],
+      Array.from({ length: 11 }, (_, i) => ({ productId: `p${i}`, quantity: i === 10 ? 1 : 1000 }))]) {
+      const response = await POST(request('POST', { items, deliveryMethod: 'courier_riga', address: { country: 'LV' } }))
+      expect(response.status).toBe(400)
+    }
+    expect(pricingMock).not.toHaveBeenCalled()
+  })
+
   it('returns 503 when shared order creation is closed for price import', async () => {
     persistMock.mockRejectedValueOnce(new CheckoutMaintenanceError())
     const response = await POST(request('POST', {

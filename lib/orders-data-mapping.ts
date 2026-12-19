@@ -55,6 +55,18 @@ export function withDiscountShare(item: ServerOrderItem, share: number | undefin
 /** Campaign discounts and conditions of a priced order; indexes match its lines. */
 export type CampaignSplit = Pick<CampaignResult, 'lineDiscounts' | 'giftRules' | 'lineTerms'> & { discountShares?: number[] }
 
+/** Whether campaigns of different kinds share the discount; the same for every line, so it is found once per order. */
+const mixedSplits = new WeakMap<CampaignSplit, boolean>()
+function isMixedSplit(pricing: CampaignSplit): boolean {
+  const known = mixedSplits.get(pricing)
+  if (known !== undefined) return known
+  const gifts = new Set<string>()
+  for (const { rules } of pricing.giftRules ?? []) for (const { campaignId } of rules) gifts.add(campaignId)
+  const mixed = !!pricing.lineTerms && !!pricing.lineDiscounts?.some((line) => !gifts.has(line.campaignId))
+  mixedSplits.set(pricing, mixed)
+  return mixed
+}
+
 /** Adds the discount of the line at `index` of a priced order, whoever placed it: customer, staff or API. */
 export function withCampaignSplit(item: ServerOrderItem, index: number, pricing: CampaignSplit): ServerOrderItem {
   const rules = pricing.giftRules?.find((line) => line.index === index)?.rules
@@ -69,8 +81,7 @@ export function withCampaignSplit(item: ServerOrderItem, index: number, pricing:
 
   result.promotionDiscount = discounts.reduce((sum, line) => sum + toCents(line.discount), 0) / 100
   // One kind of campaign keeps the fields it always had; a single campaign id would be wrong for a mix.
-  const gifts = new Set(pricing.giftRules?.flatMap((line) => line.rules.map((rule) => rule.campaignId)))
-  const mixed = !!pricing.lineTerms && pricing.lineDiscounts!.some((line) => !gifts.has(line.campaignId))
+  const mixed = isMixedSplit(pricing)
   if (!mixed) {
     result.promotionDiscountedUnits = discounts.reduce((sum, line) => sum + line.discountedUnits, 0)
     result.promotionId = discounts[0].campaignId

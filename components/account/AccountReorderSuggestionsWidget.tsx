@@ -56,7 +56,7 @@ export const AccountReorderSuggestionsWidget: React.FC<AccountReorderSuggestions
     };
 
     const handleReorder = (productId: string, item: (typeof suggestions)[number]['item']) => {
-        addItem(toAddableProduct(item), item.quantity, item.selectedVariants);
+        if (!addItem(toAddableProduct(item), item.quantity, item.selectedVariants)) return;
         setAdded((prev) => new Set(prev).add(productId));
     };
 

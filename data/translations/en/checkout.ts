@@ -39,6 +39,7 @@ const enCheckout: Record<string, string> = {
   'cart.imageAlt': 'Product image',
   'checkout.emptyCartTooltip': 'Add items to your cart',
   'cart.notForSaleRemoved': 'Some items are no longer available for sale and were removed from the cart.',
+  'cart.limitExceeded': 'Cart limits: {lines} product lines, {perLine} units per line, {total} units in total. Reduce quantities or remove extra items.',
   'cart.empty': 'Your cart is empty',
   'cart.subtotal': 'Subtotal',
   'cart.total': 'Total',

@@ -3,6 +3,13 @@ import { persist } from 'zustand/middleware'
 import type { Product, SelectedVariant } from '@/data/products'
 import { isVariantParent, resolveVariantsForSale, sumPriceAdjustment, variantUnitPrice } from '@/lib/product-variants'
 import { getCurrentUser } from '@/lib/auth'
+import { isBoundedCart, MAX_CART_QUANTITY, MAX_LINE_QUANTITY, MAX_PRICED_LINES } from '@/lib/cart-limits'
+
+export const cartLimitTranslationParams = {
+  lines: MAX_PRICED_LINES,
+  perLine: MAX_LINE_QUANTITY,
+  total: MAX_CART_QUANTITY,
+}
 
 export type { SelectedVariant }
 
@@ -70,10 +77,11 @@ export type PersistedCartState = {
 
 type CartStore = PersistedCartState & {
   items: CartItem[]
-  addItem: (product: AddableProduct, quantity: number, selectedVariants?: SelectedVariant[]) => void
+  limitWarning: number
+  addItem: (product: AddableProduct, quantity: number, selectedVariants?: SelectedVariant[]) => boolean
   removeItem: (lineKey: string) => void
   updateQuantity: (lineKey: string, quantity: number) => void
-  replaceWithItems: (items: CartItem[]) => void
+  replaceWithItems: (items: CartItem[]) => boolean
   clearCart: () => void
   total: () => number
   /**
@@ -263,31 +271,43 @@ export const useCart = create<CartStore>()(
       linesByUser: {},
       details: {},
       items: [],
-      syncCartUser: (userId: string | null) => {
+      limitWarning: 0,
+      syncCartUser: async (userId: string | null) => {
         if (get().ownerId !== userId) {
           // Корзина прежнего пользователя остаётся в linesByUser; его названия и цены — нет.
           set({ ownerId: userId, details: {}, items: [] })
         }
-        return userId ? restoreCartForUser(userId) : Promise.resolve(0)
+        if (!userId) return 0
+        const removed = await restoreCartForUser(userId)
+        const state = get()
+        // Keep old, oversized carts intact so the customer can reduce quantities or remove lines.
+        if (state.ownerId === userId && !isBoundedCart(state.linesByUser[userId] ?? [])) {
+          set({ limitWarning: state.limitWarning + 1 })
+        }
+        return removed
       },
       addItem: (product: AddableProduct, quantity: number, selectedVariants?: SelectedVariant[]) => {
         // Корзина только для авторизованных: UI-гейты это уже обеспечивают,
         // здесь — последний рубеж для любых обходных путей (консоль, старый код).
         const user = typeof window === 'undefined' ? null : getCurrentUser()
-        if (!user) return
+        if (!user) return false
         // Not for sale (no valid B2B price) or no price at all — nothing sensible to add.
         // Checkout rejects such lines server-side anyway; this keeps the cart honest.
-        if (product.priceUnavailable || !Number.isFinite(product.price)) return
+        if (product.priceUnavailable || !Number.isFinite(product.price)) return false
         if (get().ownerId !== user.id) void get().syncCartUser(user.id)
         const lineDetails = buildLineDetails(product, selectedVariants)
-        set((state) => {
-          const lines = state.linesByUser[user.id] ?? []
-          const existing = lines.find((line) => line.lineKey === lineDetails.lineKey)
-          const nextLines = existing
-            ? lines.map((line) => (line === existing ? { ...line, quantity: line.quantity + quantity } : line))
-            : [...lines, toCartLine({ ...lineDetails, quantity })]
-          return withOwnerLines(state, nextLines, { ...state.details, [lineDetails.lineKey]: lineDetails })
-        })
+        const state = get()
+        const lines = state.linesByUser[user.id] ?? []
+        const existing = lines.find((line) => line.lineKey === lineDetails.lineKey)
+        const nextLines = existing
+          ? lines.map((line) => (line === existing ? { ...line, quantity: line.quantity + quantity } : line))
+          : [...lines, toCartLine({ ...lineDetails, quantity })]
+        if (!Number.isSafeInteger(quantity) || quantity <= 0 || !isBoundedCart(nextLines)) {
+          set({ limitWarning: state.limitWarning + 1 })
+          return false
+        }
+        set(withOwnerLines(state, nextLines, { ...state.details, [lineDetails.lineKey]: lineDetails }))
+        return true
       },
       removeItem: (lineKey: string) => {
         set((state) => {
@@ -303,22 +323,31 @@ export const useCart = create<CartStore>()(
         } else {
           set((state) => {
             const lines = state.ownerId ? state.linesByUser[state.ownerId] ?? [] : []
-            return withOwnerLines(
-              state,
-              lines.map((line) => (line.lineKey === lineKey ? { ...line, quantity } : line)),
-              state.details
-            )
+            const existing = lines.find((line) => line.lineKey === lineKey)
+            if (!existing) return state
+            const nextLines = lines.map((line) => (line.lineKey === lineKey ? { ...line, quantity } : line))
+            // A decrease can repair a legacy cart one step at a time, even while it is still oversized.
+            if (!Number.isSafeInteger(quantity) || (quantity > existing.quantity && !isBoundedCart(nextLines))) {
+              return { limitWarning: state.limitWarning + 1 }
+            }
+            return withOwnerLines(state, nextLines, state.details)
           })
         }
       },
       replaceWithItems: (items: CartItem[]) => {
         const user = typeof window === 'undefined' ? null : getCurrentUser()
         if (user && get().ownerId !== user.id) void get().syncCartUser(user.id)
+        if (!get().ownerId) return false
+        if (!isBoundedCart(items)) {
+          set((state) => ({ limitWarning: state.limitWarning + 1 }))
+          return false
+        }
         set((state) => withOwnerLines(
           state,
           items.map(toCartLine),
           Object.fromEntries(items.map((item) => [item.lineKey, toLineDetails(item)]))
         ))
+        return true
       },
       clearCart: () => {
         set((state) => ({ ...withOwnerLines(state, [], {}), details: {}, items: [] }))

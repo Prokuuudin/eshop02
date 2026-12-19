@@ -39,6 +39,7 @@ const ruCheckout: Record<string, string> = {
   'cart.imageAlt': 'Изображение товара',
   'checkout.emptyCartTooltip': 'Добавьте товары в корзину',
   'cart.notForSaleRemoved': 'Некоторые товары больше не продаются и удалены из корзины.',
+  'cart.limitExceeded': 'Лимиты корзины: {lines} товарных строк, {perLine} шт. в строке, {total} шт. всего. Уменьшите количество или удалите лишние позиции.',
   'cart.empty': 'Ваша корзина пуста',
   'cart.subtotal': 'Сумма',
   'cart.total': 'Итого',

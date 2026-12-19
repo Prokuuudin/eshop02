@@ -74,7 +74,7 @@ beforeEach(() => {
   vi.unstubAllGlobals()
   serveCatalog([])
   vi.mocked(getCurrentUser).mockReturnValue(null)
-  useCart.setState({ ownerId: null, linesByUser: {}, details: {}, items: [] })
+  useCart.setState({ ownerId: null, linesByUser: {}, details: {}, items: [], limitWarning: 0 })
   useCartSelection.setState({ deselectedLineKeys: [] })
 })
 
@@ -101,6 +101,95 @@ describe('buildLineKey', () => {
       { groupName: 'Izmērs', value: 'M' },
     ])
     expect(key).toBe('p1::Krāsu numurs=A-11,Izmērs=M')
+  })
+})
+
+describe('cart quantity and line limits', () => {
+  const add = (id: string, quantity: number) => useCart.getState().addItem(product(id, 10) as never, quantity)
+  const cartItems = () => useCart.getState().items
+  const cartUnits = () => cartItems().reduce((sum, item) => sum + item.quantity, 0)
+
+  it('accepts 50 lines and rejects the 51st, including a different variant of an existing product', async () => {
+    await loginAs('u1')
+    for (let i = 0; i < 50; i += 1) expect(add(`p${i}`, 1)).toBe(true)
+    const before = cartItems()
+    expect(add('extra', 1)).toBe(false)
+    expect(useCart.getState().addItem(product('p0', 10) as never, 1, [{ groupName: 'Size', value: 'M' }])).toBe(false)
+    expect(cartItems()).toBe(before)
+    expect(cartItems()).toHaveLength(50)
+    expect(useCart.getState().limitWarning).toBe(2)
+    expect(add('p0', 1)).toBe(true)
+    expect(cartItems()[0].quantity).toBe(2)
+  })
+
+  it('accepts 1000 units and rejects 1001 on add, merge and quantity update', async () => {
+    await loginAs('u1')
+    expect(add('p0', 1001)).toBe(false)
+    expect(cartItems()).toEqual([])
+    expect(add('p0', 999)).toBe(true)
+    expect(add('p0', 1)).toBe(true)
+    expect(add('p0', 1)).toBe(false)
+    useCart.getState().updateQuantity('p0', 1001)
+    expect(cartItems()[0].quantity).toBe(1000)
+    expect(useCart.getState().limitWarning).toBe(3)
+    useCart.getState().updateQuantity('p0', 999)
+    useCart.getState().updateQuantity('p0', 1000)
+    expect(cartItems()[0].quantity).toBe(1000)
+  })
+
+  it('accepts 10000 total and rejects 10001 via all quantity-increasing paths', async () => {
+    await loginAs('u1')
+    for (let i = 0; i < 10; i += 1) expect(add(`p${i}`, 999)).toBe(true)
+    expect(add('extra', 9)).toBe(true)
+    useCart.getState().updateQuantity('extra', 10)
+    expect(cartUnits()).toBe(10000)
+    expect(add('new', 1)).toBe(false)
+    expect(add('extra', 1)).toBe(false)
+    useCart.getState().updateQuantity('extra', 11)
+    expect(cartUnits()).toBe(10000)
+    expect(useCart.getState().limitWarning).toBe(3)
+  })
+
+  it('rejects an oversized replacement atomically and keeps existing lines', async () => {
+    await loginAs('u1')
+    expect(add('existing', 2)).toBe(true)
+    const before = cartItems()
+    const replacement = (count: number, quantity: number) => Array.from({ length: count }, (_, i) => ({
+      id: `p${i}`, lineKey: `p${i}`, title: `Product ${i}`, brand: 'Brand', price: 10, quantity,
+    }))
+    for (const invalid of [replacement(51, 1), replacement(1, 1001), [...replacement(10, 1000), { ...replacement(1, 1)[0], id: 'extra', lineKey: 'extra' }]]) {
+      expect(useCart.getState().replaceWithItems(invalid)).toBe(false)
+      expect(cartItems()).toBe(before)
+    }
+    expect(useCart.getState().replaceWithItems(replacement(50, 200))).toBe(true)
+    expect(cartItems()).toHaveLength(50)
+    expect(cartUnits()).toBe(10000)
+  })
+
+  it('preserves an oversized saved cart, warns and permits incremental repairs', async () => {
+    const lines = Array.from({ length: 51 }, (_, i) => ({ id: `p${i}`, lineKey: `p${i}`, quantity: i === 0 ? 1002 : 200 }))
+    const persisted = { ownerId: 'u1', linesByUser: { u1: lines }, details: {} }
+    vi.mocked(getCurrentUser).mockReturnValue({ id: 'u1' } as never)
+    useCart.setState(mergePersistedCart(persisted, useCart.getState()))
+    serveCatalog(lines.map(({ id }) => product(id, 10)))
+    expect(await loginAs('u1')).toBe(0)
+    expect(useCart.getState().linesByUser.u1).toEqual(lines)
+    expect(cartItems()).toHaveLength(51)
+    expect(cartUnits()).toBe(11002)
+    expect(useCart.getState().limitWarning).toBe(1)
+    expect(add('p0', 1)).toBe(false)
+    useCart.getState().updateQuantity('p0', 1001)
+    expect(cartItems()[0].quantity).toBe(1001)
+    useCart.getState().updateQuantity('p0', 1000)
+    expect(cartItems()[0].quantity).toBe(1000)
+    useCart.getState().removeItem('p50')
+    expect(cartItems()).toHaveLength(50)
+    useCart.getState().updateQuantity('p0', 200)
+    expect(cartUnits()).toBe(10000)
+    expect(add('p1', 1)).toBe(false)
+    useCart.getState().updateQuantity('p1', 199)
+    expect(add('p1', 1)).toBe(true)
+    expect(cartUnits()).toBe(10000)
   })
 })
 

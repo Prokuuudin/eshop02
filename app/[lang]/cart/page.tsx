@@ -3,7 +3,8 @@ import React from 'react';
 import Image from 'next/image';
 import Link from '@/components/LocalizedLink';
 import { useRouter } from 'next/navigation';
-import { useCart } from '@/lib/cart-store';
+import { cartLimitTranslationParams, useCart } from '@/lib/cart-store';
+import { isBoundedCart } from '@/lib/cart-limits';
 import { useAdminStore } from '@/lib/admin-store';
 import { getCartDrawerSummary } from '@/lib/cart-drawer-summary';
 import { useCartSelection, isLineSelected } from '@/lib/cart-selection-store';
@@ -325,7 +326,9 @@ export default function CartPage(): React.ReactElement {
                             />
                         )}
 
-                        {currentUser && campaignOffer.evaluationStatus === 'failed' && (
+                        {!isBoundedCart(items) ? (
+                            <p role="alert" className="text-sm text-destructive">{t('cart.limitExceeded', undefined, cartLimitTranslationParams)}</p>
+                        ) : currentUser && campaignOffer.evaluationStatus === 'failed' && (
                             <p role="alert" className="text-sm text-destructive">{t('checkout.errors.campaignEvaluation')}</p>
                         )}
                         <div className="cart__summary-gift mb-4 empty:hidden">

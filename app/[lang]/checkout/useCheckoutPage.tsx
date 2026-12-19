@@ -47,7 +47,7 @@ function useCheckoutPageState() {
     const shippingSettings = useShippingSettings();
     const { showToast } = useToast();
     const searchParams = useSearchParams();
-    const { items, removeItem, updateQuantity, replaceWithItems } = useCart();
+    const { items, removeItem, updateQuantity } = useCart();
     const { addOrder } = useOrders();
     const { bonusProgram } = useAdminStore();
     const currentUser = getCurrentUser();
@@ -451,9 +451,7 @@ function useCheckoutPageState() {
             );
         }
 
-        const selectedSet = new Set(checkoutItems.map((item) => item.lineKey));
-        const remainingItems = items.filter((item) => !selectedSet.has(item.lineKey));
-        replaceWithItems(remainingItems);
+        checkoutItems.forEach((item) => removeItem(item.lineKey));
         setSubmitted(true);
 
         // Redirect to Paysera's hosted payment page when paying online;
@@ -519,7 +517,6 @@ function useCheckoutPageState() {
         items,
         removeItem,
         updateQuantity,
-        replaceWithItems,
         addOrder,
         bonusProgram,
         currentUser,

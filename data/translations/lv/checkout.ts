@@ -39,6 +39,7 @@ const lvCheckout: Record<string, string> = {
   'cart.imageAlt': 'Produkta attēls',
   'checkout.emptyCartTooltip': 'Pievienojiet preces grozam',
   'cart.notForSaleRemoved': 'Dažas preces vairs netiek pārdotas un ir izņemtas no groza.',
+  'cart.limitExceeded': 'Groza ierobežojumi: {lines} preču rindas, {perLine} vienības rindā, {total} vienības kopā. Samaziniet daudzumu vai izņemiet liekās preces.',
   'cart.empty': 'Jūsu groza ir tukšs',
   'cart.subtotal': 'Summa',
   'cart.total': 'Kopā',

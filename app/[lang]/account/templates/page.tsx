@@ -252,8 +252,8 @@ export default function AccountTemplatesPage(): React.ReactElement | null {
     );
 
     const handleApply = (tpl: OrderTemplate) => {
-        tpl.items.forEach((item) => addItem(toAddableProduct(item), item.quantity, item.selectedVariants));
-        showToast(t('templates.cartMerged'), 'success');
+        const added = tpl.items.map((item) => addItem(toAddableProduct(item), item.quantity, item.selectedVariants));
+        if (added.every(Boolean)) showToast(t('templates.cartMerged'), 'success');
     };
 
     if (!userId) return null;

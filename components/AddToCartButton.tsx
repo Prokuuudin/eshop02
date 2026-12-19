@@ -104,7 +104,7 @@ export default function AddToCartButton({ product, selectedVariants, onQuantityC
       return
     }
 
-    addItem(product, quantity, selectedVariants)
+    if (!addItem(product, quantity, selectedVariants)) return
     const addedLine = useCart.getState().items.find(
       (item) => item.lineKey === buildLineKey(product.id, selectedVariants)
     )

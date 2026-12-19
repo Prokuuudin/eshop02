@@ -14,7 +14,7 @@ type AccountOrdersResult = {
     handleRepeatOrder: (
         orderId: string,
         orders: Order[],
-        replaceWithItems: (items: CartItem[]) => void,
+        replaceWithItems: (items: CartItem[]) => boolean,
         router: { push: (href: string) => void },
         notify: (message: string, type?: 'success' | 'error' | 'info') => void,
         labels: { updated: string; unavailable: string; empty: string; failed: string }
@@ -79,7 +79,7 @@ function useAccountOrdersImpl(
     const handleRepeatOrder = (
         orderId: string,
         orders: Order[],
-        replaceWithItems: (items: CartItem[]) => void,
+        replaceWithItems: (items: CartItem[]) => boolean,
         router: { push: (href: string) => void },
         notify: (message: string, type?: 'success' | 'error' | 'info') => void,
         labels: { updated: string; unavailable: string; empty: string; failed: string }
@@ -100,7 +100,7 @@ function useAccountOrdersImpl(
                     notify(labels.empty, 'error');
                     return;
                 }
-                replaceWithItems(items);
+                if (!replaceWithItems(items)) return;
                 if (changes.length) notify(labels.updated, 'info');
                 if (unavailableItems.length) notify(labels.unavailable, 'info');
                 router.push('/cart');

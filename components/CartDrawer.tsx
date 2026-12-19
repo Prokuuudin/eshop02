@@ -5,7 +5,8 @@ import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { useTranslation } from '@/lib/use-translation';
 import Image from 'next/image';
-import { useCart } from '@/lib/cart-store';
+import { cartLimitTranslationParams, useCart } from '@/lib/cart-store';
+import { isBoundedCart } from '@/lib/cart-limits';
 import { useAdminStore } from '@/lib/admin-store';
 import { useCartSelection } from '@/lib/cart-selection-store';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -327,7 +328,9 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps): React.
                             />
                         )}
 
-                        {currentUser && campaignOffer.evaluationStatus === 'failed' && (
+                        {!isBoundedCart(items) ? (
+                            <p role="alert" className="text-sm text-destructive">{t('cart.limitExceeded', undefined, cartLimitTranslationParams)}</p>
+                        ) : currentUser && campaignOffer.evaluationStatus === 'failed' && (
                             <p role="alert" className="text-sm text-destructive">{t('checkout.errors.campaignEvaluation')}</p>
                         )}
                         <GiftHints hints={campaignOffer.giftHints?.filter((hint) => hint.index === undefined)} />

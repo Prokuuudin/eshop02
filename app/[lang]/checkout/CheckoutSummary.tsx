@@ -11,6 +11,8 @@ import ConfirmActionDialog from '@/components/ConfirmActionDialog';
 import { calculatePrice, getMinimumOrderQuantity } from '@/lib/customer-segmentation';
 import { pointsToEuros } from '@/lib/bonus-program';
 import { getLocalizedCartItemTitle } from '@/lib/cart-localization';
+import { cartLimitTranslationParams } from '@/lib/cart-store';
+import { isBoundedCart } from '@/lib/cart-limits';
 import { GiftHints, GiftNote } from '@/components/GiftNote';
 import { giftLine } from '@/lib/gift-offer-text';
 import type { useCheckoutPage } from './useCheckoutPage';
@@ -45,7 +47,9 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                             </Button>
                         </div>
 
-                        {currentUser && campaignOffer.evaluationStatus === 'failed' && (
+                        {!isBoundedCart(checkoutItems) ? (
+                            <p role="alert" className="text-sm text-destructive">{t('cart.limitExceeded', undefined, cartLimitTranslationParams)}</p>
+                        ) : currentUser && campaignOffer.evaluationStatus === 'failed' && (
                             <p role="alert" className="text-sm text-destructive">{t('checkout.errors.campaignEvaluation')}</p>
                         )}
                         <div className="checkout__summary-totals mb-4 hidden rounded-lg bg-muted/50 p-3 text-sm text-gray-700 dark:text-gray-300">

@@ -30,6 +30,7 @@ const enCheckout: Record<string, string> = {
   'checkout.totalChanged.description': 'While you were checking out, a price, a discount or the terms of an offer changed. The order has not been placed yet — please check the new total.',
   'checkout.totalChanged.confirm': 'Place the order with the new total',
   'checkout.totalChanged.back': 'Back to the order',
+  'checkout.errors.invalidVariant': 'An item in the cart has no option chosen, or the chosen option is no longer available. Remove it from the cart, choose an option on the product page and try again.',
   'checkout.errors.paymentGateway': 'Unable to connect to Paysera. Choose bank transfer or try again later.',
   'cart.title': 'Cart',
   'cart.openFullCart': 'Open full screen',

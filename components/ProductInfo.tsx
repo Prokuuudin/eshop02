@@ -8,7 +8,7 @@ import { ProductPrices } from '@/components/ProductPrices';
 import { ProductActions } from '@/components/ProductActions';
 import { ProductVariantSelector } from '@/components/ProductVariantSelector';
 import { Product, SelectedVariant } from '@/data/products';
-import { getVariantGroups, getInitialVariantSelection, getLinkedVariantGroup, pickVariantOffer, sumPriceAdjustment } from '@/lib/product-variants';
+import { getVariantGroups, getInitialVariantSelection, getLinkedVariantGroup, pickVariantOffer, variantUnitPrice } from '@/lib/product-variants';
 import { getDisplayPrice, getMinimumOrderQuantity } from '@/lib/customer-segmentation';
 import { stripBrandPrefix } from '@/lib/product-title';
 import ProductCampaignOffers from './ProductCampaignOffers';
@@ -57,11 +57,10 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
         setSelectedVariants(next);
         if (linkedGroup) onShadeChange?.(pickVariantOffer(product.variantOffers, variantGroups, next));
     };
-    const priceAdjustment = useMemo(() => sumPriceAdjustment(selectedVariants), [selectedVariants]);
     const basePrice = offer ? getDisplayPrice(offer.price) : displayPrice;
     const baseOldPrice = offer ? (offer.oldPrice ? getDisplayPrice(offer.oldPrice) : undefined) : displayOldPrice;
-    const adjustedPrice = basePrice + priceAdjustment;
-    const adjustedOldPrice = baseOldPrice !== undefined ? baseOldPrice + priceAdjustment : undefined;
+    const adjustedPrice = variantUnitPrice(basePrice, selectedVariants);
+    const adjustedOldPrice = baseOldPrice !== undefined ? variantUnitPrice(baseOldPrice, selectedVariants) : undefined;
     const campaignPrice = getProductCampaignPrice({ ...effectiveProduct, price: adjustedPrice, oldPrice: adjustedOldPrice });
 
     return (

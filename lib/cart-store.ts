@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Product, SelectedVariant } from '@/data/products'
-import { isVariantParent, resolveSelectedVariants, sumPriceAdjustment } from '@/lib/product-variants'
+import { isVariantParent, resolveVariantsForSale, sumPriceAdjustment, variantUnitPrice } from '@/lib/product-variants'
 import { getCurrentUser } from '@/lib/auth'
 
 export type { SelectedVariant }
@@ -112,13 +112,18 @@ function buildLineDetails(product: AddableProduct, selectedVariants?: SelectedVa
     titleLv: product.titleLv,
     brand: product.brand,
     image: product.image || product.images?.[0],
-    price: product.price + sumPriceAdjustment(variants ?? []),
+    price: variantUnitPrice(product.price, variants ?? []),
     bonusRate: product.bonusRate,
     bulkPricingTiers: product.bulkPricingTiers,
     minOrderQuantities: product.minOrderQuantities,
     category: product.category,
     sku: product.sku,
   }
+}
+
+/** Строка прошлого заказа или шаблона как товар для addItem: её цена уже включает доплату, addItem прибавит её снова. */
+export function toAddableProduct(item: CartItem): AddableProduct {
+  return { ...item, price: item.price - sumPriceAdjustment(item.selectedVariants ?? []) }
 }
 
 // Видимые позиции = строки активного пользователя, для которых уже есть актуальные детали.
@@ -236,7 +241,7 @@ export async function restoreCartForUser(userId: string): Promise<number> {
       // A linked variant parent is never sold itself: only its shades (own ids) are.
       const variants = product && !product.priceUnavailable && Number.isFinite(product.price) && !isVariantParent(product)
         && Number.isInteger(line.quantity) && line.quantity > 0
-        ? resolveSelectedVariants(product.technicalSpecs, line.selectedVariants)
+        ? resolveVariantsForSale({ price: product.price, technicalSpecs: product.technicalSpecs }, line.selectedVariants)
         : null
       if (!product || !variants) {
         delete nextDetails[line.lineKey]

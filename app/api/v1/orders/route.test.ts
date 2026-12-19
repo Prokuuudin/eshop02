@@ -16,6 +16,7 @@ vi.mock('@/lib/api-helpers', () => ({
 }))
 vi.mock('@/lib/server-pricing', () => ({
   recomputeOrderPricing: pricingMock,
+  InvalidVariantSelectionError: class InvalidVariantSelectionError extends Error { constructor(public readonly items: string[]) { super(`Invalid variant selection: ${items.join(', ')}`) } },
   ProductUnavailableError: class ProductUnavailableError extends Error { constructor(public items: string[]) { super('unavailable') } },
 }))
 vi.mock('@/lib/orders-data-store', async () => {
@@ -200,6 +201,15 @@ describe('/api/v1/orders', () => {
     expect((await POST(request('POST', body('XL')))).status).toBe(400)
     expect((await POST(request('POST', { ...body('L'), items: [{ productId: 'p1', quantity: 1, selectedVariants: 'L' }] }))).status).toBe(400)
     expect(persistMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects an order without a required variant with 400', async () => {
+    const { InvalidVariantSelectionError } = await import('@/lib/server-pricing')
+    pricingMock.mockRejectedValue(new InvalidVariantSelectionError(['p1']))
+    persistMock.mockImplementation(async (order, prepare) => prepare(undefined) ?? order)
+    const response = await POST(request('POST', { items: [{ productId: 'p1', quantity: 1 }], deliveryMethod: 'pickup', pickupStoreId: 'imanta', address: { country: 'LV' } }))
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'Invalid variant selection: p1' })
   })
 
   it('rejects products that are not for sale (no ERP B2B price / inactive) with 409', async () => {

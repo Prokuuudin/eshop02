@@ -12,7 +12,7 @@ import { sendEmail } from '@/lib/mailer'
 import { getTemplates } from '@/lib/email-templates-server-store'
 import { getServerUser } from '@/lib/server-auth'
 import { canPlaceOrders } from '@/lib/auth-access'
-import { ProductUnavailableError, recomputeOrderPricing } from '@/lib/server-pricing'
+import { InvalidVariantSelectionError, ProductUnavailableError, recomputeOrderPricing } from '@/lib/server-pricing'
 import { stores } from '@/data/stores'
 import { checkRateLimit, gcRateLimitStore } from '@/lib/rate-limit'
 import { isCourierDeliveryMethod } from '@/lib/delivery'
@@ -66,14 +66,6 @@ class OrderTotalChangedError extends Error {
   constructor(readonly total: number, readonly discount: number) {
     super('Order total changed')
     this.name = 'OrderTotalChangedError'
-  }
-}
-
-/** A requested variant does not exist on the product (forged or stale cart). */
-class InvalidVariantSelectionError extends Error {
-  constructor(readonly items: string[]) {
-    super(`Invalid variant selection: ${items.join(', ')}`)
-    this.name = 'InvalidVariantSelectionError'
   }
 }
 

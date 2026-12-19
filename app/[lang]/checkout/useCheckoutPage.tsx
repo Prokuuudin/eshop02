@@ -34,6 +34,7 @@ import {
 } from '@/lib/checkout-address-prefill';
 import { type CheckoutFormData } from './CheckoutFormSections';
 import { validateCheckoutForm } from './checkout-validation';
+import { buildVariantKey } from '@/lib/product-variants';
 import { createCheckoutOrder, checkoutOrderFailureMessage } from './checkout-order-api';
 import { calculateCheckoutTotals } from './checkout-totals';
 import { validatePromoCode } from './checkout-promo-api';
@@ -257,7 +258,7 @@ function useCheckoutPageState() {
             const data = await validatePromoCode({
                 code: promoCode,
                 email: formData.email,
-                items: checkoutItems.map(({ id, quantity }) => ({ id, quantity })),
+                items: checkoutItems.map(({ id, quantity, selectedVariants }) => ({ id, quantity, variantKey: buildVariantKey(selectedVariants) })),
             });
             if (!data.valid) {
                 const message = t('checkout.promo.invalid');

@@ -56,8 +56,8 @@ export async function POST(request: NextRequest, context: RouteContext): Promise
       if (approved && !sameMoney(current.price, expectedPrice)) {
         throw new ProductMutationError('Product price changed. Reload and review the price before approving it.', 409)
       }
-      // Checkout charges the base price only; a variant surcharge would make the shown and
-      // charged price differ, so such products cannot run on a manual price.
+      // The approval covers one exact price. Variant surcharges make several prices out of it, so
+      // such products cannot run on a manual price.
       const variantSurcharge = (getVariantGroups({ technicalSpecs: current.technicalSpecs as Record<string, string> | null }) ?? [])
         .some((group) => group.options.some((option) => (option.priceAdjustment ?? 0) !== 0))
       if (approved && variantSurcharge) {

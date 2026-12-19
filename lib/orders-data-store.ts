@@ -22,7 +22,8 @@ import { buildOrderData, buildOrderItemSnapshot, copyCampaignSplit, mapDbToServe
 import { findCampaignProducts, isGiftRule, isSecondItemCampaign, readPromoCampaigns, toPromotionRule } from '@/lib/promo-campaigns'
 import { allocatePromotions, type PromotionRule, type PromotionTerm } from '@/lib/promotion-allocation'
 import { buyXGetYGroupKey } from '@/lib/buy-x-get-y'
-import { buildVariantKey } from '@/lib/product-variants'
+import { buildVariantKey, resolveVariantsForSale, variantUnitPrice } from '@/lib/product-variants'
+import { buildLineKey } from '@/lib/cart-store'
 import { resolveLineItems } from '@/lib/server-pricing'
 import { splitDiscount } from '@/lib/discount-split'
 import { isSecondItemProductEligible, toCents } from '@/lib/second-item-discount'
@@ -535,14 +536,33 @@ export async function updateServerOrderByAdmin(
 
     const rebuiltItems: ServerOrderItem[] = input.items.map((item) => {
       const product = byId.get(item.id)!
+      const basePrice = toNum(product.price)
+      // An ordered line keeps its options and what they cost then, whatever the product offers now.
+      // The admin form names a line stored without a key by its position, so such a line is only
+      // known by its product.
+      const ordered = currentItems.find((before) => before.id === item.id && before.lineKey && before.lineKey === item.lineKey)
+      const isOrdered = ordered !== undefined || (!item.selectedVariants?.length && currentItems.some((before) => before.id === item.id && !before.lineKey))
+      // Options of a line staff add are resolved and priced from the product.
+      const selectedVariants = isOrdered
+        ? ordered?.selectedVariants ?? []
+        : resolveVariantsForSale({ price: basePrice, technicalSpecs: product.technicalSpecs }, item.selectedVariants)
+      if (!selectedVariants) {
+        throw new AdminOrderUpdateError(`Choose an available option of "${product.title}"`, 'invalid_variant')
+      }
+      const added = !isOrdered && selectedVariants.length > 0
       return buildOrderItemSnapshot(product, {
         quantity: item.quantity,
-        price: toNum(product.price),
-        lineKey: item.lineKey,
-        variantLabel: item.variantLabel,
-        selectedVariants: item.lineKey ? currentItems.find((before) => before.id === item.id && before.lineKey === item.lineKey)?.selectedVariants : undefined,
+        price: variantUnitPrice(basePrice, selectedVariants),
+        lineKey: added ? buildLineKey(product.id, selectedVariants) : item.lineKey,
+        variantLabel: added ? selectedVariants.map(({ groupName, value }) => `${groupName}: ${value}`).join(', ') : ordered?.variantLabel ?? item.variantLabel,
+        selectedVariants,
       })
     })
+    // Returns and campaigns tell the lines of a product apart by their key.
+    const linesOf = (lines: ServerOrderItem[], key: string) => lines.filter((line) => line.lineKey === key).length
+    if (rebuiltItems.some(({ lineKey, selectedVariants }) => lineKey && selectedVariants?.length && linesOf(rebuiltItems, lineKey) > Math.max(1, linesOf(currentItems, lineKey)))) {
+      throw new AdminOrderUpdateError('The same product option is listed twice', 'invalid_item')
+    }
     const subtotal = Math.round(rebuiltItems.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100) / 100
     // The per-line campaign split is only still true while the lines and their prices are
     // exactly the ones it was computed for (e.g. a delivery-only edit).
@@ -580,7 +600,7 @@ export async function updateServerOrderByAdmin(
       const orderedIds = new Set(currentItems.map((item) => item.id))
       const added = rebuiltItems.filter((item) => !orderedIds.has(item.id))
       const eligible = added.length > 0
-        ? await findCampaignProducts(await resolveLineItems(added.map(({ id, quantity }) => ({ id, quantity })), tx), [...storedRules.keys()], tx)
+        ? await findCampaignProducts(await resolveLineItems(added.map(({ id, quantity, selectedVariants }) => ({ id, quantity, variantKey: buildVariantKey(selectedVariants) })), tx), [...storedRules.keys()], tx)
         : new Map<string, Set<string>>()
       recalculate(({ id }) => [...storedRules.values()].filter((rule) => orderedIds.has(id)
         ? currentItems.some((item) => item.id === id && [...item.promotionRules ?? [], ...item.promotionTerms ?? []].some((own) => own.campaignId === rule.campaignId))
@@ -595,7 +615,7 @@ export async function updateServerOrderByAdmin(
       }
       recalculate((item) => {
         const product = byId.get(item.id)!
-        const oldPrice = getValidOldPrice(item.price, product.oldPrice == null ? null : toNum(product.oldPrice)) ?? null
+        const oldPrice = getValidOldPrice(item.price, product.oldPrice == null ? null : variantUnitPrice(toNum(product.oldPrice), item.selectedVariants ?? [])) ?? null
         return campaigns.flatMap((campaign) => {
           const rule = isSecondItemProductEligible(campaign, { id: item.id, price: item.price, brand: product.brand, oldPrice }) ? toPromotionRule(campaign) : null
           return rule ? [rule] : []

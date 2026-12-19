@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import Image from 'next/image';
 import { RefreshCw, X, Check } from 'lucide-react';
 import { useTranslation } from '@/lib/use-translation';
-import { useCart } from '@/lib/cart-store';
+import { toAddableProduct, useCart } from '@/lib/cart-store';
 import { getReorderSuggestions } from '@/lib/reorder-suggestions';
 import type { Order } from '@/lib/orders-store';
 
@@ -55,7 +55,7 @@ export const AccountReorderSuggestionsWidget: React.FC<AccountReorderSuggestions
     };
 
     const handleReorder = (productId: string, item: (typeof suggestions)[number]['item']) => {
-        addItem(item, item.quantity, item.selectedVariants);
+        addItem(toAddableProduct(item), item.quantity, item.selectedVariants);
         setAdded((prev) => new Set(prev).add(productId));
     };
 

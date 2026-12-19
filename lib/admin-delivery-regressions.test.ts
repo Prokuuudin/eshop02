@@ -256,6 +256,30 @@ describe('admin edits of an order with gift units', () => {
     expect(result.items[1].promotionRules).toEqual([rule])
   })
 
+  it('recalculates several campaigns of one line together', async () => {
+    const term = { type: 'percent', campaignId: 'sale', percent: 20, minOrderAmount: 0 }
+    current = { ...current, subtotal: 40, discount: 12, items: [line('p1', 4, { promotionTerms: [term], promotionDiscount: 12,
+      promotions: [{ campaignId: 'plex-2-1', units: 1, discount: 10 }, { campaignId: 'sale', units: 1, discount: 2 }] })] }
+    const same = await edit({ items: [{ id: 'p1', quantity: 4 }], city: 'Jurmala' })
+    expect(same.items[0]).toMatchObject({ promotionDiscount: 12, promotionTerms: [term], promotionRules: [rule], promotions: [{ units: 1, discount: 10 }, { units: 1, discount: 2 }] })
+    const result = await edit({ items: [{ id: 'p1', quantity: 5 }] })
+    expect(result).toMatchObject({ subtotal: 50, discount: 14 })
+    expect(result.items[0]).toMatchObject({ promotionDiscount: 14, promotionTerms: [term], promotions: [{ campaignId: 'plex-2-1', units: 1 }, { campaignId: 'sale', units: 2, discount: 4 }] })
+    expect((await edit({ items: [{ id: 'p1', quantity: 2 }] })).discount).toBe(4)
+  })
+
+  it('recalculates independent percentages by line, not by the average rate', async () => {
+    const terms = (campaignId: string, percent: number) => [{ type: 'percent', campaignId, percent, minOrderAmount: 0 }]
+    const { promotionRules: _, ...p1 } = line('p1', 2, { promotionDiscount: 5, promotions: [{ campaignId: 'one', units: 2, discount: 5 }], promotionTerms: terms('one', 25) })
+    const { promotionRules: __, ...p2 } = line('p2', 1, { promotionDiscount: 2.8, promotions: [{ campaignId: 'two', units: 1, discount: 2.8 }], promotionTerms: terms('two', 35) })
+    current = { ...current, items: [p1, p2], subtotal: 28, discount: 7.8 }
+    const result = await edit({ items: [{ id: 'p1', quantity: 2 }, { id: 'p3', quantity: 1 }] })
+    expect(result).toMatchObject({ subtotal: 25, discount: 5 })
+    expect(result.items[1]).not.toHaveProperty('promotionTerms')
+    campaigns = [{ ...campaign, id: 'two', type: 'discount', discountPercent: 90 }]
+    expect((await edit({ items: [{ id: 'p1', quantity: 2 }, { id: 'p3', quantity: 1 }] })).discount).toBe(6.75)
+  })
+
   it('keeps the variants of one product apart for identical items', async () => {
     const same = { ...rule, giftMechanic: 'same_product' }
     const variants = (value: string) => ({ lineKey: `p1::Size=${value}`, selectedVariants: [{ groupName: 'Size', value }], promotionRules: [same] })

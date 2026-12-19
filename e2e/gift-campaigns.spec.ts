@@ -11,13 +11,16 @@ const PRODUCTS = [
   { id: 'e2e-gift-a', title: 'E2E Gift A', price: 12 },
   { id: 'e2e-gift-b', title: 'E2E Gift B', price: 10 },
   { id: 'e2e-gift-c', title: 'E2E Gift C', price: 8 },
+  { id: 'e2e-gift-d', title: 'E2E Gift D', price: 100, brand: 'E2E Other Brand' },
 ]
-const [A, B, C] = PRODUCTS
+const [A, B, C, D] = PRODUCTS
 const campaign = {
   id: 'e2e-gift', name: 'E2E Gift', description: '', type: 'buy_x_get_y', discountPercent: 0, startDate: '2020-01-01', endDate: '2099-12-31', active: true,
   targetCategories: [], targetSubcategories: [], targetBrands: [BRAND], targetBrandLineIds: [], minOrderAmount: 0, productIds: [], excludedProductIds: [],
   giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, maxApplications: null, createdAt: '2020-01-01', updatedAt: '2020-01-01',
 }
+
+const sale = (id: string, discountPercent: number, brand: string) => ({ ...campaign, id, name: id, type: 'discount', discountPercent, targetBrands: [brand] })
 
 type Db = Awaited<ReturnType<typeof connectE2eDatabase>>
 const withDb = async <T>(run: (client: Db) => Promise<T>): Promise<T> => {
@@ -33,9 +36,9 @@ test.describe.configure({ mode: 'serial' })
 
 test.beforeAll(async () => {
   await withDb(async (db) => {
-    for (const { id, title, price } of PRODUCTS) {
+    for (const { id, title, price, brand = BRAND } of PRODUCTS) {
       await db.query(`INSERT INTO "Product" (id, title, "titleEn", "titleLv", brand, category, image, price, stock, "isActive", "updatedAt")
-        VALUES ($1,$2,$2,$2,'${BRAND}','hair','/placeholder.png',$3,100,true,now()) ON CONFLICT (id) DO NOTHING`, [id, title, price])
+        VALUES ($1,$2,$2,$2,$4,'hair','/placeholder.png',$3,100,true,now()) ON CONFLICT (id) DO NOTHING`, [id, title, price, brand])
     }
   })
   await setSetting(GATE_KEY, { checkoutClosed: false })
@@ -180,6 +183,29 @@ test.describe('switch on', () => {
     await context.close()
   })
 
+  test('a gift and a percentage share one line and add up with another brand', async ({ page }) => {
+    await setSetting('promo-campaigns', [campaign, sale('Sale 25', 25, BRAND), sale('Sale 35', 35, 'E2E Other Brand')])
+    await setUiLanguage(page, 'ru')
+    await signIn(page, [one(A, 4), one(D)])
+    await page.goto('/cart')
+    // Three units make the group, the fourth has 25%: 12 + 3; the other brand has 35%.
+    await expect(page.locator('.cart__summary-total-value')).toHaveText(euro('98.00'))
+    await expect(page.locator('.gift-note')).toHaveCount(1)
+    await expect(page.locator('.gift-note')).toContainText('1 шт. бесплатно')
+    await expect(page.locator('.gift-note')).toContainText(euro('12.00'))
+    await fillCheckout(page)
+    await submit(page).click()
+    const id = await orderIdFrom(page)
+    expect(await orderRow(id)).toEqual({ subtotal: '148.00', discount: '50.00', total: '98.00' })
+    await expect(page.locator('.gift-note')).toContainText(euro('12.00'))
+    await withDb((db) => db.query(`UPDATE "Order" SET "paymentStatus" = 'paid' WHERE id = $1`, [id]))
+    await page.reload()
+    await page.getByRole('button', { name: 'Запросить возврат' }).click()
+    const refund = page.getByRole('dialog').locator('.return-dialog__refund')
+    await page.getByRole('dialog').getByRole('checkbox', { name: D.title }).click()
+    await expect(refund).toContainText(euro('65.00'))
+  })
+
   test('a campaign that ended before the order asks the customer to agree to the new total', async ({ page }) => {
     await setUiLanguage(page, 'ru')
     await signIn(page, [one(A), one(B), one(C)])
@@ -194,6 +220,17 @@ test.describe('switch on', () => {
     await dialog.getByRole('button', { name: 'Оформить с новой суммой' }).click()
     expect(await orderRow(await orderIdFrom(page))).toEqual({ subtotal: '30.00', discount: '0.00', total: '30.00' })
   })
+})
+
+test('sales on two brands add up', async ({ page }) => {
+  await setSetting('promo-campaigns', [sale('Sale 25', 25, BRAND), sale('Sale 35', 35, 'E2E Other Brand')])
+  await setUiLanguage(page, 'ru')
+  await signIn(page, [one(B, 10), one(D)])
+  await page.goto('/cart')
+  await expect(page.locator('.cart__summary-total-value')).toHaveText(euro('140.00'))
+  await fillCheckout(page)
+  await submit(page).click()
+  expect(await orderRow(await orderIdFrom(page))).toEqual({ subtotal: '200.00', discount: '60.00', total: '140.00' })
 })
 
 test.describe('switch off', () => {

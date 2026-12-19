@@ -39,6 +39,15 @@ describe('gift units of a line', () => {
     expect(giftUnitsOf({ promotionDiscountedUnits: 1, promotionDiscount: 4 })).toBeNull()
   })
 
+  it('counts only the gift part of a line with several campaigns', () => {
+    const promotions = [{ campaignId: 'g', units: 1, discount: 8 }, { campaignId: 'sale', units: 2, discount: 3.2 }, { campaignId: 'h', units: 1, discount: 8 }]
+    expect(giftUnitsOf({ promotionRules: [rule, { ...rule, campaignId: 'h' }], promotions, promotionDiscount: 19.2 })).toEqual({ units: 2, discount: 16 })
+    expect(giftUnitsOf({ promotionRules: [rule], promotions: promotions.slice(1, 2), promotionDiscount: 3.2 })).toBeNull()
+    const lineDiscounts = promotions.map(({ campaignId, units, discount }) => ({ index: 0, campaignId, discountedUnits: units, discount }))
+    expect(giftLine({ lineDiscounts, giftRules: [{ index: 0, rules: [rule] }] }, 0)).toEqual({ units: 1, discount: 8 })
+    expect(giftLine({ lineDiscounts: lineDiscounts.slice(1, 2), giftRules: [{ index: 0, rules: [rule] }] }, 0)).toBeNull()
+  })
+
   it('reads a cart line only when the gift campaign is the applied discount', () => {
     const lineDiscounts = [{ index: 1, campaignId: 'g', discountedUnits: 1, discount: 8 }]
     expect(giftLine({ lineDiscounts, giftRules: [{ index: 1, rules: [rule] }] }, 1)).toEqual({ units: 1, discount: 8 })

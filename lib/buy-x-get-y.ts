@@ -42,8 +42,8 @@ export type BuyXGetYResult = {
   /** Complete groups the customer got the free units for. */
   applications: number
   lines: BuyXGetYLineDiscount[]
-  /** Lines with at least one unit, paid or free, inside a complete group. */
-  usedIndexes: number[]
+  /** Units inside complete groups, paid or free. */
+  used: Array<{ index: number; units: number }>
 }
 
 /** One product card with one variant choice; SKUs are not unique and may be missing. */
@@ -110,52 +110,21 @@ export function calculateBuyXGetY(settings: BuyXGetYSettings, lines: readonly Bu
   }
 
   const discounted = pools.flatMap((pool) => freeUnits(pool.lines, pool.groups, settings)).sort((a, b) => a.index - b.index)
-  const usedIndexes = pools.flatMap((pool) => {
-    let start = 0
+  const used = pools.flatMap((pool) => {
+    let left = pool.groups * size
     return pool.lines.flatMap((line) => {
-      const used = start < pool.groups * size
-      start += line.quantity
-      return used ? [line.index] : []
+      const units = Math.min(left, line.quantity)
+      left -= units
+      return units > 0 ? [{ index: line.index, units }] : []
     })
-  }).sort((a, b) => a - b)
+  }).sort((a, b) => a.index - b.index)
   return {
     discountCents: sumCents(discounted),
     eligibleCents: priced.reduce((sum, line) => sum + line.unitCents * line.quantity, 0),
     applications: pools.reduce((sum, pool) => sum + pool.groups, 0),
     lines: discounted,
-    usedIndexes,
+    used,
   }
-}
-
-/**
- * Applies several campaigns to one cart, the most valuable first. A line with units inside
- * a group of one campaign is closed for the others, so no unit is ever counted twice, while
- * campaigns on different products add up. Ties keep the given campaign order.
- */
-export function calculateBuyXGetYCampaigns(
-  campaigns: ReadonlyArray<{ id: string; settings: BuyXGetYSettings; lines: readonly BuyXGetYLine[] }>,
-): { discountCents: number; eligibleCents: number; lines: Array<BuyXGetYLineDiscount & { campaignId: string }>; campaignIds: string[]; usedBy: Array<{ index: number; campaignId: string }> } {
-  const result: ReturnType<typeof calculateBuyXGetYCampaigns> = { discountCents: 0, eligibleCents: 0, lines: [], campaignIds: [], usedBy: [] }
-  const used = new Set<number>()
-  let waiting = [...campaigns]
-  while (waiting.length > 0) {
-    const evaluated = waiting.map((campaign) => ({
-      campaign, own: calculateBuyXGetY(campaign.settings, campaign.lines.filter((line) => !used.has(line.index))),
-    }))
-    const best = evaluated.reduce((top, entry) => (entry.own.discountCents > top.own.discountCents ? entry : top))
-    if (best.own.discountCents <= 0) break
-    best.own.usedIndexes.forEach((index) => {
-      used.add(index)
-      result.usedBy.push({ index, campaignId: best.campaign.id })
-    })
-    result.discountCents += best.own.discountCents
-    result.eligibleCents += best.own.eligibleCents
-    result.lines.push(...best.own.lines.map((line) => ({ ...line, campaignId: best.campaign.id })))
-    result.campaignIds.push(best.campaign.id)
-    waiting = waiting.filter((campaign) => campaign !== best.campaign)
-  }
-  result.lines.sort((a, b) => a.index - b.index)
-  return result
 }
 
 /** How many units complete the next group; index is set when only that product counts. */
@@ -187,23 +156,6 @@ export type BuyXGetYRule = {
   getQuantity: number
   maxApplications: number | null
   minOrderAmount: number
-}
-
-export type BuyXGetYRuleLine = BuyXGetYLine & { rules?: readonly BuyXGetYRule[] }
-
-/** Free units of an order whose lines carry their rules; `lines` must be all lines of the order. */
-export function recalculateGiftRules(lines: readonly BuyXGetYRuleLine[]): ReturnType<typeof calculateBuyXGetYCampaigns> {
-  const subtotalCents = lines.reduce((sum, line) => sum + toCents(line.price) * line.quantity, 0)
-  const campaigns = new Map<string, { id: string; settings: BuyXGetYRule; lines: BuyXGetYLine[] }>()
-  for (const { rules, ...line } of lines) {
-    for (const rule of rules ?? []) {
-      if (subtotalCents < toCents(rule.minOrderAmount)) continue
-      const campaign = campaigns.get(rule.campaignId)
-      if (campaign) campaign.lines.push(line)
-      else campaigns.set(rule.campaignId, { id: rule.campaignId, settings: rule, lines: [line] })
-    }
-  }
-  return calculateBuyXGetYCampaigns([...campaigns.values()])
 }
 
 export type BuyXGetYTargets = {

@@ -20,7 +20,7 @@ export type OrderLegalDetails =
     }
 
 /** A cart line plus the campaign split the server stored with the order. */
-export type OrderItem = CartItem & Pick<ServerOrderItem, 'promotionDiscount' | 'promotionDiscountedUnits' | 'promotionId' | 'promotionRules'>
+export type OrderItem = CartItem & Pick<ServerOrderItem, 'promotionDiscount' | 'promotionDiscountedUnits' | 'promotionId' | 'promotionRules' | 'promotionTerms' | 'promotions'>
 
 export interface Order {
   id: string

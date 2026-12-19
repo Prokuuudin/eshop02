@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buyXGetYGroupKey, buyXGetYHints, calculateBuyXGetY, calculateBuyXGetYCampaigns, normalizeBuyXGetYSettings, recalculateGiftRules,
-  type BuyXGetYLine, type BuyXGetYRule, type BuyXGetYSettings,
+  buyXGetYGroupKey, buyXGetYHints, calculateBuyXGetY, normalizeBuyXGetYSettings,
+  type BuyXGetYLine, type BuyXGetYSettings,
 } from './buy-x-get-y'
 
 const rule = (buyQuantity: number, getQuantity: number, extra: Partial<BuyXGetYSettings> = {}): BuyXGetYSettings => ({
@@ -23,7 +23,7 @@ function permutations<T>(items: T[]): T[][] {
 describe('cheapest item free', () => {
   it('2+1 gives the cheapest of three different prices for free', () => {
     const result = calculateBuyXGetY(rule(2, 1), lines(['a', 10], ['b', 7], ['c', 8]))
-    expect(result).toEqual({ discountCents: 700, eligibleCents: 2500, applications: 1, lines: [{ index: 1, discountedUnits: 1, discountCents: 700 }], usedIndexes: [0, 1, 2] })
+    expect(result).toEqual({ discountCents: 700, eligibleCents: 2500, applications: 1, lines: [{ index: 1, discountedUnits: 1, discountCents: 700 }], used: [0, 1, 2].map((index) => ({ index, units: 1 })) })
   })
 
   it('repeats per group of X+Y: prices 10/9/8/7/6/5 give 8 and 5, not 6 and 5', () => {
@@ -45,7 +45,7 @@ describe('cheapest item free', () => {
   })
 
   it('gives nothing for an incomplete group', () => {
-    expect(calculateBuyXGetY(rule(2, 1), lines(['a', 10], ['b', 7]))).toMatchObject({ discountCents: 0, applications: 0, lines: [], usedIndexes: [] })
+    expect(calculateBuyXGetY(rule(2, 1), lines(['a', 10], ['b', 7]))).toMatchObject({ discountCents: 0, applications: 0, lines: [], used: [] })
     expect(calculateBuyXGetY(rule(3, 2), lines(['a', 10, 4]))).toMatchObject({ discountCents: 0, lines: [] })
   })
 
@@ -69,7 +69,7 @@ describe('cheapest item free', () => {
 
   it('limits the applications, keeping the most valuable groups', () => {
     const cart = lines(['a', 10], ['b', 9], ['c', 8], ['d', 7], ['e', 6], ['f', 5])
-    expect(calculateBuyXGetY(rule(2, 1, { maxApplications: 1 }), cart)).toMatchObject({ discountCents: 800, applications: 1, usedIndexes: [0, 1, 2] })
+    expect(calculateBuyXGetY(rule(2, 1, { maxApplications: 1 }), cart)).toMatchObject({ discountCents: 800, applications: 1, used: [0, 1, 2].map((index) => ({ index, units: 1 })) })
   })
 
   it('ignores zero prices and invalid quantities', () => {
@@ -129,30 +129,6 @@ describe('same product free', () => {
   })
 })
 
-describe('several campaigns in one cart', () => {
-  const campaign = (id: string, settings: BuyXGetYSettings, cart: BuyXGetYLine[]) => ({ id, settings, lines: cart })
-
-  it('adds up campaigns on different products', () => {
-    const cart = lines(['a', 10, 2], ['b', 6, 3])
-    const result = calculateBuyXGetYCampaigns([campaign('one', rule(1, 1), [cart[0]]), campaign('two', rule(2, 1), [cart[1]])])
-    expect(result).toMatchObject({ discountCents: 1600, campaignIds: ['one', 'two'] })
-    expect(result.lines.map((line) => [line.index, line.campaignId])).toEqual([[0, 'one'], [1, 'two']])
-  })
-
-  it('never counts a unit twice: overlapping campaigns apply only the better one', () => {
-    const cart = lines(['a', 10, 2])
-    const overlapping = [campaign('weak', rule(1, 1, { maxApplications: 1 }), cart), campaign('strong', rule(1, 1), lines(['a', 10, 2]))]
-    expect(calculateBuyXGetYCampaigns(overlapping)).toMatchObject({ discountCents: 1000, lines: [{ index: 0, discountedUnits: 1 }] })
-    const better = calculateBuyXGetYCampaigns([campaign('3+1', rule(3, 1), lines(['a', 10, 4])), campaign('1+1', rule(1, 1), lines(['a', 10, 4]))])
-    expect(better).toMatchObject({ discountCents: 2000, campaignIds: ['1+1'] })
-  })
-
-  it('leaves products free for another campaign when the first one is incomplete', () => {
-    const cart = lines(['a', 10, 2])
-    expect(calculateBuyXGetYCampaigns([campaign('3+1', rule(3, 1), cart), campaign('1+1', rule(1, 1), cart)])).toMatchObject({ discountCents: 1000, campaignIds: ['1+1'] })
-  })
-})
-
 describe('normalizeBuyXGetYSettings', () => {
   const input = { giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, targetBrands: ['Kallos'] }
 
@@ -199,32 +175,5 @@ describe('buyXGetYHints', () => {
   it('counts every product apart for identical items and points at its line', () => {
     const same = rule(2, 1, { giftMechanic: 'same_product' })
     expect(buyXGetYHints(same, lines(['a', 10, 2], ['b', 8, 3], ['c', 5]))).toEqual([{ index: 0, missingUnits: 1 }, { index: 2, missingUnits: 2 }])
-  })
-})
-
-describe('recalculateGiftRules', () => {
-  const snapshot = (campaignId: string, extra: Partial<BuyXGetYRule> = {}): BuyXGetYRule => ({
-    campaignId, giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, maxApplications: null, minOrderAmount: 0, ...extra,
-  })
-
-  it('repeats the calculation from the rules stored with the lines', () => {
-    const rules = [snapshot('c1')]
-    expect(recalculateGiftRules([{ index: 0, key: 'a', price: 10, quantity: 1, rules }, { index: 1, key: 'b', price: 9, quantity: 1, rules }, { index: 2, key: 'c', price: 8, quantity: 1, rules }, { index: 3, key: 'd', price: 1, quantity: 5 }]))
-      .toMatchObject({ discountCents: 800, lines: [{ index: 2, campaignId: 'c1', discountedUnits: 1, discountCents: 800 }] })
-    expect(recalculateGiftRules([{ index: 0, key: 'a', price: 10, quantity: 1, rules }, { index: 1, key: 'b', price: 9, quantity: 1, rules }]).discountCents).toBe(0)
-  })
-
-  it('drops a campaign whose minimum order amount is no longer reached', () => {
-    const rules = [snapshot('c1', { minOrderAmount: 30 })]
-    const line = (quantity: number) => [{ index: 0, key: 'a', price: 10, quantity, rules }]
-    expect(recalculateGiftRules(line(3)).discountCents).toBe(1000)
-    expect(recalculateGiftRules([...line(2), { index: 1, key: 'b', price: 5, quantity: 1, rules }]).discountCents).toBe(0)
-  })
-
-  it('keeps two campaigns apart', () => {
-    expect(recalculateGiftRules([
-      { index: 0, key: 'a', price: 10, quantity: 3, rules: [snapshot('c1')] },
-      { index: 1, key: 'b', price: 6, quantity: 2, rules: [snapshot('c2', { buyQuantity: 1 })] },
-    ])).toMatchObject({ discountCents: 1600, campaignIds: ['c1', 'c2'] })
   })
 })

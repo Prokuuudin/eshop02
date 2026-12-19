@@ -128,6 +128,67 @@ describe('an order that cost more than its goods', () => {
   })
 })
 
+describe('an order with several campaigns', () => {
+  const percent = (campaignId: string, value: number, minOrderAmount = 0) => ({ type: 'percent' as const, campaignId, percent: value, minOrderAmount })
+  const pair = { type: 'second_item' as const, campaignId: 's', percent: 50, maxPairs: null, minOrderAmount: 0 }
+
+  it('returns independent percentages line by line', () => {
+    const input = order([
+      { id: 'a', price: 100, quantity: 1, promotionDiscount: 25, promotions: [{ campaignId: 'p', units: 1, discount: 25 }], promotionTerms: [percent('p', 25, 150)] },
+      { id: 'b', price: 100, quantity: 1, promotionDiscount: 35, promotions: [{ campaignId: 'q', units: 1, discount: 35 }], promotionTerms: [percent('q', 35)] },
+    ], { discount: 60 })
+    expect(evaluate(input, [0, 1])).toMatchObject({ refundAmount: 65, preliminary: false })
+    expect(refund(input, [1, 0])).toBe(75)
+    expect(refund(input, [1, 1])).toBe(140)
+  })
+
+  /** Four units for 10 with 2+1 and −20%: three in the group, one at 8. Paid 28. */
+  const mixed = () => order([{
+    id: 'a', price: 10, quantity: 4, promotionDiscount: 12, promotionRules: [rule], promotionTerms: [percent('p', 20)],
+    promotions: [{ campaignId: 'c1', units: 1, discount: 10 }, { campaignId: 'p', units: 1, discount: 2 }],
+  }], { discount: 12 })
+
+  it('prices the units that are kept with all conditions of the order', () => {
+    expect(refund(mixed(), [1])).toBe(8) // keeps the group: 20
+    expect(refund(mixed(), [2])).toBe(12) // two units at 8 instead of a broken group at 10
+    expect(refund(mixed(), [3])).toBe(20)
+    expect(refund(mixed(), [4])).toBe(28)
+  })
+
+  it('never pays back more than was paid, unit by unit', () => {
+    const input = mixed()
+    const earlier: EarlierReturn[] = []
+    for (let i = 0; i < 4; i += 1) earlier.push(before(input, [1], refund(input, [1], earlier)))
+    expect(earlier.map((entry) => entry.refundAmount)).toEqual([8, 4, 8, 8])
+  })
+
+  it('leaves the discounts of other products alone when a gift is recalculated', () => {
+    const input = order([
+      { id: 'a', price: 10, quantity: 3, promotionDiscount: 10, promotionRules: [rule], promotions: [{ campaignId: 'c1', units: 1, discount: 10 }] },
+      { id: 'b', price: 10, quantity: 1, promotionTerms: [pair] },
+      { id: 'c', price: 8, quantity: 1, promotionDiscount: 4, promotions: [{ campaignId: 's', units: 1, discount: 4 }], promotionTerms: [pair] },
+      { id: 'd', price: 50, quantity: 1, promotionDiscount: 5, promotions: [{ campaignId: 'p', units: 1, discount: 5 }], promotionTerms: [percent('p', 10, 60)] },
+    ], { discount: 19 })
+    // As in an order without a gift: the pair and the percentage stay with the goods that had them.
+    expect(refund(input, [0, 1, 0, 0])).toBe(10)
+    expect(refund(input, [0, 0, 0, 1])).toBe(45)
+    expect(refund(input, [1, 0, 0, 0])).toBe(0)
+    expect(refund(input, [3, 1, 1, 1])).toBe(79)
+  })
+
+  it('recalculates a pair that shares its campaign with a gift line', () => {
+    // a a [b] as 2+1 and the pair (a, c): both campaigns cover a.
+    const input = order([
+      { id: 'a', price: 10, quantity: 3, promotionRules: [rule], promotionTerms: [pair] },
+      { id: 'b', price: 9, quantity: 1, promotionRules: [rule], promotionDiscount: 9, promotions: [{ campaignId: 'c1', units: 1, discount: 9 }] },
+      { id: 'c', price: 8, quantity: 1, promotionTerms: [pair], promotionDiscount: 4, promotions: [{ campaignId: 's', units: 1, discount: 4 }] },
+    ], { discount: 13 })
+    expect(refund(input, [0, 0, 1])).toBe(5) // keeps a a [a] and b
+    expect(refund(input, [1, 0, 0])).toBe(6) // keeps a a [b] and c at its full price
+    expect(refund(input, [3, 1, 1])).toBe(34)
+  })
+})
+
 describe('an order without a reliable discount split', () => {
   const input = order([{ id: 'a', price: 10, quantity: 1 }, { id: 'b', price: 20, quantity: 1 }], { discount: 3 })
 

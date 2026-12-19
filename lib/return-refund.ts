@@ -1,4 +1,5 @@
-import { buyXGetYGroupKey, recalculateGiftRules, type BuyXGetYRule } from '@/lib/buy-x-get-y'
+import { buyXGetYGroupKey, type BuyXGetYRule } from '@/lib/buy-x-get-y'
+import { allocatePromotions, type PromotionTerm } from '@/lib/promotion-allocation'
 import { buildVariantKey } from '@/lib/product-variants'
 import { hasDiscountSplit } from '@/lib/discount-split'
 import { toCents } from '@/lib/second-item-discount'
@@ -33,6 +34,8 @@ export type RefundOrderItem = {
   promotionDiscountedUnits?: number
   promotionId?: string
   promotionRules?: BuyXGetYRule[]
+  promotionTerms?: PromotionTerm[]
+  promotions?: Array<{ campaignId: string; units: number; discount: number }>
 }
 
 export type RefundOrder = {
@@ -87,18 +90,38 @@ function goodsCents(order: RefundOrder): number {
   return gross - Math.min(toCents(order.discount), gross)
 }
 
+/**
+ * Lines whose discount depends on which units are kept: those a gift campaign covers and those
+ * that can form pairs with them. The other lines keep their own share, as in an order without gifts.
+ */
+function recalculatedLines(items: readonly RefundOrderItem[]): Set<number> {
+  const result = new Set(items.flatMap((item, index) => (item.promotionRules?.length ? [index] : [])))
+  const pairs = (item: RefundOrderItem) => (item.promotionTerms ?? []).filter((term) => term.type === 'second_item').map((term) => term.campaignId)
+  for (let size = -1; size !== result.size;) {
+    size = result.size
+    const linked = new Set([...result].flatMap((index) => pairs(items[index])))
+    items.forEach((item, index) => { if (pairs(item).some((id) => linked.has(id))) result.add(index) })
+  }
+  return result
+}
+
 /** Goods at their prices minus the discount the kept units are entitled to. */
 function keptValueCents(order: RefundOrder, kept: readonly number[]): number {
   const { items } = order
   const gross = items.reduce((sum, item, index) => sum + toCents(item.price) * kept[index], 0)
   const orderDiscount = toCents(order.discount)
+  const shareOf = (item: RefundOrderItem, index: number) =>
+    item.quantity > 0 ? Math.round(toCents(item.promotionDiscount ?? 0) * kept[index] / item.quantity) : 0
   let discount: number
   if (isGiftOrder(order)) {
-    discount = recalculateGiftRules(items.map((item, index) => ({
-      index, key: buyXGetYGroupKey(item.id, buildVariantKey(item.selectedVariants)), quantity: kept[index], price: item.price, rules: item.promotionRules,
-    }))).discountCents
+    const recalculated = recalculatedLines(items)
+    discount = allocatePromotions(items.flatMap((item, index) => recalculated.has(index) ? [{
+      index, key: buyXGetYGroupKey(item.id, buildVariantKey(item.selectedVariants)), quantity: kept[index], price: item.price,
+      // Only a gift is lost below its minimum order amount; other discounts stay with the goods, with or without a gift in the order.
+      rules: [...item.promotionRules ?? [], ...(item.promotionTerms ?? []).map((term) => ({ ...term, minOrderAmount: 0 }))],
+    }] : []), gross).discountCents + items.reduce((sum, item, index) => sum + (recalculated.has(index) ? 0 : shareOf(item, index)), 0)
   } else if (hasDiscountSplit(order)) {
-    discount = items.reduce((sum, item, index) => sum + (item.quantity > 0 ? Math.round(toCents(item.promotionDiscount ?? 0) * kept[index] / item.quantity) : 0), 0)
+    discount = items.reduce((sum, item, index) => sum + shareOf(item, index), 0)
   } else {
     // Only an estimate: spread over all goods, because the lines that took part are not known.
     const full = items.reduce((sum, item) => sum + toCents(item.price) * item.quantity, 0)

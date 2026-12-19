@@ -29,6 +29,12 @@ export type ServerOrderItem = {
   /** Conditions of the applied "buy X, get Y free" campaigns, also on paid lines that took part.
    *  An edit or a return of the order is recalculated from them, not from the current campaign. */
   promotionRules?: import('@/lib/buy-x-get-y').BuyXGetYRule[]
+  /** The same for percentage and second-item campaigns. Stored only when the order has a gift or several
+   *  campaigns; one such campaign alone is fully described by the fields above. */
+  promotionTerms?: import('@/lib/promotion-allocation').PromotionTerm[]
+  /** Split of `promotionDiscount` by campaign, when the order has campaigns of several kinds or the line has
+   *  more than one. `units` are the discounted ones. promotionId is then not set, unless all are gifts. */
+  promotions?: Array<{ campaignId: string; units: number; discount: number }>
 }
 
 export type ServerOrderLegalDetails =

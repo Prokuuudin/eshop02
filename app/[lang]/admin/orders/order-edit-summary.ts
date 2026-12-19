@@ -9,15 +9,22 @@ type State = ReturnType<typeof useAdminOrdersPage>
 const linesChanged = (order: Order, items: State['editItems']): boolean => items.length !== order.items.length
   || items.some((item, index) => item.id !== order.items[index].id || item.quantity !== order.items[index].quantity)
 
+const hasTerms = (order: Order): boolean => order.items.some((item) => item.promotionTerms?.length)
+
 /**
  * The server recalculates a second-item discount when the lines of such an order change
  * (lib/orders-data-store.ts), so the preview below cannot show its final amount.
  */
 export function willRecalculateSecondItemDiscount(order: Order, items: State['editItems']): boolean {
-  return order.items.some((item) => item.promotionId && !item.promotionRules) && linesChanged(order, items)
+  return order.items.some((item) => item.promotionId && !item.promotionRules) && !hasTerms(order) && linesChanged(order, items)
 }
 
-/** The same for free units: they follow the rules stored with the lines. */
+/** The same for several campaigns without a gift: they follow the conditions stored with the lines. */
+export function willRecalculateCampaigns(order: Order, items: State['editItems']): boolean {
+  return hasTerms(order) && !order.items.some((item) => item.promotionRules?.length) && linesChanged(order, items)
+}
+
+/** The same for free units and everything else in such an order. */
 export function willRecalculateGift(order: Order, items: State['editItems']): boolean {
   return order.items.some((item) => item.promotionRules?.length) && linesChanged(order, items)
 }

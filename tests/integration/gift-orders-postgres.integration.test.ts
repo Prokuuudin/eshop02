@@ -250,6 +250,50 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     expect(await decide(rejected.body.returnId, 'approved')).toEqual({ status: 409, body: { error: 'quantity_exceeds_order', productId: P.a } })
   })
 
+  it('stores several campaigns on one line for the customer and the partner API, and edits and returns them', async () => {
+    await setSetting('promo-campaigns', [
+      campaign({ productIds: [P.a, P.b] }), campaign({ id: 'single', name: '1+1', buyQuantity: 1, maxApplications: 1, productIds: [P.a] }),
+      campaign({ id: 'sale', name: 'Sale', type: 'discount', discountPercent: 25 }),
+    ])
+    // Six units for 12: a pair (1+1), a group (2+1) and one unit with 25%; b and c only have the percentage.
+    const items = [{ id: P.a, quantity: 6 }, { id: P.c, quantity: 1 }]
+    const shop = await place(items)
+    expect(money(shop)).toEqual([80, 29, 51])
+    expect(shop.items[0].promotions).toEqual([
+      { campaignId: 'gift', units: 1, discount: 12 }, { campaignId: 'sale', units: 1, discount: 3 }, { campaignId: 'single', units: 1, discount: 12 },
+    ])
+    expect(shop.items[0]).toMatchObject({ promotionDiscount: 27, promotionRules: [{ campaignId: 'gift' }, { campaignId: 'single' }], promotionTerms: [{ campaignId: 'sale', percent: 25 }] })
+    expect(shop.items[1]).toMatchObject({ promotionDiscount: 2, promotions: [{ campaignId: 'sale', units: 1, discount: 2 }] })
+
+    const partner = await routes.partner.POST(send('/api/v1/orders', {
+      items: [...items].reverse().map(({ id, quantity }) => ({ productId: id, quantity })), deliveryMethod: 'pickup', pickupStoreId: 'riga-office', address: { country: 'LV' },
+    }))
+    expect(partner.status, JSON.stringify(await partner.json())).toBeLessThan(300)
+    const [partnerOrder] = await prisma.order.findMany({ where: { email: buyer.email, id: { not: shop.id } } }) as unknown as ServerOrder[]
+    expect(money(partnerOrder)).toEqual([80, 29, 51])
+    expect([...partnerOrder.items].reverse().map((item) => item.promotions)).toEqual(shop.items.map((item) => item.promotions))
+
+    // Everything below follows the conditions stored with the orders.
+    await setSetting('promo-campaigns', [])
+    vi.stubEnv('BUY_X_GET_Y_ENABLED', 'false')
+    const edit = (quantity: number, city = '') => routes.staffEdit(partnerOrder.id, {
+      items: [{ id: P.a, quantity }, { id: P.c, quantity: 1 }], deliveryMethod: 'pickup', pickupStoreId: 'riga-office', country: 'LV', address: '', city,
+    }, staff, send('/api/admin/orders', {}))
+    await edit(2)
+    expect(money(await stored(partnerOrder.id))).toEqual([32, 14, 18])
+    await edit(6)
+    expect(money(await stored(partnerOrder.id))).toEqual([80, 29, 51])
+
+    const refunds: number[] = []
+    for (const [productId, quantity] of [[P.c, 1], [P.a, 1], [P.a, 3], [P.a, 2]] as const) {
+      const asked = await askReturn(shop.id, [{ productId, quantity }])
+      refunds.push((await decide(asked.body.returnId, 'approved')).body.return.refundAmount)
+    }
+    // c at its price; then the unit with 25%; then the group; the pair last.
+    expect(refunds).toEqual([6, 9, 24, 12])
+    expect(refunds.reduce((sum, amount) => sum + amount, 0)).toBe(51)
+  })
+
   it('recalculates the free units when staff edit the order, by the terms stored with it', async () => {
     const response = await checkout([{ id: P.a, quantity: 3 }])
     const { orderId } = await response.json()
@@ -320,6 +364,26 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
       await prisma.productBrandLine.deleteMany({ where: { brandLineId: line } })
       await prisma.brandLine.deleteMany({ where: { id: line } })
       await prisma.product.deleteMany({ where: { id: { in: Object.values(D) } } })
+    })
+
+    it('adds up campaigns on different brands, compares a promo code with all of them and refunds every line by its own discount', async () => {
+      await setSetting('promo-campaigns', [
+        campaign({ id: 'one', type: 'discount', discountPercent: 25, targetBrands: [`Disc ${tag}`] }),
+        campaign({ id: 'two', type: 'discount', discountPercent: 35, targetBrands: [`Plain ${tag}`] }),
+      ])
+      const order = await place(ALL)
+      // 25% of 32.47 = 8.12; 35% of 9.99 = 3.50.
+      expect(money(order)).toEqual([42.46, 11.62, 30.84])
+      expect(shares(order).reduce((sum, share) => sum + cents(share), 0)).toBe(1162)
+      expect(order.items[1]).toMatchObject({ promotionDiscount: 3.5, promotions: [{ campaignId: 'two', units: 1, discount: 3.5 }] })
+      expect(order.items.every((item) => !item.promotionId && !item.promotionRules)).toBe(true)
+
+      await promo({ discount: 28 })
+      expect([money(await place(ALL, { promoCode: code }))[1], (await prisma.promoCode.findUniqueOrThrow({ where: { code } })).usedCount]).toEqual([11.89, 1])
+
+      const amounts = await returnUnits(order, [D.b, D.a, D.c, D.a])
+      expect(amounts[0]).toBe(6.49)
+      expect(amounts.reduce((sum, amount) => sum + cents(amount), 0)).toBe(3084)
     })
 
     it.each<[string, () => Promise<unknown>, string | undefined, number[]]>([

@@ -1,20 +1,31 @@
 import { describe, expect, it } from 'vitest'
+import { allocatePromotions } from './promotion-allocation'
 import {
-  calculateSecondItemCampaigns,
-  calculateSecondItemDiscount,
   findOverlappingSecondItemCampaign,
   isSecondItemCampaignActive,
+  isSecondItemProductEligible,
   normalizeSecondItemSettings,
   rigaDay,
-  type SecondItemLine,
+  secondItemTerms,
+  type SecondItemSettings,
 } from './second-item-discount'
+
+type SecondItemLine = { id: string; quantity: number; price: number; oldPrice?: number | null; brand?: string }
 
 const campaign = (overrides: Record<string, unknown> = {}) => ({
   id: 'c1', targetBrands: ['Kemon'], discountPercent: 50, ...overrides,
 })
 const line = (id: string, price: number, quantity = 1, overrides: Partial<SecondItemLine> = {}): SecondItemLine => ({
-  id, price, quantity, brand: 'KEMON', fromCatalog: true, ...overrides,
+  id, price, quantity, brand: 'KEMON', ...overrides,
 })
+/** The campaign alone on a cart, as the pricing applies it. */
+const calculateSecondItemDiscount = (settings: SecondItemSettings & { id: string }, lines: SecondItemLine[]) => {
+  const terms = secondItemTerms(settings)
+  return allocatePromotions(lines.map((item, index) => ({
+    index, key: item.id, price: item.price, quantity: item.quantity,
+    rules: terms && isSecondItemProductEligible(settings, item) ? [{ type: 'second_item' as const, campaignId: settings.id, minOrderAmount: 0, ...terms }] : [],
+  })))
+}
 
 describe('calculateSecondItemDiscount — pairing', () => {
   it('discounts 8 and 4 for prices 10/8/6/4', () => {
@@ -57,9 +68,9 @@ describe('calculateSecondItemDiscount — pairing', () => {
     expect(result.lines).toEqual([{ index: 1, campaignId: 'c1', discountedUnits: 1, discountCents: 600 }])
   })
 
-  it('ignores other brands, non-catalog lines and zero prices', () => {
+  it('ignores other brands and zero prices', () => {
     const result = calculateSecondItemDiscount(campaign(), [
-      line('a', 10), line('b', 10, 1, { brand: 'Other' }), line('c', 0), line('d', 10, 1, { fromCatalog: false }),
+      line('a', 10), line('b', 10, 1, { brand: 'Other' }), line('c', 0),
     ])
     expect(result.discountCents).toBe(0)
     expect(calculateSecondItemDiscount(campaign(), [line('a', 0, 2)]).discountCents).toBe(0)
@@ -107,23 +118,6 @@ describe('calculateSecondItemDiscount — pairing', () => {
 
   it('handles large quantities without expanding units', () => {
     expect(calculateSecondItemDiscount(campaign(), [line('a', 1, 100001)]).discountCents).toBe(2500000)
-  })
-})
-
-describe('calculateSecondItemCampaigns', () => {
-  it('adds up campaigns of different brands', () => {
-    const result = calculateSecondItemCampaigns(
-      [campaign(), campaign({ id: 'c2', targetBrands: ['Other'], discountPercent: 100 })],
-      [line('a', 10, 2), line('b', 4, 2, { brand: 'Other' })],
-    )
-    expect(result.discountCents).toBe(500 + 400)
-    expect(result.campaignIds).toEqual(['c1', 'c2'])
-  })
-
-  it('never discounts the same line twice', () => {
-    const result = calculateSecondItemCampaigns([campaign(), campaign({ id: 'c2', discountPercent: 100 })], [line('a', 10, 2)])
-    expect(result.discountCents).toBe(500)
-    expect(result.lines).toHaveLength(1)
   })
 })
 

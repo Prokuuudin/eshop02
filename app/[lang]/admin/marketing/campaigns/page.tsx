@@ -441,9 +441,9 @@ export default function AdminCampaignsPage(): React.ReactElement {
               ) : form.type === 'second_item_discount' ? (
                 <div className="sm:col-span-2 lg:col-span-4 space-y-4 rounded-lg border border-border p-4">
                   <p className="text-sm text-muted-foreground">{l(
-                    'Товары выбранного бренда в корзине сортируются по цене и объединяются в пары; скидка применяется к более дешёвому товару каждой пары. Скидка не суммируется с промокодом и другими акциями — применяется наиболее выгодная.',
-                    'Cart items of the selected brand are sorted by price and paired; the cheaper item of each pair is discounted. It does not stack with promo codes or other campaigns — the best one applies.',
-                    'Izvēlētā zīmola preces grozā tiek sakārtotas pēc cenas un sapārotas; atlaide tiek piemērota lētākajai precei katrā pārī. Atlaide netiek summēta ar promo kodu un citām akcijām — tiek piemērota izdevīgākā.'
+                    'Товары выбранного бренда в корзине сортируются по цене и объединяются в пары; скидка применяется к более дешёвому товару каждой пары. На одну единицу действует только одна акция, акции на разные товары складываются. С промокодом акции не суммируются — применяется более выгодный вариант.',
+                    'Cart items of the selected brand are sorted by price and paired; the cheaper item of each pair is discounted. One unit gets only one offer, offers on different products add up. Campaigns do not stack with a promo code — the better option applies.',
+                    'Izvēlētā zīmola preces grozā tiek sakārtotas pēc cenas un sapārotas; atlaide tiek piemērota lētākajai precei katrā pārī. Vienai vienībai tiek piemērota tikai viena akcija, akcijas dažādām precēm summējas. Ar promo kodu akcijas nesummējas — tiek piemērots izdevīgākais variants.'
                   )}</p>
                   <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-3">
                     <PromoMultiSelect label={l('Бренд', 'Brand', 'Zīmols')} options={catalogOptions.brands} selected={form.targetBrands.slice(0, 1)} onChange={(brands) => setForm((f) => ({ ...f, targetBrands: brands.length ? [brands[brands.length - 1]] : [] }))} placeholder={l('Найти бренд…', 'Find brand…', 'Meklēt zīmolu…')} />

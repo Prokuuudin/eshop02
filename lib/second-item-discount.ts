@@ -1,7 +1,8 @@
 /**
  * "Second item of the same brand" campaign: in every pair of eligible units the cheaper
- * unit is discounted. Pure and dependency-free so the same rules are used by order
- * pricing, the cart preview and admin validation.
+ * unit is discounted. Pure and dependency-free: eligibility, dates and admin validation.
+ * The pairs themselves are calculated together with all other campaigns in
+ * lib/promotion-allocation.ts.
  *
  * All money math is integer cents. Euro inputs (already 2-decimal catalog prices) are
  * converted once with toCents; the result is converted back only by callers.
@@ -27,30 +28,6 @@ export type SecondItemCampaignConfig = SecondItemSettings & {
   startDate: string
   endDate: string
   active: boolean
-}
-
-export type SecondItemLine = {
-  id: string
-  quantity: number
-  /** Authoritative unit price after bulk tiers, euros. */
-  price: number
-  oldPrice?: number | null
-  brand?: string
-  fromCatalog: boolean
-}
-
-export type SecondItemLineDiscount = {
-  /** Index of the line in the priced item list. */
-  index: number
-  campaignId: string
-  discountedUnits: number
-  discountCents: number
-}
-
-export type SecondItemResult = {
-  discountCents: number
-  eligibleCents: number
-  lines: SecondItemLineDiscount[]
 }
 
 export function toCents(euros: number): number {
@@ -104,78 +81,10 @@ export function isSecondItemProductEligible(
   return true
 }
 
-/**
- * Units of all eligible lines are sorted by unit price, most expensive first, and paired
- * in that order; the second unit of every pair is discounted. Prices 10/8/6/4 give the
- * pairs (10, 8) and (6, 4), so 8 and 4 are discounted. An odd unit stays unpaired.
- * maxPairs keeps the first (most expensive) pairs.
- */
-export function calculateSecondItemDiscount(
-  campaign: SecondItemSettings & { id: string },
-  lines: readonly SecondItemLine[],
-  skipIndexes: ReadonlySet<number> = new Set(),
-): SecondItemResult {
-  const empty: SecondItemResult = { discountCents: 0, eligibleCents: 0, lines: [] }
-  const percent = validPercent(campaign.discountPercent)
-  if (percent === null) return empty
-
-  const groups = lines.flatMap((line, index) => {
-    const quantity = Number(line.quantity)
-    if (skipIndexes.has(index) || !line.fromCatalog || !Number.isInteger(quantity) || quantity <= 0) return []
-    if (!isSecondItemProductEligible(campaign, line)) return []
-    return [{ index, quantity, unitCents: toCents(line.price) }]
-  }).sort((a, b) => b.unitCents - a.unitCents || a.index - b.index)
-
-  const units = groups.reduce((sum, group) => sum + group.quantity, 0)
-  const maxPairs = validMaxPairs(campaign.maxPairs)
-  const pairs = Math.min(Math.floor(units / 2), maxPairs ?? Number.POSITIVE_INFINITY)
-  const pairedUnits = pairs * 2
-
-  let position = 0
-  let discountCents = 0
-  let eligibleCents = 0
-  const discounted: SecondItemLineDiscount[] = []
-  for (const group of groups) {
-    const start = position
-    position += group.quantity
-    eligibleCents += group.unitCents * group.quantity
-    const limit = Math.min(position, pairedUnits)
-    // Discounted units sit at the odd positions of the sorted unit list.
-    const discountedUnits = limit > start ? Math.floor(limit / 2) - Math.floor(start / 2) : 0
-    if (discountedUnits <= 0) continue
-    // Round half up, in integers.
-    const lineDiscount = Math.floor((group.unitCents * discountedUnits * percent + 50) / 100)
-    discountCents += lineDiscount
-    discounted.push({ index: group.index, campaignId: campaign.id, discountedUnits, discountCents: lineDiscount })
-  }
-
-  discounted.sort((a, b) => a.index - b.index)
-  return { discountCents, eligibleCents, lines: discounted }
-}
-
-/**
- * Applies several second-item campaigns. Results add up across brands; a line used by an
- * earlier campaign is never discounted again by a later one.
- */
-export function calculateSecondItemCampaigns(
-  campaigns: ReadonlyArray<SecondItemSettings & { id: string }>,
-  lines: readonly SecondItemLine[],
-): SecondItemResult & { campaignIds: string[] } {
-  const used = new Set<number>()
-  const result: SecondItemResult & { campaignIds: string[] } = { discountCents: 0, eligibleCents: 0, lines: [], campaignIds: [] }
-  for (const campaign of campaigns) {
-    const own = calculateSecondItemDiscount(campaign, lines, used)
-    lines.forEach((line, index) => {
-      if (!used.has(index) && line.fromCatalog && isSecondItemProductEligible(campaign, line)) used.add(index)
-    })
-    if (own.discountCents <= 0) continue
-    result.discountCents += own.discountCents
-    result.eligibleCents += own.eligibleCents
-    result.lines.push(...own.lines)
-    result.campaignIds.push(campaign.id)
-  }
-  result.lines.sort((a, b) => a.index - b.index)
-  return result
+/** Percent and pair limit of a stored campaign; null when its percent is unusable. */
+export function secondItemTerms(settings: SecondItemSettings): { percent: number; maxPairs: number | null } | null {
+  const percent = validPercent(settings.discountPercent)
+  return percent === null ? null : { percent, maxPairs: validMaxPairs(settings.maxPairs) }
 }
 
 export function uniqueStrings(value: unknown): string[] {

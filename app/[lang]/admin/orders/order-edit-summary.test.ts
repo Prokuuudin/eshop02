@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { willRecalculateGift, willRecalculateSecondItemDiscount } from './order-edit-summary'
+import { willRecalculateCampaigns, willRecalculateGift, willRecalculateSecondItemDiscount } from './order-edit-summary'
 
 const order = (items: unknown[]) => ({ items }) as never
 const edit = (id: string, quantity: number) => ({ id, lineKey: id, title: id, price: 10, quantity })
@@ -18,6 +18,14 @@ describe('willRecalculateSecondItemDiscount', () => {
     expect(willRecalculateSecondItemDiscount(order(gift), [edit('a', 3)])).toBe(false)
     expect(willRecalculateGift(order(gift), [edit('a', 2)])).toBe(false)
     expect(willRecalculateGift(order(promoted), [edit('a', 1)])).toBe(false)
+  })
+
+  it('tells an order with several campaigns from both', () => {
+    const several = [{ id: 'a', quantity: 2, price: 10, promotionDiscount: 5, promotionTerms: [{ type: 'percent', campaignId: 'p', percent: 25, minOrderAmount: 0 }] }]
+    expect(willRecalculateCampaigns(order(several), [edit('a', 3)])).toBe(true)
+    expect(willRecalculateCampaigns(order(several), [edit('a', 2)])).toBe(false)
+    expect(willRecalculateSecondItemDiscount(order(several), [edit('a', 3)])).toBe(false)
+    expect(willRecalculateCampaigns(order(promoted), [edit('a', 1)])).toBe(false)
   })
 
   it('stays quiet for unchanged lines and for orders without a split', () => {

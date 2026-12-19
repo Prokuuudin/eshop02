@@ -1,6 +1,7 @@
 import { Prisma } from '@/generated/prisma/client'
 import type { Order as PrismaOrder } from '@/generated/prisma/client'
 import { toNum } from './decimal'
+import { toCents } from '@/lib/second-item-discount'
 import type { ServerOrder, ServerOrderItem, ServerOrderLegalDetails, ServerPaymentStatus } from './orders-data-types'
 import type { SelectedVariant } from '@/data/products'
 import type { CampaignResult } from '@/lib/promo-campaigns'
@@ -46,33 +47,52 @@ export function buildOrderItemSnapshot(
   }
 }
 
-/** Adds the second-item or gift campaign split of the order discount to a line snapshot. */
-export function withPromotionDiscount(
-  item: ServerOrderItem,
-  line: { campaignId: string; discountedUnits: number; discount: number } | undefined,
-  rules?: ServerOrderItem['promotionRules'],
-): ServerOrderItem {
-  const base = rules?.length ? { ...item, promotionRules: rules } : item
-  if (!line || !(line.discount > 0)) return base
-  return { ...base, promotionDiscount: line.discount, promotionDiscountedUnits: line.discountedUnits, promotionId: line.campaignId }
-}
-
 /** Adds the share of a promo code, percent or manual discount, which has no units or rules of its own. */
 export function withDiscountShare(item: ServerOrderItem, share: number | undefined): ServerOrderItem {
   return share && share > 0 ? { ...item, promotionDiscount: share } : item
 }
 
-/** The same for the line at `index` of a priced order, whoever placed it: customer, staff or API. */
-export function withCampaignSplit(
-  item: ServerOrderItem,
-  index: number,
-  pricing: Pick<CampaignResult, 'lineDiscounts' | 'giftRules'> & { discountShares?: number[] },
-): ServerOrderItem {
-  return withPromotionDiscount(
-    withDiscountShare(item, pricing.discountShares?.[index]),
-    pricing.lineDiscounts?.find((line) => line.index === index),
-    pricing.giftRules?.find((line) => line.index === index)?.rules,
-  )
+/** Campaign discounts and conditions of a priced order; indexes match its lines. */
+export type CampaignSplit = Pick<CampaignResult, 'lineDiscounts' | 'giftRules' | 'lineTerms'> & { discountShares?: number[] }
+
+/** Adds the discount of the line at `index` of a priced order, whoever placed it: customer, staff or API. */
+export function withCampaignSplit(item: ServerOrderItem, index: number, pricing: CampaignSplit): ServerOrderItem {
+  const rules = pricing.giftRules?.find((line) => line.index === index)?.rules
+  const terms = pricing.lineTerms?.find((line) => line.index === index)?.terms
+  const result: ServerOrderItem = {
+    ...withDiscountShare(item, pricing.discountShares?.[index]),
+    ...(rules?.length ? { promotionRules: rules } : {}),
+    ...(terms?.length ? { promotionTerms: terms } : {}),
+  }
+  const discounts = (pricing.lineDiscounts ?? []).filter((line) => line.index === index && line.discount > 0)
+  if (discounts.length === 0) return result
+
+  result.promotionDiscount = discounts.reduce((sum, line) => sum + toCents(line.discount), 0) / 100
+  // One kind of campaign keeps the fields it always had; a single campaign id would be wrong for a mix.
+  const gifts = new Set(pricing.giftRules?.flatMap((line) => line.rules.map((rule) => rule.campaignId)))
+  const mixed = !!pricing.lineTerms && pricing.lineDiscounts!.some((line) => !gifts.has(line.campaignId))
+  if (!mixed) {
+    result.promotionDiscountedUnits = discounts.reduce((sum, line) => sum + line.discountedUnits, 0)
+    result.promotionId = discounts[0].campaignId
+  }
+  if (mixed || discounts.length > 1) {
+    result.promotions = discounts.map(({ campaignId, discountedUnits, discount }) => ({ campaignId, units: discountedUnits, discount }))
+  }
+  return result
+}
+
+/** Takes the whole discount split over from a line that has not changed. */
+export function copyCampaignSplit(item: ServerOrderItem, from: ServerOrderItem): ServerOrderItem {
+  const { promotionDiscount, promotionDiscountedUnits, promotionId, promotionRules, promotionTerms, promotions } = from
+  return {
+    ...item,
+    ...(promotionDiscount === undefined ? {} : { promotionDiscount }),
+    ...(promotionDiscountedUnits === undefined ? {} : { promotionDiscountedUnits }),
+    ...(promotionId === undefined ? {} : { promotionId }),
+    ...(promotionRules ? { promotionRules } : {}),
+    ...(promotionTerms ? { promotionTerms } : {}),
+    ...(promotions ? { promotions } : {}),
+  }
 }
 
 export function mapDbToServerOrder(row: PrismaOrder): ServerOrder {

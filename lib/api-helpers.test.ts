@@ -42,6 +42,19 @@ describe('authenticateRequest', () => {
     expect(findCompanyByApiKey).not.toHaveBeenCalled()
   })
 
+  it('names the caller after the company, never after the key, and tells a bound key from a bare one', async () => {
+    process.env.V1_API_KEYS = 'staticenvkey1234567890:company-static,barekey1234567890abc'
+    vi.mocked(findCompanyByApiKey).mockResolvedValue({ companyId: 'company-self-serve' })
+    const callerOf = async (headers: Record<string, string>) => {
+      const result = await authenticateRequest(withHeaders(headers))
+      return result.authenticated ? { id: result.user.id, companyBound: result.user.companyBound } : null
+    }
+    expect(await callerOf({ 'x-api-key': 'staticenvkey1234567890' })).toEqual({ id: 'api-key:company-static', companyBound: true })
+    expect(await callerOf({ 'x-api-key': 'b2b_live_notinenv' })).toEqual({ id: 'api-key:company-self-serve', companyBound: true })
+    expect(await callerOf({ 'x-api-key': 'barekey1234567890abc', 'x-company-id': 'company-a' })).toEqual({ id: 'api-key:company-a', companyBound: false })
+    expect(await callerOf({ 'x-api-key': 'barekey1234567890abc' })).toEqual({ id: 'api-key:unscoped', companyBound: false })
+  })
+
   it('rejects a key that matches neither an env key nor a DB-issued key', async () => {
     vi.mocked(findCompanyByApiKey).mockResolvedValue(null)
     const result = await authenticateRequest(withHeaders({ 'x-api-key': 'totally-unknown-key' }))

@@ -27,7 +27,7 @@ describe('company-api-keys', () => {
     const { plaintext, meta } = await generateCompanyApiKey('company-a')
 
     expect(plaintext.startsWith('b2b_live_')).toBe(true)
-    expect(meta.keyPrefix).toBe(plaintext.slice(0, meta.keyPrefix.length))
+    expect(meta.keyPrefix).toBe('b2b_live_') // the public prefix only, no part of the secret
     const upsertArgs = client.companyApiKey.upsert.mock.calls[0][0]
     expect(upsertArgs.where).toEqual({ companyId: 'company-a' })
     expect(upsertArgs.create.keyHash).not.toBe(plaintext) // never store the plaintext

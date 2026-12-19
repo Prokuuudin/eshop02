@@ -22,7 +22,8 @@ vi.mock('@/lib/server-pricing', () => ({
 vi.mock('@/lib/orders-data-store', async () => {
   class InsufficientStockError extends Error { constructor(public items: string[]) { super('stock') } }
   class ExistingCheckoutOrderError extends Error { constructor(public order: { id: string }) { super('existing') } }
-  return { createServerOrder: persistMock, InsufficientStockError, ExistingCheckoutOrderError }
+  class PromoCodeUsageLimitError extends Error {}
+  return { createServerOrder: persistMock, InsufficientStockError, ExistingCheckoutOrderError, PromoCodeUsageLimitError }
 })
 // Test-only Riga service area (real list not approved yet).
 vi.mock('@/lib/shipping-settings-server', async () => ({ getShippingSettings: async () => {

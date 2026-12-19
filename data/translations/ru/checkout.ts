@@ -30,6 +30,7 @@ const ruCheckout: Record<string, string> = {
   'checkout.totalChanged.description': 'Пока вы оформляли заказ, изменились цена, скидка или условия акции. Заказ ещё не создан — проверьте новую сумму.',
   'checkout.totalChanged.confirm': 'Оформить с новой суммой',
   'checkout.totalChanged.back': 'Вернуться к заказу',
+  'checkout.errors.invalidVariant': 'Для товара в корзине не выбран вариант или выбранный вариант больше недоступен. Удалите товар из корзины, выберите вариант на странице товара и попробуйте снова.',
   'checkout.errors.paymentGateway': 'Не удалось подключить оплату Paysera. Выберите банковский перевод или попробуйте позже.',
   'cart.title': 'Корзина',
   'cart.openFullCart': 'Открыть на весь экран',

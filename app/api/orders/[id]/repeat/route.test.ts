@@ -64,4 +64,19 @@ describe('POST /api/orders/[id]/repeat', () => {
     ]))
     expect(body.unavailableItems).toEqual([{ id: 'gone', title: 'Gone' }])
   })
+
+  it('repeats an option at its current price and drops a line whose option is gone or was never chosen', async () => {
+    const line = (value?: string) => ({ id: 'p1', title: 'P', price: 17, quantity: 1, ...(value ? { selectedVariants: [{ groupName: 'Size', value, priceAdjustment: 7 }], variantLabel: `Size: ${value}` } : {}) })
+    getOrderMock.mockResolvedValue({ id: 'o1', items: [line('L'), line('XL'), line()] })
+    canAccessMock.mockReturnValue(true)
+    findManyMock.mockResolvedValue([{
+      id: 'p1', title: 'P', brand: 'B', images: [], price: 10, stock: 3, bulkPricingTiers: [], category: 'hair',
+      technicalSpecs: { __variantGroupsJson: JSON.stringify([{ name: 'Size', required: true, options: [{ value: 'L', priceAdjustment: 9 }] }]) },
+    }])
+
+    const body = await (await POST(request, context)).json()
+    expect(body.items).toEqual([expect.objectContaining({ price: 19, lineKey: 'p1::Size=L', selectedVariants: [{ groupName: 'Size', value: 'L', priceAdjustment: 9 }] })])
+    expect(body.changes).toEqual([expect.objectContaining({ type: 'price_changed', oldValue: 17, newValue: 19 })])
+    expect(body.unavailableItems).toHaveLength(2)
+  })
 })

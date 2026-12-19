@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { getCorrelationId, logApiError } from '@/lib/observability'
 import { authenticateRequest, successResponse, errorResponse, parsePagination } from '@/lib/api-helpers'
 import { prisma } from '@/lib/prisma'
-import { ProductUnavailableError, recomputeOrderPricing } from '@/lib/server-pricing'
+import { InvalidVariantSelectionError, ProductUnavailableError, recomputeOrderPricing } from '@/lib/server-pricing'
 import { createServerOrder, ExistingCheckoutOrderError, InsufficientStockError, type ServerOrder } from '@/lib/orders-data-store'
 import { CheckoutKeyReusedError, isSamePurchase } from '@/lib/checkout-idempotency'
 import { parseOrderCustomerComment } from '@/lib/order-customer-comment'
@@ -273,6 +273,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (error instanceof ProductUnavailableError) {
       return errorResponse(`Products not available for sale: ${error.items.join(', ')}`, 409)
     }
+    if (error instanceof InvalidVariantSelectionError) return errorResponse(error.message, 400)
     if (error instanceof InsufficientStockError) {
       return errorResponse(`Insufficient stock for: ${error.items.join(', ')}`, 409)
     }

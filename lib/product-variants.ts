@@ -33,6 +33,20 @@ export function buildVariantKey(selected: ReadonlyArray<Pick<SelectedVariant, 'g
     .sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0)))
 }
 
+/** The choice behind a variant key; null when the value was not made by buildVariantKey. */
+export function parseVariantKey(key: unknown): Array<Pick<SelectedVariant, 'groupName' | 'value'>> | null {
+  if (key === undefined || key === null || key === '') return []
+  if (typeof key !== 'string') return null
+  try {
+    const pairs: unknown = JSON.parse(key)
+    if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2)) return null
+    const selected = pairs.map(([groupName, value]) => ({ groupName, value }))
+    return isSelectedVariantsInput(selected) ? selected : null
+  } catch {
+    return null
+  }
+}
+
 const MAX_SELECTED_VARIANTS = 20
 const MAX_VARIANT_TEXT_LENGTH = 200
 
@@ -75,6 +89,26 @@ export function resolveSelectedVariants(technicalSpecs: unknown, requested: unkn
 
 export function sumPriceAdjustment(selected: SelectedVariant[]): number {
   return selected.reduce((sum, v) => sum + (v.priceAdjustment ?? 0), 0)
+}
+
+/**
+ * Unit price of a chosen configuration in exact cents, the one formula of the product page, the
+ * cart and the server. Never below zero.
+ */
+export function variantUnitPrice(basePrice: number, selected: ReadonlyArray<Pick<SelectedVariant, 'priceAdjustment'>>): number {
+  const cents = selected.reduce((sum, { priceAdjustment }) => sum + (Number.isFinite(priceAdjustment) ? Math.round(priceAdjustment! * 100) : 0), Math.round(basePrice * 100))
+  return Math.max(0, cents) / 100
+}
+
+/**
+ * The choice a line is sold with, resolved from the product's own groups. Null when an option does
+ * not exist, a required group is left open, or a reduction would make a priced product free.
+ */
+export function resolveVariantsForSale(product: { price: number; technicalSpecs: unknown }, requested: unknown): SelectedVariant[] | null {
+  const selected = resolveSelectedVariants(product.technicalSpecs, requested)
+  if (!selected) return null
+  if (getMissingRequiredGroups(getVariantGroups({ technicalSpecs: asSpecs(product.technicalSpecs) }), selected).length > 0) return null
+  return product.price > 0 && variantUnitPrice(product.price, selected) <= 0 ? null : selected
 }
 
 export function getPreselectedVariants(groups: VariantGroup[] | undefined): SelectedVariant[] {

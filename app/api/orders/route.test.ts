@@ -43,6 +43,7 @@ vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: vi.fn(), gcRateLimitStore: 
 vi.mock('@/lib/email-templates-server-store', () => ({ getTemplates: vi.fn() }))
 vi.mock('@/lib/server-pricing', () => ({
   recomputeOrderPricing: vi.fn(),
+  InvalidVariantSelectionError: class InvalidVariantSelectionError extends Error { constructor(public readonly items: string[]) { super(`Invalid variant selection: ${items.join(', ')}`) } },
   ProductUnavailableError: class ProductUnavailableError extends Error {
     constructor(public readonly items: string[]) { super('unavailable') }
   },
@@ -61,7 +62,7 @@ import { scheduleImmediateAdminOrderNotification } from '@/lib/order-admin-notif
 import { createPaypalPaymentForOrder } from '@/lib/paypal'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { getTemplates } from '@/lib/email-templates-server-store'
-import { ProductUnavailableError, recomputeOrderPricing } from '@/lib/server-pricing'
+import { InvalidVariantSelectionError, ProductUnavailableError, recomputeOrderPricing } from '@/lib/server-pricing'
 import { getLocaleConfig } from '@/lib/locale-config-server-store'
 import { getShippingSettings } from '@/lib/shipping-settings-server'
 import { DEFAULT_COMMERCE_SETTINGS } from '@/lib/commerce-settings'
@@ -952,6 +953,8 @@ it('rejects a released idempotent checkout instead of clearing the customer cart
         const items = await actual.resolveLineItems(input.items, tx)
         const unavailable = items.filter((item) => !item.fromCatalog).map((item) => item.id)
         if (unavailable.length > 0) throw new ProductUnavailableError([...new Set(unavailable)])
+        const invalid = items.filter((item) => item.invalidVariant).map((item) => item.id)
+        if (invalid.length > 0) throw new InvalidVariantSelectionError(invalid)
         const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
         return { items, subtotal, discount: 0, tax: 0, delivery: 0, bonusSpent: 0, bonusEarned: 0, total: subtotal, promoApplied: false }
       })
@@ -987,13 +990,21 @@ it('rejects a released idempotent checkout instead of clearing the customer cart
       expect(await res.json()).toEqual({ error: 'product_unavailable', items: ['vc-c1'] })
     })
 
-    it('keeps a legacy text option with priceAdjustment priced and snapshotted as before', async () => {
+    it.each([[true, 400], [false, 200]])('a text option that is required: %s, left open, gives %i', async (required, status) => {
+      productTable([row('p1', 25, { __variantGroupsJson: JSON.stringify([{ name: 'Size', required, options: [{ value: 'L', priceAdjustment: 5 }] }]) })])
+      const res = await POST(makeRequest({ ...VALID_ORDER, items: [{ id: 'p1', quantity: 1 }] }))
+      expect(res.status).toBe(status)
+      if (required) expect(await res.json()).toEqual({ error: 'invalid_variant', items: ['p1'] })
+      else expect((await persistedOrder()).items[0].price).toBe(25)
+    })
+
+    it('charges and snapshots a text option with its price adjustment', async () => {
       productTable([row('p1', 25, DB_PRODUCT_P1.technicalSpecs)])
       const res = await POST(makeRequest({ ...VALID_ORDER, items: [{ id: 'p1', quantity: 2, selectedVariants: [{ groupName: 'Size', value: '500ml' }] }] }))
       expect(res.status).toBe(200)
       const [item] = (await persistedOrder()).items
       expect(item).toMatchObject({
-        id: 'p1', price: 25, quantity: 2,
+        id: 'p1', price: 20, quantity: 2,
         selectedVariants: [{ groupName: 'Size', value: '500ml', priceAdjustment: -5 }],
         variantLabel: 'Size: 500ml', lineKey: 'p1::Size=500ml',
       })

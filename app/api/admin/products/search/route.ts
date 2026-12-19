@@ -5,7 +5,8 @@ import { errorResponse, successResponse } from '@/lib/api-helpers'
 import { prisma } from '@/lib/prisma'
 import { toNum } from '@/lib/decimal'
 import { Prisma } from '@/generated/prisma/client'
-import { getVariantParentId } from '@/lib/product-variants'
+import type { VariantGroup } from '@/data/products'
+import { asSpecs, getVariantGroups, getVariantParentId, isVariantParent } from '@/lib/product-variants'
 
 export const runtime = 'nodejs'
 
@@ -18,6 +19,14 @@ export type AdminProductSearchItem = {
   sku: string | null
   price: number
   stock: number
+  /** Text options staff choose when they add the product to an order. */
+  variantGroups?: VariantGroup[]
+}
+
+/** A parent of linked shades is never sold itself, so it offers no options here. */
+const textVariantGroups = (technicalSpecs: unknown): VariantGroup[] | undefined => {
+  const product = { technicalSpecs: asSpecs(technicalSpecs) }
+  return isVariantParent(product) ? undefined : getVariantGroups(product)
 }
 
 const toItem = (p: {
@@ -29,6 +38,7 @@ const toItem = (p: {
   sku: string | null
   price: Prisma.Decimal | number
   stock: number
+  technicalSpecs: unknown
 }): AdminProductSearchItem => ({
   id: p.id,
   title: p.title,
@@ -38,6 +48,7 @@ const toItem = (p: {
   sku: p.sku,
   price: toNum(p.price),
   stock: p.stock,
+  variantGroups: textVariantGroups(p.technicalSpecs),
 })
 
 const selectFields = {
@@ -49,6 +60,7 @@ const selectFields = {
   sku: true,
   price: true,
   stock: true,
+  technicalSpecs: true,
 } as const
 
 export type AdminProductSkuMatch = {

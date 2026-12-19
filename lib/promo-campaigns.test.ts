@@ -126,6 +126,37 @@ describe('evaluatePromoCampaigns', () => {
   })
 })
 
+describe('independent percent campaigns', () => {
+  const now = new Date('2026-08-23T12:00:00Z')
+  const sale = (id: string, discountPercent: number, targetBrands: string[]): PromoCampaign => ({
+    id, name: id, description: '', type: 'discount', discountPercent, startDate: '2026-08-01', endDate: '2026-08-31', active: true,
+    targetCategories: [], targetSubcategories: [], targetBrands, minOrderAmount: 0, createdAt: `2026-07-01T00:00:0${discountPercent % 10}Z`, updatedAt: '',
+  })
+  const items = [{ ...item('hair'), brand: 'One' }, { ...item('body'), brand: 'Two' }]
+
+  it('adds up 25% and 35% on two brands: 60 € instead of 35 €', async () => {
+    const campaigns = [sale('one', 25, ['One']), sale('two', 35, ['Two'])]
+    const result = await evaluatePromoCampaigns(items, db(campaigns), now)
+    expect(result).toMatchObject({ discount: 60, eligibleAmount: 200, campaignId: 'two', campaignName: 'one, two', freeShipping: false })
+    expect(result.lineDiscounts).toEqual([
+      { index: 0, campaignId: 'one', discountedUnits: 1, discount: 25 }, { index: 1, campaignId: 'two', discountedUnits: 1, discount: 35 },
+    ])
+    expect(result.eligibleIndexes).toBeUndefined()
+    expect(await evaluatePromoCampaigns(items, db([...campaigns].reverse()), now)).toEqual(result)
+  })
+
+  it('never adds two percentages on one product', async () => {
+    expect(await evaluatePromoCampaigns(items, db([sale('all', 10, []), sale('two', 35, ['Two'])]), now)).toMatchObject({ discount: 45 })
+    expect(await evaluatePromoCampaigns(items, db([sale('all', 50, []), sale('two', 35, ['Two'])]), now)).toMatchObject({ discount: 100, campaignName: 'all', eligibleIndexes: [0, 1] })
+  })
+
+  it('compares the minimum order amount with the whole cart', async () => {
+    const campaigns = (minOrderAmount: number) => db([sale('one', 25, ['One']), { ...sale('two', 35, ['Two']), minOrderAmount }])
+    expect((await evaluatePromoCampaigns(items, campaigns(200), now)).discount).toBe(60)
+    expect((await evaluatePromoCampaigns(items, campaigns(200.01), now)).discount).toBe(25)
+  })
+})
+
 describe('campaign dates', () => {
   const dated = (startDate: string, endDate: string, active = true) => ({
     id: 'c', name: 'c', description: '', type: 'discount', discountPercent: 10, startDate, endDate, active,
@@ -320,6 +351,45 @@ describe('buy_x_get_y campaigns', () => {
     expect((await evaluatePromoCampaigns([unit('a', 10, 2)], db([gift(), percent(10)]), now)).giftHints).toBeUndefined()
     vi.stubEnv('BUY_X_GET_Y_ENABLED', 'false')
     expect(await evaluatePromoCampaigns([unit('a', 10, 2)], db([gift()]), now)).toEqual({ discount: 0, eligibleAmount: 0, freeShipping: false })
+  })
+
+  it('adds up with campaigns on other products and shares the units of one line', async () => {
+    const sale = { ...percent(20), targetBrands: ['Other'] }
+    const items = [unit('a', 10, 3), unit('o', 50, 1, { brand: 'Other' })]
+    const result = await evaluatePromoCampaigns(items, db([gift(), sale]), now)
+    expect(result).toMatchObject({ discount: 20, campaignId: 'plex-2-1', campaignName: 'Plex 2+1, Sale', eligibleAmount: 80 })
+    expect(result.lineDiscounts).toEqual([
+      { index: 0, campaignId: 'plex-2-1', discountedUnits: 1, discount: 10 }, { index: 1, campaignId: 'sale', discountedUnits: 1, discount: 10 },
+    ])
+    expect(result.lineTerms).toEqual([{ index: 1, terms: [{ type: 'percent', campaignId: 'sale', name: 'Sale', percent: 20, minOrderAmount: 0 }] }])
+
+    const shared = await evaluatePromoCampaigns([unit('a', 10, 4)], db([gift(), percent(20)]), now)
+    expect(shared.discount).toBe(12)
+    expect(shared.lineDiscounts).toEqual([
+      { index: 0, campaignId: 'plex-2-1', discountedUnits: 1, discount: 10 }, { index: 0, campaignId: 'sale', discountedUnits: 1, discount: 2 },
+    ])
+    expect(shared.giftRules).toHaveLength(1)
+  })
+
+  it('splits one line between two gift campaigns', async () => {
+    const one = gift({ id: 'one', buyQuantity: 1, maxApplications: 1 })
+    const result = await evaluatePromoCampaigns([unit('a', 10, 5)], db([gift(), one]), now)
+    expect(result.discount).toBe(20)
+    expect(result.lineDiscounts?.map((line) => line.campaignId)).toEqual(['one', 'plex-2-1'])
+  })
+
+  it('counts only units without another discount towards the next free item', async () => {
+    const sale = { ...percent(10), targetBrands: [], targetCategories: ['face'] }
+    const items = [unit('a', 10, 1), unit('b', 9, 1), unit('f', 8, 1, { category: 'face' })]
+    const result = await evaluatePromoCampaigns(items.slice(0, 2).concat(unit('x', 5, 1, { category: 'face', brand: 'Other' })), db([gift(), sale]), now)
+    expect(result).toMatchObject({ discount: 0.5, giftHints: [{ campaignId: 'plex-2-1', missingUnits: 1 }] })
+    expect((await evaluatePromoCampaigns(items, db([gift(), sale]), now)).discount).toBe(8)
+  })
+
+  it('keeps the other campaigns as they are while the switch is off', async () => {
+    vi.stubEnv('BUY_X_GET_Y_ENABLED', 'false')
+    const result = await evaluatePromoCampaigns([unit('a', 10, 3)], db([gift(), percent(20)]), now)
+    expect(result).toEqual({ campaignId: 'sale', campaignName: 'Sale', discount: 6, eligibleAmount: 30, eligibleIndexes: [0], freeShipping: false })
   })
 
   it('adds a storefront offer to the participating products only while the switch is on', () => {

@@ -52,9 +52,9 @@ export default function BuyXGetYFields({ form, onChange, selectedProductsOnly, o
           )}
         {' '}
         {l(
-          'Покупатель кладёт в корзину все единицы, включая бесплатные. Акция не суммируется с промокодом и другими скидками — применяется наиболее выгодная.',
-          'The customer puts all units into the cart, the free ones included. It does not stack with promo codes or other discounts — the best one applies.',
-          'Pircējs ieliek grozā visas vienības, arī bezmaksas. Akcija netiek summēta ar promo kodu un citām atlaidēm — tiek piemērota izdevīgākā.'
+          'Покупатель кладёт в корзину все единицы, включая бесплатные. На одну единицу действует только одна акция, акции на разные товары складываются. С промокодом акции не суммируются — применяется более выгодный вариант.',
+          'The customer puts all units into the cart, the free ones included. One unit gets only one offer, offers on different products add up. Campaigns do not stack with a promo code — the better option applies.',
+          'Pircējs ieliek grozā visas vienības, arī bezmaksas. Vienai vienībai tiek piemērota tikai viena akcija, akcijas dažādām precēm summējas. Ar promo kodu akcijas nesummējas — tiek piemērots izdevīgākais variants.'
         )}
       </p>
       <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

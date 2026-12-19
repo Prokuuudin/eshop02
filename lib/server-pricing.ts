@@ -11,7 +11,7 @@ import { getBonusProgramConfig } from '@/lib/bonus-config-server-store'
 import { toNum } from '@/lib/decimal'
 import productSubcategories from '@/data/product-subcategories.json'
 import { splitDiscount } from '@/lib/discount-split'
-import { evaluatePromoCampaigns, type CampaignLineDiscount, type GiftLineRules } from '@/lib/promo-campaigns'
+import { evaluatePromoCampaigns, type CampaignLineDiscount, type GiftLineRules, type LineTerms } from '@/lib/promo-campaigns'
 import { getValidOldPrice } from '@/lib/product-campaign-price'
 import { isPurchasable, PURCHASABLE_PRODUCT_WHERE } from '@/lib/product-sellability'
 import { loadEffectiveBrandLines, selectionMatches } from '@/lib/brand-lines/brand-line-membership'
@@ -275,12 +275,13 @@ export type RecomputedPricing = {
   promoApplied: boolean
   campaignApplied?: boolean
   campaignName?: string
-  /** Per-line split of `discount` when it comes from second-item or buy_x_get_y campaigns; indexes match `items`. */
+  /** Split of `discount` by line and campaign; indexes match `items`. */
   lineDiscounts?: CampaignLineDiscount[]
-  /** Share of `discount` on every line when it comes from a promo code or a percent campaign. */
+  /** Share of `discount` on every line when it comes from a promo code or from one percent campaign alone. */
   discountShares?: number[]
-  /** Rules of the applied buy_x_get_y campaigns per participating line; stored with the order. */
+  /** Conditions of the campaigns per line, stored with the order; see CampaignResult. */
   giftRules?: GiftLineRules[]
+  lineTerms?: LineTerms[]
 }
 
 /** Recompute an order's money fields authoritatively from the catalog. */
@@ -294,6 +295,7 @@ export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb
 
   const promo = await evaluatePromoCode(input.promoCode, items, { userId: input.userId, email: input.email }, db)
   const campaign = await evaluatePromoCampaigns(items, db)
+  // A promo code never adds up with campaigns: it replaces all of them when it is worth at least as much.
   const usePromo = promo.valid && promo.discount >= campaign.discount
   const discount = usePromo ? promo.discount : campaign.discount
   const participants = usePromo ? promo.eligibleIndexes : campaign.eligibleIndexes
@@ -351,5 +353,6 @@ export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb
     ...(!usePromo && campaign.lineDiscounts?.length ? { lineDiscounts: campaign.lineDiscounts } : {}),
     ...(discountShares ? { discountShares } : {}),
     ...(!usePromo && campaign.giftRules?.length ? { giftRules: campaign.giftRules } : {}),
+    ...(!usePromo && campaign.lineTerms ? { lineTerms: campaign.lineTerms } : {}),
   }
 }

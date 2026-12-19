@@ -1,6 +1,7 @@
 import type { BuyXGetYRule } from '@/lib/buy-x-get-y'
 import type { CampaignResult, GiftHint } from '@/lib/promo-campaigns'
 import type { ServerOrderItem } from '@/lib/orders-data-types'
+import { toCents } from '@/lib/second-item-discount'
 
 /** Wording of "buy X, get Y free" shared by the catalogue, the cart, orders and the invoice. */
 type Lang = 'ru' | 'en' | 'lv'
@@ -50,14 +51,26 @@ export function giftInvoiceText({ units }: GiftUnits, amount: string, lang: 'lv'
     : `incl. gift: ${units} ${units === 1 ? 'pc' : 'pcs'}, 100% discount: −${amount}`
 }
 
-/** Free units of an order line; null for a paid line and for second-item discounts. */
-export function giftUnitsOf(item: Pick<ServerOrderItem, 'promotionRules' | 'promotionDiscountedUnits' | 'promotionDiscount'>): GiftUnits | null {
+/** Gift campaigns among the discounts of one line. */
+function sumGifts(rules: readonly BuyXGetYRule[] | undefined, discounts: ReadonlyArray<{ campaignId: string } & GiftUnits>): GiftUnits | null {
+  const gifts = discounts.filter((entry) => rules?.some((rule) => rule.campaignId === entry.campaignId))
+  return gifts.length === 0 ? null : {
+    units: gifts.reduce((sum, entry) => sum + entry.units, 0),
+    discount: gifts.reduce((sum, entry) => sum + toCents(entry.discount), 0) / 100,
+  }
+}
+
+/** Free units of an order line; null for a paid line and for other discounts. */
+export function giftUnitsOf(item: Pick<ServerOrderItem, 'promotionRules' | 'promotionDiscountedUnits' | 'promotionDiscount' | 'promotions'>): GiftUnits | null {
+  if (item.promotions) return sumGifts(item.promotionRules, item.promotions)
   return item.promotionRules?.length && item.promotionDiscountedUnits
     ? { units: item.promotionDiscountedUnits, discount: item.promotionDiscount ?? 0 } : null
 }
 
 /** Free units of a cart line, `index` being its place among the evaluated items. */
 export function giftLine(offer: Pick<CampaignResult, 'lineDiscounts' | 'giftRules'>, index: number): GiftUnits | null {
-  const line = offer.giftRules && offer.lineDiscounts?.find((discount) => discount.index === index)
-  return line ? { units: line.discountedUnits, discount: line.discount } : null
+  return sumGifts(
+    offer.giftRules?.find((line) => line.index === index)?.rules,
+    (offer.lineDiscounts ?? []).filter((line) => line.index === index).map(({ campaignId, discountedUnits, discount }) => ({ campaignId, units: discountedUnits, discount })),
+  )
 }

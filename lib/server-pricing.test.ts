@@ -821,6 +821,31 @@ describe('recomputeOrderPricing — split of a percent or promo discount by line
     expect(result.lineDiscounts).toBeUndefined()
   })
 
+  const campaigns = (...value: Array<Record<string, unknown>>) => keyValueSettingFindUniqueMock.mockImplementation(async ({ where }: { where: { key: string } }) => (where.key === 'promo-campaigns' ? { value: value.map((patch) => ({
+    name: 'Sale', description: '', type: 'discount', active: true, startDate: '2020-01-01', endDate: '',
+    targetCategories: [], targetSubcategories: [], targetBrands: [], minOrderAmount: 0, createdAt: '', updatedAt: '', ...patch,
+  })) } : null))
+  const twoBrands = [{ id: 'one', discountPercent: 25, targetBrands: ['x'] }, { id: 'two', discountPercent: 35, targetBrands: ['Other'] }]
+
+  it('adds up percent campaigns on different brands with their split and conditions', async () => {
+    productFindManyMock.mockResolvedValue([row('a', 100), row('b', 100, { brand: 'Other' })])
+    campaigns(...twoBrands)
+    const result = await recomputeOrderPricing({ items: [{ id: 'a', quantity: 1 }, { id: 'b', quantity: 1 }], deliveryMethod: 'pickup', userBonusBalance: null })
+    expect(result).toMatchObject({ subtotal: 200, discount: 60, total: 140, campaignApplied: true, promoApplied: false })
+    expect(result.lineDiscounts?.map((line) => line.discount)).toEqual([25, 35])
+    expect(result.lineTerms?.map((line) => line.terms[0].percent)).toEqual([25, 35])
+    expect(result.discountShares).toBeUndefined()
+  })
+
+  it.each([[29, false, 60], [30, true, 60], [31, true, 62]])('compares a %i%% promo code with all campaigns together', async (discount, promoApplied, expected) => {
+    productFindManyMock.mockResolvedValue([row('a', 100), row('b', 100, { brand: 'Other' })])
+    campaigns(...twoBrands)
+    promo({ discount })
+    const result = await recomputeOrderPricing({ items: [{ id: 'a', quantity: 1 }, { id: 'b', quantity: 1 }], promoCode: 'SALE', deliveryMethod: 'pickup', userBonusBalance: null })
+    expect(result).toMatchObject({ discount: expected, promoApplied })
+    expect(Boolean(result.lineTerms)).toBe(!promoApplied)
+  })
+
   it('spreads a discount on everything over all lines', async () => {
     campaign({})
     expect((await price()).discountShares?.every((share) => share > 0)).toBe(true)

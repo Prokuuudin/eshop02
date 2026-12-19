@@ -1,28 +1,28 @@
 import 'server-only'
 import type { ExtendedTransactionClient } from '@/lib/prisma'
 import type { ResolvedLineItem } from '@/lib/server-pricing'
-import { calculateDiscount } from '@/lib/promo-codes'
 import type { Product } from '@/data/products'
 import { loadEffectiveBrandLines, selectionMatches, type BrandLineMembershipDb, type EffectiveBrandLines } from '@/lib/brand-lines/brand-line-membership'
 import {
-  calculateSecondItemCampaigns,
   findOverlappingSecondItemCampaign,
   isSecondItemCampaignActive,
   normalizeSecondItemSettings,
   isSecondItemProductEligible,
   normalizeBrand as normalizeSecondItemBrand,
   SECOND_ITEM_DISCOUNT_TYPE,
+  secondItemTerms,
+  toCents,
   type SecondItemSettings,
 } from '@/lib/second-item-discount'
 import {
   BUY_X_GET_Y_TYPE,
   buyXGetYGroupKey,
   buyXGetYHints,
-  calculateBuyXGetYCampaigns,
   normalizeBuyXGetYSettings,
   type BuyXGetYRule,
   type GiftMechanic,
 } from '@/lib/buy-x-get-y'
+import { allocatePromotions, type PromotionRule, type PromotionTerm } from '@/lib/promotion-allocation'
 import { asSpecs, isVariantParent } from '@/lib/product-variants'
 
 export const PROMO_CAMPAIGNS_KEY = 'promo-campaigns'
@@ -223,8 +223,8 @@ export function isSecondItemCampaign(campaign: PromoCampaign): campaign is Promo
   return campaign?.type === SECOND_ITEM_DISCOUNT_TYPE
 }
 
-/** Deterministic order in which second-item campaigns claim cart lines. */
-export function sortSecondItemCampaigns<T extends PromoCampaign>(campaigns: T[]): T[] {
+/** Order in which applied campaigns are named. */
+function sortCampaigns<T extends PromoCampaign>(campaigns: T[]): T[] {
   return [...campaigns].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')) || a.id.localeCompare(b.id))
 }
 
@@ -287,22 +287,26 @@ export type CampaignLineDiscount = {
 }
 
 export type CampaignResult = {
+  /** The applied campaign that brings most; all of them are in the name. */
   campaignId?: string
   campaignName?: string
   discount: number
   eligibleAmount: number
-  /** Lines the winning percent campaign covers; second-item and gift campaigns report lineDiscounts. */
+  /** Lines of a percent campaign that applies alone; every other result reports lineDiscounts. */
   eligibleIndexes?: number[]
   freeShipping: boolean
-  /** Per-line split; only second-item and buy_x_get_y campaigns produce one. */
+  /** Split of the discount by line and campaign; a line may have several entries. */
   lineDiscounts?: CampaignLineDiscount[]
-  /** Set only when buy_x_get_y campaigns won: the rules of every line that takes part, paid or free. */
+  /** Set only when a gift applies: the gift rules of every line they cover, paid or free. */
   giftRules?: GiftLineRules[]
-  /** Units missing for the next free item; absent while another kind of discount is better. */
+  /** Percentage and second-item conditions per line, when the discount cannot be recalculated without them. */
+  lineTerms?: LineTerms[]
+  /** Units missing for the next free item, counted without the units another campaign discounts. */
   giftHints?: GiftHint[]
 }
 
 export type GiftLineRules = { index: number; rules: BuyXGetYRule[] }
+export type LineTerms = { index: number; terms: PromotionTerm[] }
 
 export type GiftHint = Pick<BuyXGetYRule, 'campaignId' | 'name' | 'giftMechanic' | 'buyQuantity' | 'getQuantity'> & {
   missingUnits: number
@@ -310,129 +314,125 @@ export type GiftHint = Pick<BuyXGetYRule, 'campaignId' | 'name' | 'giftMechanic'
   index?: number
 }
 
+export const isGiftRule = (rule: PromotionRule): rule is BuyXGetYRule => !('type' in rule)
+
+/** Conditions of a stored campaign for the calculation; null when they are broken or not a discount. */
+export function toPromotionRule(campaign: PromoCampaign): PromotionRule | null {
+  const base = {
+    campaignId: campaign.id, ...(campaign.name ? { name: campaign.name } : {}),
+    minOrderAmount: Math.max(0, Number(campaign.minOrderAmount) || 0),
+  }
+  if (campaign.type === BUY_X_GET_Y_TYPE) {
+    const settings = normalizeBuyXGetYSettings(campaign)
+    if (!settings.ok) return null
+    const { giftMechanic, buyQuantity, getQuantity, maxApplications } = settings.value
+    return { ...base, giftMechanic, buyQuantity, getQuantity, maxApplications }
+  }
+  if (campaign.type === SECOND_ITEM_DISCOUNT_TYPE) {
+    const terms = secondItemTerms(campaign)
+    return terms && { type: 'second_item', ...base, ...terms }
+  }
+  const percent = Math.min(100, Math.max(0, Number(campaign.discountPercent) || 0))
+  return campaign.type === 'discount' && percent > 0 ? { type: 'percent', ...base, percent } : null
+}
+
+/** Whether a discount campaign covers a cart line. */
+function isCampaignItemEligible(campaign: PromoCampaign, item: GiftEligibilityItem, effectiveBrandLines?: ReadonlySet<string>): boolean {
+  if (campaign.type === BUY_X_GET_Y_TYPE) return isBuyXGetYItemEligible(campaign, item, effectiveBrandLines)
+  if (!item.fromCatalog) return false
+  return campaign.type === SECOND_ITEM_DISCOUNT_TYPE ? isSecondItemProductEligible(campaign, item) : campaignMatchesProduct(campaign, item, effectiveBrandLines)
+}
+
+/**
+ * Discount of all running campaigns together. Campaigns on different products add up, a unit
+ * never gets two discounts, and the customer gets the best combination
+ * (lib/promotion-allocation.ts). A promo code competes with the result as a whole, see
+ * recomputeOrderPricing.
+ */
 export async function evaluatePromoCampaigns(
   items: ResolvedLineItem[],
   db: CampaignDb,
   now = new Date(),
 ): Promise<CampaignResult> {
   const campaigns = await readPromoCampaigns(db)
-  const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
-  let best: CampaignResult = { discount: 0, eligibleAmount: 0, freeShipping: false }
   const brandLines = await loadCampaignBrandLines(db, campaigns, items.map((item) => item.id), now)
+  const result: CampaignResult = { freeShipping: false, ...evaluateDiscounts(items, campaigns, brandLines, now) }
 
+  const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
   for (const campaign of campaigns) {
-    if (!campaign || !isCampaignActive(campaign, now)) continue
+    if (campaign?.type !== 'free_shipping' || !isCampaignActive(campaign, now)) continue
     if (subtotal < Math.max(0, Number(campaign.minOrderAmount) || 0)) continue
-    if (campaign.type !== 'discount' && campaign.type !== 'free_shipping') continue
-
-    const eligibleIndexes = items.flatMap((item, index) =>
-      item.fromCatalog && campaignMatchesProduct(campaign, item, brandLines?.get(item.id)) ? [index] : [])
-    const eligibleItems = eligibleIndexes.map((index) => items[index])
-    const eligibleAmount = Math.round(eligibleItems.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100) / 100
+    const eligibleAmount = grossOf(items.filter((item) => isCampaignItemEligible(campaign, item, brandLines?.get(item.id))))
     if (eligibleAmount <= 0) continue
-
-    const discount = campaign.type === 'discount'
-      ? calculateDiscount(eligibleAmount, Math.min(100, Math.max(0, Number(campaign.discountPercent) || 0)))
-      : 0
-    if (campaign.type === 'discount' && discount > best.discount) {
-      best = { ...best, campaignId: campaign.id, campaignName: campaign.name, discount, eligibleAmount, eligibleIndexes }
-    }
-    if (campaign.type === 'free_shipping' && !best.freeShipping) {
-      best = {
-        ...best,
-        campaignId: best.campaignId ?? campaign.id,
-        campaignName: best.campaignName ?? campaign.name,
-        eligibleAmount: Math.max(best.eligibleAmount, eligibleAmount),
-        freeShipping: true,
-      }
+    return {
+      ...result,
+      campaignId: result.campaignId ?? campaign.id,
+      campaignName: result.campaignName ?? campaign.name,
+      eligibleAmount: Math.max(result.eligibleAmount, eligibleAmount),
+      freeShipping: true,
     }
   }
-
-  // Second-item campaigns of different brands add up; together they compete with the best
-  // percentage campaign (and, in server-pricing, with the promo code) as one discount.
-  const secondItemCampaigns = sortSecondItemCampaigns(campaigns
-    .filter((campaign) => isSecondItemCampaign(campaign) && isCampaignActive(campaign, now)
-      && subtotal >= Math.max(0, Number(campaign.minOrderAmount) || 0)))
-  if (secondItemCampaigns.length > 0) {
-    const secondItem = calculateSecondItemCampaigns(secondItemCampaigns, items)
-    if (secondItem.discountCents / 100 > best.discount) {
-      const applied = secondItemCampaigns.filter((campaign) => secondItem.campaignIds.includes(campaign.id))
-      best = {
-        ...best,
-        campaignId: applied[0].id,
-        campaignName: applied.map((campaign) => campaign.name).filter(Boolean).join(', ') || undefined,
-        discount: secondItem.discountCents / 100,
-        eligibleAmount: secondItem.eligibleCents / 100,
-        eligibleIndexes: undefined,
-        lineDiscounts: secondItem.lines.map((line) => ({
-          index: line.index,
-          campaignId: line.campaignId,
-          discountedUnits: line.discountedUnits,
-          discount: line.discountCents / 100,
-        })),
-      }
-    }
-  }
-
-  const gifts = evaluateGiftLines(items, campaigns, brandLines, now)
-  if (gifts && gifts.discount > best.discount) {
-    best = { ...best, eligibleIndexes: undefined, ...gifts }
-  } else if (gifts?.giftHints && best.discount === 0) {
-    best = { ...best, giftHints: gifts.giftHints }
-  }
-
-  return best
+  return result
 }
 
-/**
- * buy_x_get_y campaigns: they add up across products and compete with the other campaigns as
- * one discount. Returns null when no such campaign is running.
- */
-function evaluateGiftLines(
+const grossOf = (items: ResolvedLineItem[]): number => items.reduce((sum, item) => sum + toCents(item.price) * item.quantity, 0) / 100
+
+/** All discount campaigns that run at `now`; free shipping is not a discount. */
+function evaluateDiscounts(
   items: ResolvedLineItem[],
   campaigns: PromoCampaign[],
   brandLines: EffectiveBrandLines | undefined,
   now: Date,
-): Omit<CampaignResult, 'freeShipping'> | null {
-  const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
-  const giftCampaigns = sortSecondItemCampaigns(campaigns
-    .filter((campaign) => campaign?.type === BUY_X_GET_Y_TYPE && isCampaignActive(campaign, now)
-      && subtotal >= Math.max(0, Number(campaign.minOrderAmount) || 0)))
-    .flatMap((campaign) => {
-      const settings = normalizeBuyXGetYSettings(campaign)
-      if (!settings.ok) return []
-      const lines = items.flatMap((item, index) => isBuyXGetYItemEligible(campaign, item, brandLines?.get(item.id))
-        ? [{ index, key: buyXGetYGroupKey(item.id, item.variantKey), quantity: item.quantity, price: item.price }] : [])
-      const { giftMechanic, buyQuantity, getQuantity, maxApplications } = settings.value
-      const rule: BuyXGetYRule = {
-        campaignId: campaign.id, ...(campaign.name ? { name: campaign.name } : {}),
-        giftMechanic, buyQuantity, getQuantity, maxApplications, minOrderAmount: Math.max(0, Number(campaign.minOrderAmount) || 0),
-      }
-      return [{ id: campaign.id, settings: settings.value, lines, rule }]
-    })
-  if (giftCampaigns.length === 0) return null
-
-  const gifts = calculateBuyXGetYCampaigns(giftCampaigns)
-  const applied = giftCampaigns.filter((campaign) => gifts.campaignIds.includes(campaign.id))
-  const giftRules = items.flatMap((_, index) => {
-    const rules = applied.filter((campaign) => campaign.lines.some((line) => line.index === index)).map((campaign) => campaign.rule)
-    return rules.length > 0 ? [{ index, rules }] : []
+): Omit<CampaignResult, 'freeShipping'> {
+  const subtotalCents = toCents(grossOf(items))
+  const running = sortCampaigns(campaigns.filter((campaign) => campaign && isCampaignActive(campaign, now))).flatMap((campaign) => {
+    const rule = toPromotionRule(campaign)
+    return rule && subtotalCents >= toCents(rule.minOrderAmount) ? [{ campaign, rule }] : []
   })
-  const giftHints = giftCampaigns.flatMap(({ id, settings, lines, rule }) => {
-    const free = lines.filter((line) => !gifts.usedBy.some((used) => used.index === line.index && used.campaignId !== id))
-    const { name, giftMechanic, buyQuantity, getQuantity } = rule
-    return buyXGetYHints(settings, free).map((hint) => ({ campaignId: id, ...(name ? { name } : {}), giftMechanic, buyQuantity, getQuantity, ...hint }))
+  if (running.length === 0) return { discount: 0, eligibleAmount: 0 }
+
+  const lines = items.map((item, index) => ({
+    index, key: buyXGetYGroupKey(item.id, item.variantKey), quantity: item.quantity, price: item.price,
+    rules: running.filter(({ campaign }) => isCampaignItemEligible(campaign, item, brandLines?.get(item.id))).map(({ rule }) => rule),
+  }))
+  const allocation = allocatePromotions(lines, subtotalCents)
+  const applied = running.map(({ rule }) => rule).filter((rule) => allocation.campaignIds.includes(rule.campaignId))
+
+  // Units that another campaign already discounts are not promised to a gift.
+  const giftHints = running.flatMap(({ rule }) => {
+    if (!isGiftRule(rule)) return []
+    const free = lines.filter((line) => line.rules.includes(rule)).map((line) => ({
+      ...line,
+      quantity: line.quantity - allocation.used.reduce((sum, used) => sum + (used.index === line.index && used.campaignId !== rule.campaignId ? used.units : 0), 0),
+    }))
+    const { campaignId, name, giftMechanic, buyQuantity, getQuantity } = rule
+    return buyXGetYHints(rule, free).map((hint) => ({ campaignId, ...(name ? { name } : {}), giftMechanic, buyQuantity, getQuantity, ...hint }))
+  })
+  const hints = giftHints.length > 0 ? { giftHints } : {}
+  if (applied.length === 0) return { discount: 0, eligibleAmount: 0, ...hints }
+
+  const common = {
+    campaignId: allocation.campaignIds[0],
+    campaignName: applied.map((rule) => rule.name).filter(Boolean).join(', ') || undefined,
+    discount: allocation.discountCents / 100,
+    eligibleAmount: grossOf(items.filter((_, index) => applied.some((rule) => lines[index].rules.includes(rule)))),
+    ...hints,
+  }
+  const percentages = applied.filter((rule) => !isGiftRule(rule) && rule.type === 'percent').length
+  if (percentages === 1 && applied.length === 1) {
+    return { ...common, eligibleIndexes: allocation.used.map((used) => used.index) }
+  }
+  const gifts = applied.some(isGiftRule)
+  const perLine = <T extends PromotionRule>(matches: (rule: PromotionRule) => rule is T) => lines.flatMap(({ index, rules }) => {
+    const own = rules.filter(matches)
+    return own.length > 0 ? [{ index, own }] : []
   })
   return {
-    ...(applied.length > 0 ? {
-      campaignId: gifts.campaignIds[0],
-      campaignName: applied.map((campaign) => campaign.rule.name).filter(Boolean).join(', ') || undefined,
-      lineDiscounts: gifts.lines.map(({ index, campaignId, discountedUnits, discountCents }) => ({ index, campaignId, discountedUnits, discount: discountCents / 100 })),
-      giftRules,
-    } : {}),
-    discount: gifts.discountCents / 100,
-    eligibleAmount: gifts.eligibleCents / 100,
-    ...(giftHints.length > 0 ? { giftHints } : {}),
+    ...common,
+    lineDiscounts: allocation.lines.map(({ index, campaignId, discountedUnits, discountCents }) => ({ index, campaignId, discountedUnits, discount: discountCents / 100 })),
+    ...(gifts ? { giftRules: perLine(isGiftRule).map(({ index, own }) => ({ index, rules: own })) } : {}),
+    ...(gifts || percentages > 0
+      ? { lineTerms: perLine((rule): rule is PromotionTerm => !isGiftRule(rule)).map(({ index, own }) => ({ index, terms: own })) } : {}),
   }
 }
 
@@ -441,25 +441,23 @@ function evaluateGiftLines(
  * discount, but the customer gets the same free units as in the shop.
  */
 export async function evaluateGiftCampaigns(items: ResolvedLineItem[], db: CampaignDb, now = new Date()): Promise<CampaignResult> {
-  const empty: CampaignResult = { discount: 0, eligibleAmount: 0, freeShipping: false }
-  if (!isBuyXGetYEnabled()) return empty
-  const campaigns = await readPromoCampaigns(db)
-  const gifts = evaluateGiftLines(items, campaigns, await loadCampaignBrandLines(db, campaigns, items.map((item) => item.id), now), now)
-  return { ...empty, ...gifts }
+  if (!isBuyXGetYEnabled()) return { discount: 0, eligibleAmount: 0, freeShipping: false }
+  const campaigns = (await readPromoCampaigns(db)).filter((campaign) => campaign?.type === BUY_X_GET_Y_TYPE)
+  return { freeShipping: false, ...evaluateDiscounts(items, campaigns, await loadCampaignBrandLines(db, campaigns, items.map((item) => item.id), now), now) }
 }
 
 /**
- * Products that take part in the stored campaigns now. Used when staff add a new product to an
- * order whose gift is recalculated; a campaign deleted meanwhile takes no new products.
+ * Products that the given stored campaigns cover now. Used when staff add a new product to an
+ * order whose campaigns are recalculated; a campaign deleted meanwhile takes no new products.
  */
-export async function findGiftCampaignProducts(
+export async function findCampaignProducts(
   items: ResolvedLineItem[],
   campaignIds: readonly string[],
   db: CampaignDb,
 ): Promise<Map<string, Set<string>>> {
-  const campaigns = (await readPromoCampaigns(db)).filter((campaign) => campaign?.type === BUY_X_GET_Y_TYPE && campaignIds.includes(campaign.id))
+  const campaigns = (await readPromoCampaigns(db)).filter((campaign) => campaign && campaignIds.includes(campaign.id))
   const brandLines = campaigns.some((campaign) => campaignBrandLineIds(campaign).length > 0)
     ? await loadEffectiveBrandLines(db, items.map((item) => item.id)) : undefined
   return new Map(campaigns.map((campaign) => [campaign.id, new Set(items
-    .filter((item) => isBuyXGetYItemEligible(campaign, item, brandLines?.get(item.id))).map((item) => item.id))]))
+    .filter((item) => isCampaignItemEligible(campaign, item, brandLines?.get(item.id))).map((item) => item.id))]))
 }

@@ -7,7 +7,7 @@ import { DeliveryLocationPicker } from '@/components/DeliveryLocationPicker';
 import { Input } from '@/components/ui/input';
 import { useShippingSettings } from '@/lib/use-shipping-settings';
 import { checkoutDeliveryMethodIds, DELIVERY_METHOD_LABEL_KEYS, requiresDeliveryLocation, isDeliveryConfigured, isLegacyCourierMethod, calcDeliveryFee, type CheckoutDeliveryMethod } from '@/lib/delivery';
-import { calculateOrderEditSummary, willRecalculateGift, willRecalculateSecondItemDiscount } from './order-edit-summary';
+import { calculateOrderEditSummary, willRecalculateCampaigns, willRecalculateGift, willRecalculateSecondItemDiscount } from './order-edit-summary';
 import type { useAdminOrdersPage } from './useAdminOrdersPage';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import { localizeVariantLabel } from '@/lib/variant-group-label';
@@ -287,6 +287,15 @@ export function OrderEditForm({ order, state }: { order: Order; state: OrdersSta
                                                                             'Бесплатные товары акции будут пересчитаны при сохранении — скидка и итог могут измениться.',
                                                                             'The free items of the campaign are recalculated on save — the discount and total may change.',
                                                                             'Akcijas bezmaksas preces tiks pārrēķinātas saglabājot — atlaide un kopsumma var mainīties.'
+                                                                        )}
+                                                                    </p>
+                                                                )}
+                                                                {willRecalculateCampaigns(order, editItems) && (
+                                                                    <p role="status" className="order-edit-summary__campaigns-note max-w-[260px] text-xs text-amber-700 dark:text-amber-400">
+                                                                        {l(
+                                                                            'Скидки акций будут пересчитаны при сохранении — скидка и итог могут измениться.',
+                                                                            'The campaign discounts are recalculated on save — the discount and total may change.',
+                                                                            'Akciju atlaides tiks pārrēķinātas saglabājot — atlaide un kopsumma var mainīties.'
                                                                         )}
                                                                     </p>
                                                                 )}

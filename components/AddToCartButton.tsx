@@ -5,7 +5,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { localizeVariantGroupName } from '@/lib/variant-group-label'
 import { Product, SelectedVariant } from '@/data/products'
 import { Button } from './ui/button'
-import { buildLineKey, useCart } from '@/lib/cart-store'
+import { buildCartLineKey, useCart } from '@/lib/cart-store'
 import { useToast } from '@/lib/toast-context'
 import { useAuthStore } from '@/lib/auth-store'
 import { getMinimumOrderQuantity, calculatePrice } from '@/lib/customer-segmentation'
@@ -106,7 +106,7 @@ export default function AddToCartButton({ product, selectedVariants, onQuantityC
 
     if (!addItem(product, quantity, selectedVariants)) return
     const addedLine = useCart.getState().items.find(
-      (item) => item.lineKey === buildLineKey(product.id, selectedVariants)
+      (item) => item.lineKey === buildCartLineKey(product.id, selectedVariants)
     )
     if (addedLine) {
       trackAddToCart({

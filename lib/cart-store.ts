@@ -14,13 +14,13 @@ export const cartLimitTranslationParams = {
 export type { SelectedVariant }
 
 /** Cart keys use the canonical configuration and can be joined in checkout URLs without delimiters inside a key. */
-export function buildLineKey(id: string, selectedVariants?: Parameters<typeof buildProductConfigurationKey>[1]): string {
+export function buildCartLineKey(id: string, selectedVariants?: Parameters<typeof buildProductConfigurationKey>[1]): string {
   if (!selectedVariants?.length) return encodeURIComponent(id)
   return `variant:${encodeURIComponent(buildProductConfigurationKey(id, selectedVariants))}`
 }
 
 /** Preserve the existing stored order-line reference format for orders and staff edits. */
-export function buildOrderLineKey(id: string, selectedVariants?: SelectedVariant[]): string {
+export function buildLineKey(id: string, selectedVariants?: SelectedVariant[]): string {
   if (!selectedVariants || selectedVariants.length === 0) return id
   return id + '::' + selectedVariants.map((v) => `${v.groupName}=${v.value}`).join(',')
 }
@@ -128,7 +128,7 @@ function normalizeCart(lines: CartLine[], details: Record<string, CartLineDetail
       normalized.push(line)
       continue
     }
-    const key = buildLineKey(line.id, line.selectedVariants)
+    const key = buildCartLineKey(line.id, line.selectedVariants)
     if (key !== line.lineKey) {
       const aliases = restoredLineKeys[line.lineKey] ?? []
       if (!aliases.includes(key)) restoredLineKeys[line.lineKey] = [...aliases, key]
@@ -144,7 +144,7 @@ function normalizeCart(lines: CartLine[], details: Record<string, CartLineDetail
       normalized.push(entry)
     }
     const detail = details[line.lineKey]
-    if (detail && !normalizedDetails[key] && buildLineKey(detail.id, detail.selectedVariants) === key) {
+    if (detail && !normalizedDetails[key] && buildCartLineKey(detail.id, detail.selectedVariants) === key) {
       normalizedDetails[key] = { ...detail, lineKey: key }
     }
   }
@@ -155,7 +155,7 @@ function buildLineDetails(product: AddableProduct, selectedVariants?: SelectedVa
   const variants = selectedVariants?.length ? selectedVariants : undefined
   return {
     id: product.id,
-    lineKey: buildLineKey(product.id, variants),
+    lineKey: buildCartLineKey(product.id, variants),
     selectedVariants: variants,
     variantLabel: variants ? variants.map((v) => `${v.groupName}: ${v.value}`).join(', ') : undefined,
     titleKey: product.titleKey,
@@ -218,7 +218,7 @@ export function migrateCartState(persistedState: unknown, version: number, curre
     .filter((item) => typeof item.id === 'string' && Number(item.quantity) > 0)
     .map((item) => (typeof item.lineKey === 'string' && item.lineKey.length > 0
       ? item
-      : { ...item, lineKey: buildLineKey(item.id as string, item.selectedVariants as SelectedVariant[] | undefined) }
+      : { ...item, lineKey: buildCartLineKey(item.id as string, item.selectedVariants as SelectedVariant[] | undefined) }
     )) as unknown as CartItem[]
   if (!currentUserId || items.length === 0) {
     return { ownerId: currentUserId, linesByUser: {}, details: {} } satisfies PersistedCartState
@@ -391,7 +391,7 @@ export const useCart = create<CartStore>()(
         const user = typeof window === 'undefined' ? null : getCurrentUser()
         if (user && get().ownerId !== user.id) void get().syncCartUser(user.id)
         if (!get().ownerId) return false
-        const canonicalItems = items.map((item) => ({ ...item, lineKey: buildLineKey(item.id, item.selectedVariants) }))
+        const canonicalItems = items.map((item) => ({ ...item, lineKey: buildCartLineKey(item.id, item.selectedVariants) }))
         const normalized = normalizeCart(canonicalItems.map(toCartLine), Object.fromEntries(canonicalItems.map((item) => [item.lineKey, toLineDetails(item)])))
         if (!isBoundedCart(normalized.lines)) {
           set((state) => ({ limitWarning: state.limitWarning + 1 }))

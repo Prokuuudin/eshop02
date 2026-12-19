@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildLineKey, type CartItem } from './cart-store'
+import { buildCartLineKey, type CartItem } from './cart-store'
 import { getCartDrawerSummary } from './cart-drawer-summary'
 
 const item = (lineKey: string, price: number, quantity = 1): CartItem => ({
@@ -38,7 +38,7 @@ describe('getCartDrawerSummary', () => {
   })
 
   it('builds an encoded checkout URL for variant line keys', () => {
-    const key = buildLineKey('product', [{ groupName: 'size', value: 'L' }, { groupName: 'color', value: 'red' }])
+    const key = buildCartLineKey('product', [{ groupName: 'size', value: 'L' }, { groupName: 'color', value: 'red' }])
     const summary = getCartDrawerSummary([item(key, 10), item('other', 20)], [])
     const selected = new URL(summary.checkoutHref, 'https://shop.test').searchParams.get('items')?.split(',')
     expect(selected).toEqual([key, 'other'])

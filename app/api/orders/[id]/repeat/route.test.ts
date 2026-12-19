@@ -17,7 +17,7 @@ vi.mock('@/lib/prisma', () => ({ prisma: { product: { findMany: findManyMock } }
 vi.mock('@/lib/observability', () => ({ logApiError: vi.fn() }))
 
 import { POST } from './route'
-import { buildLineKey } from '@/lib/cart-store'
+import { buildCartLineKey } from '@/lib/cart-store'
 
 const request = new NextRequest('https://shop.test/api/orders/o1/repeat', { method: 'POST' })
 const context = { params: Promise.resolve({ id: 'o1' }) }
@@ -76,7 +76,7 @@ describe('POST /api/orders/[id]/repeat', () => {
     }])
 
     const body = await (await POST(request, context)).json()
-    expect(body.items).toEqual([expect.objectContaining({ price: 19, lineKey: buildLineKey('p1', [{ groupName: 'Size', value: 'L' }]), selectedVariants: [{ groupName: 'Size', value: 'L', priceAdjustment: 9 }] })])
+    expect(body.items).toEqual([expect.objectContaining({ price: 19, lineKey: buildCartLineKey('p1', [{ groupName: 'Size', value: 'L' }]), selectedVariants: [{ groupName: 'Size', value: 'L', priceAdjustment: 9 }] })])
     expect(body.changes).toEqual([expect.objectContaining({ type: 'price_changed', oldValue: 17, newValue: 19 })])
     expect(body.unavailableItems).toHaveLength(2)
   })

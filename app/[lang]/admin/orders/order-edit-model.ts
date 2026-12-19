@@ -1,6 +1,6 @@
 import type { Order } from '@/lib/orders-store';
 import type { SelectedVariant } from '@/data/products';
-import { buildOrderLineKey } from '@/lib/cart-store';
+import { buildLineKey } from '@/lib/cart-store';
 import { getMissingRequiredGroups, variantUnitPrice } from '@/lib/product-variants';
 import type { CatalogProduct, EditItem } from './order-config';
 
@@ -46,7 +46,7 @@ export function canAddWithVariants(product: CatalogProduct, selected: SelectedVa
 
 /** Price shown in the form only; the server prices the line again from the product. */
 export function addProductToEditItems(items: EditItem[], product: CatalogProduct, selectedVariants: SelectedVariant[] = []): EditItem[] {
-    const lineKey = buildOrderLineKey(product.id, selectedVariants);
+    const lineKey = buildLineKey(product.id, selectedVariants);
     const existing = items.find((item) => item.lineKey === lineKey);
     if (existing) {
         return items.map((item) => item.lineKey === lineKey

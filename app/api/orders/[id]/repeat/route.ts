@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { getServerUser } from '@/lib/server-auth'
 import { toNum } from '@/lib/decimal'
 import { buildLineKey, type CartItem, type SelectedVariant } from '@/lib/cart-store'
-import { sumPriceAdjustment } from '@/lib/product-variants'
+import { resolveVariantsForSale, variantUnitPrice } from '@/lib/product-variants'
 import { calculatePrice } from '@/lib/customer-segmentation'
 import { logApiError } from '@/lib/observability'
 import { PURCHASABLE_PRODUCT_WHERE } from '@/lib/product-sellability'
@@ -56,7 +56,7 @@ export async function POST(_request: NextRequest, context: Context): Promise<Nex
         id: true, title: true, titleKey: true, titleEn: true, titleLv: true,
         brand: true, image: true, images: true, price: true, stock: true,
         bonusRate: true, bulkPricingTiers: true, minOrderQuantities: true,
-        category: true, sku: true,
+        category: true, sku: true, technicalSpecs: true,
       },
     })
     const byId = new Map(products.map((product) => [product.id, product]))
@@ -68,15 +68,16 @@ export async function POST(_request: NextRequest, context: Context): Promise<Nex
       if (typeof snapshot.id !== 'string') continue
       const product = byId.get(snapshot.id)
       const oldTitle = typeof snapshot.title === 'string' ? snapshot.title : snapshot.id
-      if (!product || product.stock <= 0) {
+      // The ordered options at their current price: checkout charges exactly these.
+      const selectedVariants = product && resolveVariantsForSale({ price: toNum(product.price), technicalSpecs: product.technicalSpecs }, snapshot.selectedVariants)
+      if (!product || product.stock <= 0 || !selectedVariants) {
         unavailableItems.push({ id: snapshot.id, title: oldTitle })
         continue
       }
 
       const requestedQuantity = Math.max(1, Math.floor(Number(snapshot.quantity) || 1))
       const quantity = Math.min(requestedQuantity, product.stock)
-      const selectedVariants = Array.isArray(snapshot.selectedVariants) ? snapshot.selectedVariants : undefined
-      const price = toNum(product.price) + sumPriceAdjustment(selectedVariants ?? [])
+      const price = variantUnitPrice(toNum(product.price), selectedVariants)
       const currentBulkTiers = bulkTiers(product.bulkPricingTiers)
       const effectivePrice = calculatePrice({ price, bulkPricingTiers: currentBulkTiers }, quantity)
       const oldPrice = Number(snapshot.price)
@@ -90,7 +91,7 @@ export async function POST(_request: NextRequest, context: Context): Promise<Nex
       items.push({
         id: product.id,
         lineKey: buildLineKey(product.id, selectedVariants),
-        selectedVariants,
+        selectedVariants: selectedVariants.length > 0 ? selectedVariants : undefined,
         variantLabel: snapshot.variantLabel,
         titleKey: product.titleKey ?? undefined,
         title: product.title,

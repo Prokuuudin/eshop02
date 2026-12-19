@@ -30,8 +30,10 @@ import {
   getServerPromoDiscountPct,
   recomputeOrderPricing,
   evaluatePromoCode,
+  InvalidVariantSelectionError,
   ProductUnavailableError,
 } from './server-pricing'
+import { buildVariantKey } from './product-variants'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -759,14 +761,14 @@ describe('recomputeOrderPricing — buy_x_get_y campaigns', () => {
   })
 
   it('separates the variants of one product for identical products', async () => {
-    productFindManyMock.mockResolvedValue([row('a', 10)])
+    productFindManyMock.mockResolvedValue([row('a', 10, { technicalSpecs: { __variantGroupsJson: JSON.stringify([{ name: 'Color', required: true, options: [{ value: 'Red' }, { value: 'Blue' }] }]) } })])
     promoCodeFindFirstMock.mockResolvedValue(null)
     campaigns({ ...gift, giftMechanic: 'same_product' })
     const price = (blueKey: string) => recomputeOrderPricing({
-      items: [{ id: 'a', quantity: 2, variantKey: 'a::Color=Red' }, { id: 'a', quantity: 1, variantKey: blueKey }], deliveryMethod: 'pickup', userBonusBalance: null,
+      items: [{ id: 'a', quantity: 2, variantKey: '[["Color","Red"]]' }, { id: 'a', quantity: 1, variantKey: blueKey }], deliveryMethod: 'pickup', userBonusBalance: null,
     })
-    expect((await price('a::Color=Blue')).discount).toBe(0)
-    expect((await price('a::Color=Red')).discount).toBe(10)
+    expect((await price('[["Color","Blue"]]')).discount).toBe(0)
+    expect((await price('[["Color","Red"]]')).discount).toBe(10)
   })
 
   it('changes nothing while the switch is off', async () => {
@@ -942,7 +944,7 @@ describe('getCatalogPrices — variant-linked products', () => {
     await expect(order('vp-c1')).rejects.toBeInstanceOf(ProductUnavailableError)
   })
 
-  it('prices a legacy product with text options exactly as before, with no parent lookup', async () => {
+  it('sells a product with optional text options without a choice, with no parent lookup', async () => {
     table([{ ...base, id: 'legacy', price: 25, isActive: true, isDeleted: false, technicalSpecs: {
       __variantGroupsJson: JSON.stringify([{ name: 'Size', required: false, options: [{ value: '500ml', priceAdjustment: -5 }, { value: '1000ml' }] }]),
     } }])
@@ -955,5 +957,107 @@ describe('getCatalogPrices — variant-linked products', () => {
     table([{ ...base, id: 'odd', price: 4, isActive: true, isDeleted: false, technicalSpecs: ['x'] as never }])
     const r = await order('odd')
     expect(r.items[0]).toMatchObject({ id: 'odd', price: 4 })
+  })
+})
+
+describe('surcharge of a text variant option', () => {
+  const SPECS = { __variantGroupsJson: JSON.stringify([
+    { name: 'Size', required: true, options: [{ value: 'M' }, { value: 'L', priceAdjustment: 7 }, { value: 'S', priceAdjustment: -5.5 }] },
+    { name: 'Base', required: false, options: [{ value: 'Steel', priceAdjustment: 2.25 }] },
+  ]) }
+  const row = (over: Record<string, unknown> = {}) => ({
+    id: 'text', price: 20, oldPrice: null, brand: 'Synthetic', category: 'hair', bulkPricingTiers: null, bonusRate: null,
+    isActive: true, isDeleted: false, externalId: null, erpPriceMissing: false, manualPriceApproved: false, manualApprovedPrice: null,
+    technicalSpecs: SPECS, ...over,
+  })
+  const line = (quantity: number, ...selected: Array<[string, string]>) => ({
+    id: 'text', quantity, variantKey: buildVariantKey(selected.map(([groupName, value]) => ({ groupName, value }))),
+  })
+  const order = (items: Array<ReturnType<typeof line>>, promoCode?: string) =>
+    recomputeOrderPricing({ items, promoCode, deliveryMethod: 'pickup', userBonusBalance: null })
+
+  beforeEach(() => {
+    productFindManyMock.mockResolvedValue([row()])
+    promoCodeFindFirstMock.mockResolvedValue(null)
+    keyValueSettingFindUniqueMock.mockResolvedValue(null)
+  })
+
+  it.each([
+    ['a surcharge', [['Size', 'L']], 27],
+    ['a reduction', [['Size', 'S']], 14.5],
+    ['options of two groups', [['Size', 'L'], ['Base', 'Steel']], 29.25],
+    ['an option without one', [['Size', 'M']], 20],
+  ] as Array<[string, Array<[string, string]>, number]>)('charges the price shown in the shop for %s', async (_, selected, price) => {
+    const result = await order([line(2, ...selected)])
+    expect(result.items[0].price).toBe(price)
+    expect(result).toMatchObject({ subtotal: price * 2, total: price * 2 })
+  })
+
+  it('prices two variants of one product separately', async () => {
+    const result = await order([line(1, ['Size', 'L']), line(1, ['Size', 'S'])])
+    expect(result.items.map((item) => item.price)).toEqual([27, 14.5])
+  })
+
+  it.each([
+    ['nothing is chosen in a required group', [['Base', 'Steel']]],
+    ['nothing is chosen at all', []],
+    ['the option does not exist', [['Size', 'XXL']]],
+    ['a group is chosen twice', [['Size', 'L'], ['Size', 'S']]],
+  ] as Array<[string, Array<[string, string]>]>)('refuses the order when %s', async (_, selected) => {
+    await expect(order([line(1, ...selected)])).rejects.toMatchObject({ name: 'InvalidVariantSelectionError', items: ['text'] })
+  })
+
+  it('refuses a key that no cart makes', async () => {
+    await expect(order([{ id: 'text', quantity: 1, variantKey: 'text::Size=L' }])).rejects.toBeInstanceOf(InvalidVariantSelectionError)
+  })
+
+  it('refuses a reduction that makes the product free, and never shows a negative price', async () => {
+    productFindManyMock.mockResolvedValue([row({ price: 5 })])
+    await expect(order([line(1, ['Size', 'S'])])).rejects.toBeInstanceOf(InvalidVariantSelectionError)
+    expect((await resolveLineItems([line(1, ['Size', 'S'])]))[0].price).toBeGreaterThanOrEqual(0)
+  })
+
+  it('keeps the bulk tier in place of the price and its surcharge', async () => {
+    productFindManyMock.mockResolvedValue([row({ bulkPricingTiers: [{ quantity: 10, pricePerUnit: 15 }] })])
+    expect((await order([line(9, ['Size', 'L'])])).items[0].price).toBe(27)
+    expect((await order([line(10, ['Size', 'L'])])).items[0].price).toBe(15)
+  })
+
+  it.each([['L', 27, 32], ['S', 14.5, 19.5], ['M', 20, 25]])('moves the old price with option %s, so the product stays on sale', async (value, price, oldPrice) => {
+    productFindManyMock.mockResolvedValue([row({ oldPrice: 25 })])
+    expect((await resolveLineItems([line(1, ['Size', value])]))[0]).toMatchObject({ price, oldPrice })
+  })
+
+  it('leaves goods on sale out of a promo code that excludes them, with or without a surcharge', async () => {
+    productFindManyMock.mockResolvedValue([row({ oldPrice: 25 })])
+    promoCodeFindFirstMock.mockResolvedValue({ id: 'p', code: 'SALE', discount: 10, active: true, minOrder: 0, minEligibleAmount: 0, maxUses: null, usedCount: 0, excludeSaleItems: true })
+    expect(await order([line(1, ['Size', 'L'])], 'SALE')).toMatchObject({ discount: 0, total: 27 })
+  })
+
+  it('takes a promo code from the price with the surcharge', async () => {
+    promoCodeFindFirstMock.mockResolvedValue({ id: 'p', code: 'SALE', discount: 10, active: true, minOrder: 25, minEligibleAmount: 0, maxUses: null, usedCount: 0 })
+    expect(await order([line(1, ['Size', 'L'])], 'SALE')).toMatchObject({ discount: 2.7, total: 24.3, promoApplied: true })
+  })
+
+  it('gives the cheapest configured unit away in a buy X get Y campaign', async () => {
+    vi.stubEnv('BUY_X_GET_Y_ENABLED', 'true')
+    try {
+      keyValueSettingFindUniqueMock.mockImplementation(async ({ where }: { where: { key: string } }) => (where.key === 'promo-campaigns' ? { value: [{
+        id: 'gift', name: '2+1', description: '', type: 'buy_x_get_y', active: true, startDate: '2020-01-01', endDate: '2099-12-31', discountPercent: 0,
+        targetCategories: [], targetSubcategories: [], targetBrands: ['Synthetic'], targetBrandLineIds: [], productIds: [], excludedProductIds: [],
+        minOrderAmount: 0, giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, maxApplications: null, createdAt: '', updatedAt: '',
+      }] } : null))
+      expect(await order([line(2, ['Size', 'L']), line(1, ['Size', 'S'])])).toMatchObject({ subtotal: 68.5, discount: 14.5, total: 54 })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('takes a percent campaign from the price with the surcharge', async () => {
+    keyValueSettingFindUniqueMock.mockImplementation(async ({ where }: { where: { key: string } }) => (where.key === 'promo-campaigns' ? { value: [{
+      id: 'ten', name: 'Sale', description: '', type: 'discount', active: true, startDate: '2020-01-01', endDate: '', discountPercent: 10,
+      targetCategories: [], targetSubcategories: [], targetBrands: ['Synthetic'], minOrderAmount: 0, createdAt: '', updatedAt: '',
+    }] } : null))
+    expect(await order([line(1, ['Size', 'L'])])).toMatchObject({ subtotal: 27, discount: 2.7, total: 24.3 })
   })
 })

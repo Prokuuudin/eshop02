@@ -50,6 +50,54 @@ describe('transactional admin delivery and pricing edits', () => {
     expect(result.discount).toBe(discount)
     expect(result.total).toBe(total)
   })
+  it('keeps the surcharge of a text variant in an edited line', async () => {
+    const selectedVariants = [{ groupName: 'Size', value: 'L', priceAdjustment: 7 }]
+    const line = { ...product, price: 67, lineKey: 'p1::Size=L', variantLabel: 'Size: L', selectedVariants }
+    Object.assign(current, { items: [{ ...line, quantity: 1 }], subtotal: 67, tax: extractVat(67), total: 77, bonusSpent: 0 })
+    tx.product.findMany.mockResolvedValue([{ ...product, technicalSpecs: { __variantGroupsJson: JSON.stringify([
+      { name: 'Size', required: true, options: [{ value: 'M' }, { value: 'L', priceAdjustment: 7 }] },
+    ]) } }] as never)
+    const result = await edit({ items: [{ id: 'p1', quantity: 2, lineKey: line.lineKey, variantLabel: line.variantLabel }] })
+    expect(result.items[0]).toMatchObject({ price: 67, quantity: 2, selectedVariants })
+    expect(result.subtotal).toBe(134)
+  })
+  describe('options of the edited lines', () => {
+    const specs = (adjustment: number | null) => ({ __variantGroupsJson: JSON.stringify([
+      { name: 'Size', required: true, options: [{ value: 'M' }, { value: 'S', priceAdjustment: -5 }, ...(adjustment === null ? [] : [{ value: 'L', priceAdjustment: adjustment }])] },
+    ]) })
+    const ordered = { ...product, price: 67, lineKey: 'p1::Size=L', variantLabel: 'Size: L', selectedVariants: [{ groupName: 'Size', value: 'L', priceAdjustment: 7 }] }
+    const offer = (adjustment: number | null, rest: Record<string, unknown> = {}) => tx.product.findMany.mockResolvedValue([{ ...product, technicalSpecs: specs(adjustment), ...rest }] as never)
+    beforeEach(() => Object.assign(current, { items: [{ ...ordered, quantity: 1 }], subtotal: 67, tax: extractVat(67), total: 77, bonusSpent: 0 }))
+
+    it.each([['changed', 12], ['gone', null]])('keeps what the ordered option cost when it is %s now', async (_, adjustment) => {
+      offer(adjustment)
+      const result = await edit({ items: [{ id: 'p1', quantity: 2, lineKey: ordered.lineKey, variantLabel: 'forged', selectedVariants: [{ groupName: 'Size', value: 'S' }] }] })
+      expect(result.items).toEqual([expect.objectContaining({ price: 67, quantity: 2, lineKey: ordered.lineKey, variantLabel: 'Size: L', selectedVariants: ordered.selectedVariants })])
+    })
+    it('changes nothing in a delivery-only edit after the surcharge moved', async () => {
+      offer(12)
+      expect((await edit({ items: [{ id: 'p1', quantity: 1, lineKey: ordered.lineKey }] })).total).toBe(77)
+    })
+    it('prices a newly chosen option from the product', async () => {
+      offer(12)
+      const result = await edit({ items: [{ id: 'p1', quantity: 1, lineKey: 'p1', selectedVariants: [{ groupName: 'Size', value: 'S', priceAdjustment: -50 } as never] }] })
+      expect(result.items).toEqual([expect.objectContaining({ price: 55, lineKey: 'p1::Size=S', variantLabel: 'Size: S', selectedVariants: [{ groupName: 'Size', value: 'S', priceAdjustment: -5 }] })])
+    })
+    it.each([['no option', undefined], ['an unknown option', [{ groupName: 'Size', value: 'XXL' }]]])('refuses an added line with %s', async (_, selectedVariants) => {
+      offer(7)
+      await expect(edit({ items: [{ id: 'p1', quantity: 1, lineKey: 'p1', selectedVariants }] })).rejects.toMatchObject({ code: 'invalid_variant' })
+      expect(tx.order.update).not.toHaveBeenCalled()
+    })
+    it('refuses the same option on two lines', async () => {
+      offer(7)
+      await expect(edit({ items: [{ id: 'p1', quantity: 1, lineKey: ordered.lineKey }, { id: 'p1', quantity: 1, selectedVariants: [{ groupName: 'Size', value: 'L' }] }] })).rejects.toMatchObject({ code: 'invalid_item' })
+    })
+    it('still edits an old line that was ordered without a choice', async () => {
+      offer(7)
+      current.items = [{ ...product, quantity: 1 }]
+      expect((await edit({ items: [{ id: 'p1', quantity: 2, lineKey: 'legacy:o1:0' }] })).items[0].price).toBe(60)
+    })
+  })
   it('clears pickup on pickup → post', async () => {
     current.deliveryMethod = 'pickup'; current.pickupStoreId = 'riga-office'
     const result = await edit({ deliveryMethod: 'post', deliveryLocationId: getDeliveryLocations('post', 'LV')[0].id })

@@ -30,6 +30,7 @@ const lvCheckout: Record<string, string> = {
   'checkout.totalChanged.description': 'Kamēr noformējāt pasūtījumu, mainījās cena, atlaide vai akcijas noteikumi. Pasūtījums vēl nav izveidots — pārbaudiet jauno summu.',
   'checkout.totalChanged.confirm': 'Noformēt ar jauno summu',
   'checkout.totalChanged.back': 'Atgriezties pie pasūtījuma',
+  'checkout.errors.invalidVariant': 'Kādai precei grozā nav izvēlēts variants vai izvēlētais variants vairs nav pieejams. Izņemiet preci no groza, izvēlieties variantu preces lapā un mēģiniet vēlreiz.',
   'checkout.errors.paymentGateway': 'Neizdevās izveidot savienojumu ar Paysera. Izvēlieties bankas pārskaitījumu vai mēģiniet vēlāk.',
   'cart.title': 'Grozs',
   'cart.openFullCart': 'Atvērt pilnā ekrānā',

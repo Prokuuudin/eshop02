@@ -25,8 +25,7 @@ import {
   migrateCartState,
   restoreCartForUser,
   useCart,
-  type CartLine,
-} from './cart-store'
+  type CartLine, toAddableProduct } from './cart-store'
 import { useCartSelection } from './cart-selection-store'
 import { getCurrentUser } from '@/lib/auth'
 import { toStorefrontProduct } from '@/lib/product-sellability'
@@ -203,6 +202,24 @@ describe('per-user cart', () => {
       }),
     ])
     expect(useCart.getState().linesByUser.u1.map((line) => line.lineKey)).toEqual(['pv::Krāsu numurs=A-11'])
+  })
+
+  it('drops a line that names no option of a required group, as checkout refuses it', async () => {
+    useCart.setState({ linesByUser: { u1: [{ id: 'pv', lineKey: 'pv', quantity: 1 }, { id: 'optional', lineKey: 'optional', quantity: 1 }] } })
+    serveCatalog([
+      product('pv', 10, { technicalSpecs: variantSpecs }),
+      product('optional', 5, { technicalSpecs: { __variantGroupsJson: JSON.stringify([{ name: 'Size', required: false, options: [{ value: 'L', priceAdjustment: 1 }] }]) } }),
+    ])
+
+    expect(await loginAs('u1')).toBe(1)
+    expect(useCart.getState().items).toEqual([expect.objectContaining({ id: 'optional', price: 5 })])
+  })
+
+  it('adds an ordered variant line again at its own price, the surcharge once', () => {
+    loginAs('u1')
+    const ordered = { id: 'pv', lineKey: 'x', title: 'P', brand: 'B', price: 827.04, quantity: 1, selectedVariants: [{ groupName: 'Base', value: 'XM', priceAdjustment: 46.04 }] }
+    useCart.getState().addItem(toAddableProduct(ordered), 1, ordered.selectedVariants)
+    expect(useCart.getState().items).toEqual([expect.objectContaining({ lineKey: 'pv::Base=XM', price: 827.04 })])
   })
 
   it('drops a linked variant parent line, with or without a shade choice, and keeps its shade line', async () => {

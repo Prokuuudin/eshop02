@@ -15,7 +15,7 @@ import { evaluatePromoCampaigns, type CampaignLineDiscount, type GiftLineRules, 
 import { getValidOldPrice } from '@/lib/product-campaign-price'
 import { isPurchasable, PURCHASABLE_PRODUCT_WHERE } from '@/lib/product-sellability'
 import { loadEffectiveBrandLines, selectionMatches } from '@/lib/brand-lines/brand-line-membership'
-import { asSpecs, getVariantParentId, isValidVariantLink, isVariantParent } from '@/lib/product-variants'
+import { asSpecs, getVariantParentId, isValidVariantLink, isVariantParent, parseVariantKey, resolveVariantsForSale, variantUnitPrice } from '@/lib/product-variants'
 
 const SUBCATEGORY_BY_PRODUCT_ID = productSubcategories as Record<string, string>
 
@@ -32,9 +32,9 @@ const SUBCATEGORY_BY_PRODUCT_ID = productSubcategories as Record<string, string>
 
 type BulkTier = { quantity: number; pricePerUnit: number }
 
-type CatalogPrice = { price: number; oldPrice: number | null; brand: string; category: string; bulkPricingTiers?: BulkTier[]; bonusRate: number }
+type CatalogPrice = { price: number; oldPrice: number | null; brand: string; category: string; bulkPricingTiers?: BulkTier[]; bonusRate: number; technicalSpecs: unknown }
 
-/** variantKey tells the variants of one product apart (see buildVariantKey); it never affects the price. */
+/** variantKey names the chosen options (see buildVariantKey); what they cost is read from the product. */
 export type LineItemInput = { id: string; quantity: number; price?: number; variantKey?: string }
 export type ResolvedLineItem = {
   id: string
@@ -47,6 +47,8 @@ export type ResolvedLineItem = {
   subcategory?: string
   variantKey?: string
   fromCatalog: boolean
+  /** The choice is unknown, leaves a required group open or makes the product free: no order may contain it. */
+  invalidVariant?: boolean
 }
 
 function sanitizeBulkTiers(value: unknown): BulkTier[] | undefined {
@@ -71,6 +73,14 @@ export class ProductUnavailableError extends Error {
   constructor(readonly items: string[]) {
     super(`Products unavailable for sale: ${items.join(', ')}`)
     this.name = 'ProductUnavailableError'
+  }
+}
+
+/** A chosen option does not exist on the product, or a required one is missing (forged or stale cart). */
+export class InvalidVariantSelectionError extends Error {
+  constructor(readonly items: string[]) {
+    super(`Invalid variant selection: ${items.join(', ')}`)
+    this.name = 'InvalidVariantSelectionError'
   }
 }
 
@@ -131,13 +141,15 @@ export async function getCatalogPrices(ids: string[], db: PricingDb = prisma): P
       category: row.category,
       bulkPricingTiers: sanitizeBulkTiers(row.bulkPricingTiers),
       bonusRate: typeof row.bonusRate === 'number' ? row.bonusRate : 0,
+      technicalSpecs: row.technicalSpecs,
     })
   }
   return map
 }
 
 /**
- * Resolve each line item's unit price from the catalog (bulk-tier aware).
+ * Resolve each line item's unit price from the catalog: the price with the chosen options, or the
+ * bulk tier of the quantity, which replaces both.
  * Falls back to the sanitized client price only when the product is missing from the catalog.
  */
 export async function resolveLineItems(items: LineItemInput[], db: PricingDb = prisma): Promise<ResolvedLineItem[]> {
@@ -148,18 +160,24 @@ export async function resolveLineItems(items: LineItemInput[], db: PricingDb = p
     const catalog = prices.get(item.id)
 
     if (catalog) {
+      const requested = parseVariantKey(item.variantKey)
+      const variants = requested && resolveVariantsForSale(catalog, requested)
+      const basePrice = calculatePrice(catalog, quantity)
+      const price = calculatePrice({ ...catalog, price: variantUnitPrice(catalog.price, variants ?? []) }, quantity)
+      const oldPrice = getValidOldPrice(catalog.price, catalog.oldPrice)
       return {
         id: item.id,
         quantity,
-        price: calculatePrice(catalog, quantity),
+        price,
         bonusRate: catalog.bonusRate,
         // Normalized against the base price (not the bulk-tier price) so promo
-        // `excludeSaleItems` matches what the storefront shows as a sale.
-        oldPrice: getValidOldPrice(catalog.price, catalog.oldPrice) ?? null,
+        // `excludeSaleItems` matches what the storefront shows as a sale. A surcharge moves both prices.
+        oldPrice: oldPrice == null ? null : Math.round((oldPrice + price - basePrice) * 100) / 100,
         brand: catalog.brand,
         category: catalog.category,
         subcategory: SUBCATEGORY_BY_PRODUCT_ID[item.id],
         ...(typeof item.variantKey === 'string' && item.variantKey ? { variantKey: item.variantKey } : {}),
+        ...(variants ? {} : { invalidVariant: true }),
         fromCatalog: true,
       }
     }
@@ -291,6 +309,8 @@ export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb
   // resolveLineItems exists for previews; it must never price a real order.
   const unavailable = items.filter((item) => !item.fromCatalog).map((item) => item.id)
   if (unavailable.length > 0) throw new ProductUnavailableError([...new Set(unavailable)])
+  const invalidVariants = items.filter((item) => item.invalidVariant).map((item) => item.id)
+  if (invalidVariants.length > 0) throw new InvalidVariantSelectionError([...new Set(invalidVariants)])
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
 
   const promo = await evaluatePromoCode(input.promoCode, items, { userId: input.userId, email: input.email }, db)

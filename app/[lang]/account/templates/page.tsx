@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import ConfirmActionDialog from '@/components/ConfirmActionDialog';
 import { useOrderTemplatesStore, OrderTemplate } from '@/lib/order-templates-store';
-import { useCart } from '@/lib/cart-store';
+import { toAddableProduct, useCart } from '@/lib/cart-store';
 import { useAuthStore } from '@/lib/auth-store';
 import { useLocaleHelpers } from '@/hooks/useLocaleHelpers';
 import { useToast } from '@/lib/toast-context';
@@ -252,7 +252,7 @@ export default function AccountTemplatesPage(): React.ReactElement | null {
     );
 
     const handleApply = (tpl: OrderTemplate) => {
-        tpl.items.forEach((item) => addItem(item, item.quantity));
+        tpl.items.forEach((item) => addItem(toAddableProduct(item), item.quantity, item.selectedVariants));
         showToast(t('templates.cartMerged'), 'success');
     };
 

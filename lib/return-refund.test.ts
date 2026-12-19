@@ -67,6 +67,16 @@ describe('refund amount', () => {
     expect(refund(strict, [0, 1])).toBe(0)
   })
 
+  it('keeps the stored discount of a gift campaign while none of its units come back', () => {
+    // 3 × 10 with one free unit; the other product had 10% of its own.
+    const input = order([
+      { id: 'a', price: 10, quantity: 3, promotionRules: [rule], promotionDiscount: 10, promotionDiscountedUnits: 1 },
+      { id: 'x', price: 5, quantity: 2, promotionDiscount: 1 },
+    ], { discount: 11 })
+    expect(refund(input, [0, 1])).toBe(4.5)
+    expect(refund(input, [0, 1], [before(input, [0, 1], 4.5)])).toBe(4.5)
+  })
+
   it('charges a discount only to the lines that had it', () => {
     // −35% on two units of one brand: 24.70 − 8.65; the other product was paid in full.
     const input = order([{ id: 'a', price: 12.35, quantity: 2, promotionDiscount: 8.65 }, { id: 'b', price: 9.99, quantity: 1 }], { discount: 8.65 })

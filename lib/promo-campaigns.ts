@@ -292,8 +292,8 @@ export type CampaignResult = {
   campaignName?: string
   discount: number
   eligibleAmount: number
-  /** Lines of a percent campaign that applies alone; every other result reports lineDiscounts. */
-  eligibleIndexes?: number[]
+  /** Discount of every item, euros, when a percent campaign applies alone; every other result reports lineDiscounts. */
+  discountShares?: number[]
   freeShipping: boolean
   /** Split of the discount by line and campaign; a line may have several entries. */
   lineDiscounts?: CampaignLineDiscount[]
@@ -321,6 +321,7 @@ export function toPromotionRule(campaign: PromoCampaign): PromotionRule | null {
   const base = {
     campaignId: campaign.id, ...(campaign.name ? { name: campaign.name } : {}),
     minOrderAmount: Math.max(0, Number(campaign.minOrderAmount) || 0),
+    ...(campaign.createdAt ? { createdAt: String(campaign.createdAt) } : {}),
   }
   if (campaign.type === BUY_X_GET_Y_TYPE) {
     const settings = normalizeBuyXGetYSettings(campaign)
@@ -399,11 +400,16 @@ function evaluateDiscounts(
   const applied = running.map(({ rule }) => rule).filter((rule) => allocation.campaignIds.includes(rule.campaignId))
 
   // Units that another campaign already discounts are not promised to a gift.
+  const usedUnits = items.map(() => ({ all: 0, by: new Map<string, number>() }))
+  for (const { index, campaignId, units } of allocation.used) {
+    usedUnits[index].all += units
+    usedUnits[index].by.set(campaignId, units)
+  }
   const giftHints = running.flatMap(({ rule }) => {
     if (!isGiftRule(rule)) return []
     const free = lines.filter((line) => line.rules.includes(rule)).map((line) => ({
       ...line,
-      quantity: line.quantity - allocation.used.reduce((sum, used) => sum + (used.index === line.index && used.campaignId !== rule.campaignId ? used.units : 0), 0),
+      quantity: line.quantity - usedUnits[line.index].all + (usedUnits[line.index].by.get(rule.campaignId) ?? 0),
     }))
     const { campaignId, name, giftMechanic, buyQuantity, getQuantity } = rule
     return buyXGetYHints(rule, free).map((hint) => ({ campaignId, ...(name ? { name } : {}), giftMechanic, buyQuantity, getQuantity, ...hint }))
@@ -420,7 +426,11 @@ function evaluateDiscounts(
   }
   const percentages = applied.filter((rule) => !isGiftRule(rule) && rule.type === 'percent').length
   if (percentages === 1 && applied.length === 1) {
-    return { ...common, eligibleIndexes: allocation.used.map((used) => used.index) }
+    // The shares of the calculation itself: splitting the discount again would also charge lines of
+    // a campaign whose own discount was rounded to nothing.
+    const discountShares = items.map(() => 0)
+    for (const { index, discountCents } of allocation.lines) discountShares[index] = discountCents / 100
+    return { ...common, discountShares }
   }
   const gifts = applied.some(isGiftRule)
   const perLine = <T extends PromotionRule>(matches: (rule: PromotionRule) => rule is T) => lines.flatMap(({ index, rules }) => {

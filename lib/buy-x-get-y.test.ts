@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buyXGetYGroupKey, buyXGetYHints, calculateBuyXGetY, normalizeBuyXGetYSettings,
+  buyXGetYGroupKey, buyXGetYHints, calculateBuyXGetY, limitGroups, normalizeBuyXGetYSettings,
   type BuyXGetYLine, type BuyXGetYSettings,
 } from './buy-x-get-y'
 
@@ -175,5 +175,17 @@ describe('buyXGetYHints', () => {
   it('counts every product apart for identical items and points at its line', () => {
     const same = rule(2, 1, { giftMechanic: 'same_product' })
     expect(buyXGetYHints(same, lines(['a', 10, 2], ['b', 8, 3], ['c', 5]))).toEqual([{ index: 0, missingUnits: 1 }, { index: 2, missingUnits: 2 }])
+  })
+})
+
+describe('limitGroups', () => {
+  it('gives a limit to the most valuable groups of all pools, the first pool on a tie', () => {
+    const settings = { giftMechanic: 'same_product' as const, buyQuantity: 1, getQuantity: 1, maxApplications: 3 }
+    const pool = (groups: number, unitCents: number) => ({ groups, lines: [{ quantity: groups * 2, unitCents }] })
+    expect(limitGroups([pool(1, 500), pool(5, 900), pool(5, 900)], settings)).toEqual([0, 3, 0])
+    expect(limitGroups([pool(1, 500), pool(2, 900), pool(0, 900)], settings)).toEqual([1, 2, 0])
+    // One pool of several prices: its groups get cheaper, so the other pool comes in between.
+    const mixed = { groups: 2, lines: [{ quantity: 2, unitCents: 1000 }, { quantity: 2, unitCents: 100 }] }
+    expect(limitGroups([mixed, pool(2, 300)], settings)).toEqual([1, 2])
   })
 })

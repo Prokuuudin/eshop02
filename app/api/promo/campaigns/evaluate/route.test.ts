@@ -37,6 +37,28 @@ describe('POST /api/promo/campaigns/evaluate', () => {
     expect(evaluatePromoCampaignsMock).toHaveBeenCalledWith(expect.any(Array), { marker: 'db' })
   })
 
+  it.each([
+    ['501 lines', Array.from({ length: 501 }, (_, i) => ({ id: `p${i}`, quantity: 1 }))],
+    ['10001 units of one product', [{ id: 'p1', quantity: 10_001 }]],
+    ['a line that is not an object', [null]],
+  ])('refuses %s before any work', async (_, items) => {
+    const response = await POST(new Request('http://localhost/api/promo/campaigns/evaluate', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items }),
+    }) as never)
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'invalid_items' })
+    expect(resolveLineItemsMock).not.toHaveBeenCalled()
+    expect(evaluatePromoCampaignsMock).not.toHaveBeenCalled()
+  })
+
+  it('accepts a large B2B cart', async () => {
+    const items = Array.from({ length: 500 }, (_, i) => ({ id: `p${i}`, quantity: 10_000 }))
+    const response = await POST(new Request('http://localhost/api/promo/campaigns/evaluate', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items }),
+    }) as never)
+    expect(response.status).toBe(200)
+  })
+
   it('rejects guests before resolving any catalog price', async () => {
     getServerUserMock.mockResolvedValue(null)
     const response = await POST(new Request('http://localhost/api/promo/campaigns/evaluate', {

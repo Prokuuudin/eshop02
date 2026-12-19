@@ -318,8 +318,8 @@ export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb
   // A promo code never adds up with campaigns: it replaces all of them when it is worth at least as much.
   const usePromo = promo.valid && promo.discount >= campaign.discount
   const discount = usePromo ? promo.discount : campaign.discount
-  const participants = usePromo ? promo.eligibleIndexes : campaign.eligibleIndexes
-  const discountShares = discount > 0 && participants ? splitDiscount(discount, items, participants) : undefined
+  const discountShares = !usePromo ? campaign.discountShares
+    : discount > 0 && promo.eligibleIndexes ? splitDiscount(discount, items, promo.eligibleIndexes) : undefined
 
   const delivery = campaign.freeShipping ? 0 : calcDeliveryFee(input.deliveryMethod, subtotal - discount, input.country, await getShippingSettings(db))
   // Catalog prices already include VAT — tax here is informational only, not added to the total.

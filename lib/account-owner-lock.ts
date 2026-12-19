@@ -18,7 +18,13 @@ export class AccountOwnerMissingError extends Error {
   }
 }
 
+const API_KEY_ACTOR_PREFIX = 'api_'
+/** The actor of a request made with an API key. It acts for the company and is not an account. */
+export const apiKeyActorId = (scope: string): string => `${API_KEY_ACTOR_PREFIX}${scope}`
+
 /**
+ * An API key has no account row, so there is nothing to lock: no merge can delete it.
+ *
  * `expected.email`: the address a token is about to be mailed to. Re-checked on the locked row, so a
  * reset link or invitation is never issued for an account whose email a merge or its undo changed
  * meanwhile (the lock waits for that transaction; READ COMMITTED then sees the new address).
@@ -28,6 +34,7 @@ export async function lockAccountOwner(
   userId: string,
   expected?: { email: string },
 ): Promise<void> {
+  if (userId.startsWith(API_KEY_ACTOR_PREFIX)) return
   const rows = expected
     ? await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "User" WHERE id = ${userId} AND lower(email) = lower(${expected.email}) FOR KEY SHARE`
     : await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "User" WHERE id = ${userId} FOR KEY SHARE`

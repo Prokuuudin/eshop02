@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import { getServerUser } from '@/lib/server-auth'
+import { apiKeyActorId } from '@/lib/account-owner-lock'
 
 type AuthUser = {
   id: string
@@ -110,11 +111,14 @@ export async function authenticateRequest(req: NextRequest): Promise<AuthResult>
       } as AuthResult
     }
 
+    const companyId = entry.companyId ?? headerCompany
     return {
       authenticated: true,
       user: {
-        id: `api_${apiKey.substring(0, 8)}`,
-        companyId: entry.companyId ?? headerCompany,
+        // Issued keys all begin alike, so a part of the key cannot tell two companies apart
+        // (promo codes limited per customer count by this id).
+        id: apiKeyActorId(companyId ?? 'unscoped'),
+        companyId,
         apiAccess: true,
       },
     } as AuthResult

@@ -111,8 +111,6 @@ beforeAll(async () => {
   await db.product.create({ data: { ...product, id: 'plain', title: 'Plain', price: 25.5 } })
   await db.user.create({ data: { id: 'buyer', email: 'buyer@example.test', passwordHash: 'x', platformRole: 'customer', bonusPoints: 0 } })
   await db.user.create({ data: { id: 'staff', email: 'staff@example.test', passwordHash: 'x', platformRole: 'admin' } })
-  // An order placed with an API key is stored under `api_<key prefix>`, and the owner lock needs that row.
-  await db.user.create({ data: { id: 'api_syntheti', email: 'api@example.test', passwordHash: 'x', platformRole: 'customer' } })
 }, 120_000)
 
 afterAll(async () => {

@@ -6,7 +6,7 @@
 
 ## Production
 
-* **Buy X Get Y (2026-12-20):** the owner accepted activation, verdict GO. `BUY_X_GET_Y_ENABLED=true` since 08:56:38 Riga, on the accepted release `2573b80be5960a9421c2f13332cbfe133ad3b024`. Activation changed the shared runtime `.env.local` and restarted Passenger; health, admin form and runtime flag verified, no gift campaigns created. Disable the flag and restart Passenger for feature rollback. See [activation acceptance](docs/tasks/gift-promotions-activation.md) and [administrator guide for December 18–20](docs/admin-guide-2026-12-20.md).
+* **Buy X Get Y (2026-12-20):** the owner accepted activation, verdict GO. `BUY_X_GET_Y_ENABLED=true` since 08:56:38 Riga, on the accepted release `2573b80be5960a9421c2f13332cbfe133ad3b024`. Activation changed the shared runtime `.env.local` and restarted Passenger; health, admin form and runtime flag verified, no gift campaigns created. Disable the flag and restart Passenger for feature rollback. See [activation acceptance](docs/tasks/gift-promotions-activation.md) and [compact promotion guide](docs/admin-guide-2026-12-20.md).
 
 * **Linux cutover acceptance (2026-12-11):** the owner accepted the first-day review. The previous sustained CPU load did not recur (Plesk: 8.1% mean, 17.4% p95 over 24 hours). All three scheduled jobs ran as expected: GrinS stock, GrinS client import and admin email outbox. The priority deployment follow-up is to build in a separate release directory, switch to a verified release and support fast rollback. See [the day-one results and follow-up](docs/linux-plesk-production-cutover.md#суточная-эксплуатационная-проверка-2026-12-11).
 

@@ -1,4 +1,4 @@
-﻿'use client'
+'use client'
 import React, { useCallback, useEffect, useState } from 'react'
 import AdminGate from '@/components/admin/AdminGate'
 import { Button } from '@/components/ui/button'
@@ -13,6 +13,7 @@ import { PromoProductPicker } from '@/components/admin/promo/PromoProductPicker'
 import { useAdminLocale } from '@/lib/use-admin-locale'
 import type { GiftMechanic } from '@/lib/buy-x-get-y'
 import BuyXGetYFields from './BuyXGetYFields'
+import CampaignHelp from './CampaignHelp'
 
 type CampaignType = 'discount' | 'gift' | 'bundle' | 'free_shipping' | 'second_item_discount' | 'buy_x_get_y'
 
@@ -293,6 +294,8 @@ export default function AdminCampaignsPage(): React.ReactElement {
           </div>
           <Button onClick={openCreate} disabled={showForm && !editId}>+ {l('Новая кампания', 'New campaign', 'Jauna kampaņa')}</Button>
         </div>
+
+        <CampaignHelp l={l} buyXGetYEnabled={catalogOptions.buyXGetYEnabled} />
 
         {error && (
           <div className="rounded-md bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-700 px-4 py-3 text-sm text-red-700 dark:text-red-300">

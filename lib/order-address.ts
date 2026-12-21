@@ -1,6 +1,13 @@
 import { stores } from '@/data/stores'
 import type { Order } from '@/lib/orders-store'
 
+/** A legacy pickup may have only the store's postal code in its address snapshot. */
+export function getOrderPickupStore(order: { pickupStoreId?: string | null; address: string }): (typeof stores)[number] | undefined {
+  if (order.pickupStoreId) return stores.find((candidate) => candidate.id === order.pickupStoreId)
+  const postalCode = order.address.match(/LV-\d{4}/)?.[0]
+  return postalCode === undefined ? undefined : stores.find((candidate) => candidate.address.lv.includes(postalCode))
+}
+
 function normalizeLatvianPlaceName(value: string): string {
   return value.replace(/Riga/gi, 'Rīga').replace(/Рига/gi, 'Rīga')
 }
@@ -15,12 +22,7 @@ export function formatOrderAddressLatvian(
     return [location.name, location.address, location.city, location.postalCode].filter(Boolean).join(', ')
   }
   if (order.deliveryMethod === 'pickup') {
-    const store = order.pickupStoreId
-      ? stores.find((candidate) => candidate.id === order.pickupStoreId)
-      : stores.find((candidate) => {
-          const postalCode = order.address.match(/LV-\d{4}/)?.[0]
-          return postalCode !== undefined && candidate.address.lv.includes(postalCode)
-        })
+    const store = getOrderPickupStore(order)
 
     if (store) return store.address.lv
   }

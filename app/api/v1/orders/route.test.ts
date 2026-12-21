@@ -92,6 +92,19 @@ describe('/api/v1/orders', () => {
     expect(pricingMock).toHaveBeenCalledWith(expect.objectContaining({ country }), expect.anything())
   })
 
+  it.each(['Payments.CheckMoneyOrder', 'DevPartner.Payments.PaySera', 'unknown'])(
+    'does not let a new order use the historical method %s', async (payment) => {
+      const response = await POST(request('POST', {
+        items: [{ productId: 'p1', quantity: 1 }], address: { country: 'LV' },
+        deliveryMethod: 'pickup', pickupStoreId: 'riga-office', payment,
+      }))
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({ error: 'invalid_payment_method' })
+      expect(persistMock).not.toHaveBeenCalled()
+      expect(pricingMock).not.toHaveBeenCalled()
+    },
+  )
+
   it('refuses an order above the pricing limit before any work', async () => {
     const response = await POST(request('POST', {
       items: Array.from({ length: 501 }, (_, i) => ({ productId: `p${i}`, quantity: 1 })),

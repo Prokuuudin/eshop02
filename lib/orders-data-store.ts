@@ -28,7 +28,8 @@ import { companyPromoRefusal, resolveLineItems } from '@/lib/server-pricing'
 import { splitDiscount } from '@/lib/discount-split'
 import { isSecondItemProductEligible, toCents } from '@/lib/second-item-discount'
 import { getValidOldPrice } from '@/lib/product-campaign-price'
-import { isLegacyImportedOrder } from '@/lib/order-origin'
+import { hasLegacyPaymentMethod } from '@/lib/order-origin'
+import { getOrderPickupStore } from '@/lib/order-address'
 import {
   adjustOrderStock,
   assertNoAwaitingAllocation,
@@ -512,13 +513,17 @@ export async function updateServerOrderByAdmin(
 
     // An order of the old shop has VAT on top of net prices. Today's prices include VAT, so no
     // recalculation can be right for it: only the address may change, also after the payment.
-    if (isLegacyImportedOrder(current) || !isOrderTaxIncluded({
+    if (hasLegacyPaymentMethod(current) || !isOrderTaxIncluded({
       subtotal: oldSubtotal, discount: oldDiscount, delivery: toNum(current.delivery),
       tax: toNum(current.tax), total: toNum(current.total), bonusSpent: current.bonusSpent ?? undefined,
     })) {
       const sameLines = input.items.length === currentItems.length && input.items.every((item, index) =>
-        item.id === currentItems[index].id && item.quantity === currentItems[index].quantity && !item.selectedVariants?.length)
-      if (!sameLines || input.deliveryLocationId
+        item.id === currentItems[index].id && item.quantity === currentItems[index].quantity
+        && !item.selectedVariants?.length
+        && (item.variantLabel === undefined || item.variantLabel === currentItems[index].variantLabel))
+      const changesLegacyPickup = current.deliveryMethod === 'pickup' && !current.deliveryLocation
+        && getOrderPickupStore(current)?.id !== getOrderPickupStore({ ...current, address: input.address })?.id
+      if (!sameLines || changesLegacyPickup || input.deliveryLocationId || input.deliveryLocation
         || (input.deliveryMethod && input.deliveryMethod !== current.deliveryMethod)
         || (input.pickupStoreId && input.pickupStoreId !== current.pickupStoreId)
         || (input.country && input.country !== current.country)) {

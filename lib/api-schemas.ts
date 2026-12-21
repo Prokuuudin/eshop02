@@ -1,4 +1,5 @@
 import { acceptedDeliveryMethodIds } from './delivery'
+import { hasLegacyPaymentMethod } from './order-origin'
 import { z } from 'zod'
 
 export const adminOrderCreateSchema = z.object({
@@ -21,7 +22,8 @@ export const adminOrderCreateSchema = z.object({
   deliveryLocationId: z.string().trim().max(100).optional(),
   country: z.enum(['LV', 'LT', 'EE']).optional(),
   postalCode: z.string().trim().max(50).optional(),
-  paymentMethod: z.string().trim().min(1).max(100),
+  paymentMethod: z.string().trim().min(1).max(100)
+    .refine((paymentMethod) => !hasLegacyPaymentMethod({ paymentMethod }), 'Historical payment methods are reserved for imported orders'),
   paymentStatus: z.enum(['unpaid', 'paid']).optional().default('unpaid'),
   promoCode: z.string().trim().max(64).optional(),
   discount: z.number().finite().min(0).max(1_000_000).optional().default(0),

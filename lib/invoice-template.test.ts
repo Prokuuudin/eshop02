@@ -372,6 +372,21 @@ describe('invoice totals', () => {
     ])
   })
 
+  it('keeps the historical zero VAT and cent-exact total after a provider change', () => {
+    const values = { paymentMethod: 'Payments.CheckMoneyOrder', paymentProvider: 'manual',
+      subtotal: 100.03, discount: 0.02, delivery: 5.07, tax: 0, total: 105.08 }
+    const lv = rowsOf(values)
+    const en = rowsOf(values, 'en')
+    expect(lv).toEqual([
+      ['Preces bez PVN', 10003], ['Atlaide', -2], ['Piegāde', 507], ['PVN 21%', 0], ['Pasūtījuma summa', 10508],
+    ])
+    expect(en).toEqual([
+      ['Goods excl. VAT', 10003], ['Discount', -2], ['Delivery', 507], ['VAT (21%)', 0], ['TOTAL', 10508],
+    ])
+    expectSum(lv, 'Pasūtījuma summa')
+    expectSum(en, 'TOTAL')
+  })
+
   it('keep VAT on top for an order imported from the old shop', () => {
     const rows = rowsOf({ paymentMethod: 'Payments.CheckMoneyOrder', subtotal: 110, discount: 10, delivery: 10, tax: 23.1, total: 133.1 })
     expect(rows).toEqual([

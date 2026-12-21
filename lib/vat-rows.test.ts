@@ -63,6 +63,17 @@ describe.each(Object.entries(screens))('VAT on %s', (_, render) => {
     expect(html).not.toContain('Tax (VAT)')
   })
 
+  it('keeps zero historical VAT after the provider changes and renders the stored total', () => {
+    const values = { ...imported, paymentProvider: 'manual', subtotal: 100.03, discount: 0.02, delivery: 5.07, tax: 0, total: 105.08 }
+    const html = text(render(values))
+    expect(html).not.toContain('Incl. VAT')
+    expect(html).toContain(euro(values.subtotal))
+    expect(html).toContain(euro(values.discount))
+    expect(html).toContain(euro(values.delivery))
+    expect(html).toContain(euro(values.total))
+    expect(Math.round(values.subtotal * 100) - Math.round(values.discount * 100) + Math.round(values.delivery * 100)).toBe(Math.round(values.total * 100))
+  })
+
   it('stays above the total of an imported order, where it is added', () => {
     const html = text(render(imported))
     const vat = html.search(/\|Tax \(VAT\):?\|/)

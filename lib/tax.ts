@@ -2,7 +2,7 @@
 // add tax on top of the subtotal again — this only extracts the VAT portion already
 // baked into the price, for informational display (invoices, order summaries).
 import { pointsToEuros } from './bonus-program'
-import { isLegacyImportedOrder } from './order-origin'
+import { hasLegacyPaymentMethod } from './order-origin'
 
 export const VAT_RATE = 0.21
 
@@ -44,8 +44,8 @@ export function orderVat(order: OrderTotals & { paymentProvider?: string | null;
   goodsWithoutVat: number
 } {
   const goods = Math.round((order.subtotal - order.discount) * 100) / 100
-  // Without a stored VAT the amounts of an imported order fit both models; its prices are net anyway.
-  if (!isOrderTaxIncluded(order) || (order.tax === 0 && isLegacyImportedOrder(order))) {
+  // Imported prices remain net even when the stored VAT is zero or the provider changes.
+  if (hasLegacyPaymentMethod(order) || !isOrderTaxIncluded(order)) {
     return { included: false, vat: order.tax, goodsWithoutVat: goods }
   }
   const vat = extractVat(goods)

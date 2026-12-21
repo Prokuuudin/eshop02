@@ -35,13 +35,51 @@ describe('/api/invoices tenant and money boundaries', () => {
     expect(createInvoiceInDb).not.toHaveBeenCalled()
   })
 
-  it('derives all monetary values and items from the authoritative order', async () => {
+  it.each([
+    { paymentMethod: 'Payments.CheckMoneyOrder', paymentProvider: null, tax: 21, total: 121 },
+    { paymentMethod: 'Payments.CheckMoneyOrder', paymentProvider: 'manual', tax: 0, total: 100 },
+    { paymentMethod: 'DevPartner.Payments.PaySera', paymentProvider: 'manual', tax: 21, total: 121 },
+    { paymentMethod: 'unknown', paymentProvider: 'manual', tax: 0, total: 100 },
+    { paymentMethod: 'bank', paymentProvider: 'manual', tax: 21, total: 121 },
+  ])('refuses direct corporate invoice requests for historical net prices: %o', async (historical) => {
+    vi.mocked(getServerUser).mockResolvedValue({ platformRole: 'customer', companyId: 'company-a' } as never)
+    vi.mocked(getServerOrderById).mockResolvedValue({
+      id: 'o1', subtotal: 100, discount: 0, delivery: 0, items: [], ...historical,
+    } as never)
+    vi.mocked(canAccessOrder).mockReturnValue(true)
+    const response = await POST(request('https://shop.test/api/invoices', {
+      id: 'i1', invoiceNumber: 'INV-1', companyId: 'company-a', orderId: 'o1',
+      subtotal: 121, taxAmount: 21, total: 121, paymentMethod: 'bank',
+    }))
+    expect(response.status).toBe(422)
+    expect(await response.json()).toMatchObject({
+      error: 'historical_order_invoice',
+      message: expect.stringContaining('historical net prices'),
+    })
+    expect(createInvoiceInDb).not.toHaveBeenCalled()
+  })
+
+  it('refuses a historical order even when requested by an admin', async () => {
+    vi.mocked(getServerUser).mockResolvedValue({ platformRole: 'admin' } as never)
+    vi.mocked(getServerOrderById).mockResolvedValue({
+      id: 'o1', companyId: 'company-a', paymentMethod: 'Payments.CheckMoneyOrder', paymentProvider: 'manual',
+      subtotal: 100, discount: 0, delivery: 0, tax: 0, total: 100, items: [],
+    } as never)
+    const response = await POST(request('https://shop.test/api/invoices', {
+      id: 'i1', invoiceNumber: 'INV-1', companyId: 'company-a', orderId: 'o1',
+    }))
+    expect(response.status).toBe(422)
+    expect(createInvoiceInDb).not.toHaveBeenCalled()
+  })
+
+  it.each([19.26, 0])('derives all monetary values and items from the authoritative order (stored VAT %s)', async (tax) => {
     const user = { id: 'u1', email: 'buyer@test.com', platformRole: 'customer', companyId: 'company-a' }
     vi.mocked(getServerUser).mockResolvedValue(user as never)
     vi.mocked(getServerOrderById).mockResolvedValue({
-      id: 'o1', companyId: 'company-a', subtotal: 100, tax: 21, total: 121,
+      id: 'o1', companyId: 'company-a', paymentMethod: 'bank', paymentProvider: 'manual',
+      subtotal: 121, discount: 10.01, delivery: 5.07, bonusSpent: 100, tax, total: 115.06,
       items: [
-        { id: 'p1', title: 'Product', price: 50, quantity: 2 },
+        { id: 'p1', title: 'Product', price: 60.5, quantity: 2 },
         { id: 'p2', title: 'Chair', price: 0, quantity: 1, variantLabel: 'BASE: BASE XM' },
       ],
     } as never)
@@ -54,9 +92,9 @@ describe('/api/invoices tenant and money boundaries', () => {
     }))
     expect(response.status).toBe(200)
     expect(createInvoiceInDb).toHaveBeenCalledWith(expect.objectContaining({
-      companyId: 'company-a', orderId: 'o1', subtotal: 100, taxRate: 21, taxAmount: 21, total: 121,
+      companyId: 'company-a', orderId: 'o1', subtotal: 121, taxRate: 21, taxAmount: tax, total: 115.06,
       status: 'issued', items: [
-        { productId: 'p1', productTitle: 'Product', quantity: 2, unitPrice: 50, total: 100 },
+        { productId: 'p1', productTitle: 'Product', quantity: 2, unitPrice: 60.5, total: 121 },
         { productId: 'p2', productTitle: 'Chair', variantLabel: 'BASE: BASE XM', quantity: 1, unitPrice: 0, total: 0 },
       ],
     }))

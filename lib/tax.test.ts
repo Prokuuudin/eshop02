@@ -39,7 +39,10 @@ describe('orderVat', () => {
       .toEqual({ included: false, vat: 23.1, goodsWithoutVat: 100 })
   })
 
-  it('invents no VAT for an imported order that had none', () => {
-    expect(orderVat(imported({ subtotal: 100, tax: 0, total: 100 }))).toEqual({ included: false, vat: 0, goodsWithoutVat: 100 })
+  it.each([undefined, 'manual'])('invents no VAT for imported net prices with provider %s', (paymentProvider) => {
+    const historical = { ...imported({ subtotal: 100.03, discount: 0.02, delivery: 5.07, tax: 0, total: 105.08 }), paymentProvider }
+    const vat = orderVat(historical)
+    expect(vat).toEqual({ included: false, vat: 0, goodsWithoutVat: 100.01 })
+    expect(toCents(vat.goodsWithoutVat) + toCents(historical.delivery) + toCents(vat.vat)).toBe(toCents(historical.total))
   })
 })

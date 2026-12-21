@@ -131,7 +131,7 @@ export class ExistingCheckoutOrderError extends Error {
 export class AdminOrderUpdateError extends Error {
   constructor(
     message: string,
-    readonly code: 'not_found' | 'paid_order' | 'released_stock' | 'invalid_item' | 'invalid_variant' | 'insufficient_stock' | 'awaiting_grins_sync' | 'second_item_campaign_missing'
+    readonly code: 'not_found' | 'paid_order' | 'released_stock' | 'invalid_item' | 'invalid_variant' | 'insufficient_stock' | 'awaiting_grins_sync' | 'second_item_campaign_missing' | 'imported_order_amounts'
   ) {
     super(message)
     this.name = 'AdminOrderUpdateError'
@@ -147,7 +147,8 @@ export type AdminOrderUpdateInput = {
   deliveryLocation?: import('@/lib/delivery-locations').DeliveryLocation
   deliveryLocationId?: string
   postalCode?: string
-  deliveryMethod: import('@/lib/delivery').CheckoutDeliveryMethod
+  /** Absent only for an imported order: its method is a free text of the old shop. */
+  deliveryMethod?: import('@/lib/delivery').CheckoutDeliveryMethod
 }
 
 export type PrepareOrder = (

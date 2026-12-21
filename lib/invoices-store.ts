@@ -18,10 +18,10 @@ export interface Invoice {
   orderId: string
   
   // Amount details
-  subtotal: number // Before tax
+  subtotal: number // Goods as priced in the order (VAT included), before its discount
   taxRate: number // Percentage (e.g. 18)
-  taxAmount: number
-  total: number // subtotal + tax
+  taxAmount: number // VAT contained in the goods, informational
+  total: number // To pay: goods - discount + delivery - points
   
   // Status and dates
   status: InvoiceStatus

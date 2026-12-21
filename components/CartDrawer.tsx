@@ -65,7 +65,7 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps): React.
     const selectedItems = getCartDrawerSummary(items, deselectedLineKeys).selectedItems;
     const campaignOffer = useCartCampaignOffer(selectedItems, isOpen);
     const {
-        selectedItemIds, bonusToEarn, tax, netSubtotal,
+        selectedItemIds, bonusToEarn, tax, subtotal,
         finalTotal, discount, wholesaleGuard, checkoutHref,
     } = getCartDrawerSummary(items, deselectedLineKeys, campaignOffer.discount, bonusProgram);
     const userBonusBalance = currentUser?.bonusPoints ?? 0;
@@ -347,13 +347,13 @@ export default function CartDrawer({ isOpen, onClose }: CartDrawerProps): React.
                                 </div>
                             )}
                             <div className="flex items-center justify-between">
-                                <span>{t('cart.subtotalExclVat')}</span>
+                                <span>{t('checkout.summary.items')}</span>
                                 <span className="text-sm font-medium text-foreground tabular-nums">
-                                    {formatCurrency(netSubtotal)}
+                                    {formatCurrency(subtotal)}
                                 </span>
                             </div>
                             <div className="flex items-center justify-between">
-                                <span>{t('cart.tax')}</span>
+                                <span>{t('checkout.summary.tax')}</span>
                                 <span className="text-sm font-medium text-foreground tabular-nums">
                                     {formatCurrency(tax)}
                                 </span>

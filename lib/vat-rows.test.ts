@@ -1,0 +1,89 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { translations } from '@/data/translations'
+import { formatEuro } from '@/lib/utils'
+import type { Invoice } from '@/lib/invoices-store'
+
+/** VAT inside the prices is never an addend of the total on a screen: it stands below it. */
+
+const { page } = vi.hoisted(() => ({ page: { current: {} as Record<string, unknown> } }))
+vi.mock('@/app/[lang]/order/[id]/useOrderPage', () => ({ useOrderPage: () => page.current }))
+vi.mock('@/lib/use-translation', () => ({ useTranslation: () => ({ language: 'en', t }) }))
+vi.mock('@/lib/toast-context', () => ({ useToast: () => ({ showToast: vi.fn() }) }))
+vi.mock('@/components/LocalizedLink', () => ({ default: () => null }))
+vi.mock('@/components/ReturnRequestDialog', () => ({ default: () => null }))
+vi.mock('@/app/[lang]/admin/orders/OrderEditForm', () => ({ OrderEditForm: () => null }))
+vi.mock('@/app/[lang]/admin/orders/OrderQuickActions', () => ({ OrderQuickActions: () => null }))
+vi.mock('@/app/[lang]/admin/orders/StockAcknowledgment', () => ({ StockAcknowledgment: () => null }))
+
+import OrderPage from '@/app/[lang]/order/[id]/page'
+import { OrderListItem } from '@/app/[lang]/admin/orders/OrderListItem'
+import InvoiceViewer from '@/components/InvoiceViewer'
+
+function t(key: string, fallback?: string, params: Record<string, string | number> = {}): string {
+  return (translations.en[key] ?? fallback ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]))
+}
+const euro = (value: number) => formatEuro(value, 'en-US')
+const text = (html: string) => html.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|')
+
+const goods = { id: 'o1', createdAt: '2026-12-01T10:00:00Z', items: [], firstName: 'Test', lastName: 'Buyer', email: 'a@example.test', phone: '1', address: 'x', city: 'Riga', country: 'LV', deliveryMethod: 'post', paymentStatus: 'unpaid' }
+const order = { ...goods, paymentProvider: 'manual', paymentMethod: 'bank', subtotal: 121, discount: 60.5, delivery: 10, tax: 10.5, bonusSpent: 500, total: 65.5 }
+const staffOrder = { ...order, discount: 0, delivery: 0, bonusSpent: 0, tax: 0, total: 121 }
+const imported = { ...goods, paymentMethod: 'Payments.CheckMoneyOrder', subtotal: 100, discount: 0, delivery: 0, tax: 21, total: 121 }
+
+const screens = {
+  'the order page': (values: object) => {
+    page.current = {
+      t, language: 'en', order: values, locale: 'en-US', formatCurrency: euro, timelineSteps: [], currentStatusIndex: 0, status: 'pending',
+      ...Object.fromEntries(['getDeliveryLabel', 'getPaymentLabel', 'getStatusLabel', 'getStatusClasses', 'getPaymentStatusLabel', 'getPaymentStatusClasses'].map((name) => [name, () => ''])),
+    }
+    return renderToStaticMarkup(createElement(OrderPage, { params: Promise.resolve({ id: 'o1' }), searchParams: Promise.resolve({}) }))
+  },
+  'the admin order': (values: object) => renderToStaticMarkup(createElement(OrderListItem, {
+    order: values,
+    state: {
+      getOrderStatus: () => 'pending', getOrderNote: () => '', noteDrafts: {}, locale: 'en-US',
+      expandedOrders: new Set(['o1']), selectedIds: new Set(), paymentSavingIds: new Set(), statusSavingIds: new Set(),
+    },
+  } as unknown as Parameters<typeof OrderListItem>[0])),
+}
+
+describe.each(Object.entries(screens))('VAT on %s', (_, render) => {
+  beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => undefined))
+
+  it.each([
+    ['an order with discount, delivery and points', order, 10.5],
+    ['an order staff entered, stored without VAT', staffOrder, 21],
+  ])('stands below the total as a part of the goods: %s', (__, values, vat) => {
+    const html = text(render(values))
+    const total = html.indexOf(`|${euro(values.total)}|`, html.search(/\|Total:?\|/))
+    expect(total).toBeGreaterThan(0)
+    expect(html.indexOf(`|Incl. VAT 21% on goods|${euro(vat)}|`)).toBeGreaterThan(total)
+    expect(html).not.toContain('Tax (VAT)')
+  })
+
+  it('stays above the total of an imported order, where it is added', () => {
+    const html = text(render(imported))
+    const vat = html.search(/\|Tax \(VAT\):?\|/)
+    expect(vat).toBeGreaterThan(0)
+    expect(html.search(/\|Total:?\|/)).toBeGreaterThan(vat)
+    expect(html).not.toContain('Incl. VAT')
+  })
+})
+
+describe('VAT on the invoice of a company', () => {
+  const render = (amounts: { subtotal: number; taxAmount: number; total: number }) => text(renderToStaticMarkup(createElement(InvoiceViewer, {
+    onClose: vi.fn(),
+    invoice: { id: 'i1', invoiceNumber: 'INV-1', companyId: 'c1', orderId: 'o1', taxRate: 21, status: 'issued', issuedDate: new Date(0), dueDate: new Date(0), paymentRecords: [], paidAmount: 0, remainingAmount: amounts.total, ...amounts } as Invoice,
+  })))
+
+  it('stands below the total, and the rows above add up to it', () => {
+    expect(render({ subtotal: 121, taxAmount: 10.5, total: 65.5 })).toContain(
+      `|Items incl. VAT:|${euro(121)}|Delivery, discounts and points:|${euro(-55.5)}|Total to pay:|${euro(65.5)}|Incl. VAT 21% on goods:|${euro(10.5)}|`)
+  })
+
+  it('has no adjustment row when goods are the whole total', () => {
+    expect(render({ subtotal: 121, taxAmount: 21, total: 121 })).toContain(`|Items incl. VAT:|${euro(121)}|Total to pay:|${euro(121)}|`)
+  })
+})

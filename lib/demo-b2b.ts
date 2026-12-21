@@ -51,8 +51,8 @@ const DEMO_INVOICES: DemoInvoiceSeed[] = [
     orderId: 'demo_b2b_order_001',
     subtotal: 24000,
     taxRate: 21,
-    taxAmount: 5040,
-    total: 29040,
+    taxAmount: 4165.29,
+    total: 24000,
     status: 'issued',
     issuedDate: new Date('2026-03-28T09:00:00.000Z'),
     dueDate: new Date('2026-04-27T09:00:00.000Z'),
@@ -66,8 +66,8 @@ const DEMO_INVOICES: DemoInvoiceSeed[] = [
     orderId: 'demo_b2b_order_002',
     subtotal: 16500,
     taxRate: 21,
-    taxAmount: 3465,
-    total: 19965,
+    taxAmount: 2863.64,
+    total: 16500,
     status: 'paid',
     issuedDate: new Date('2026-02-10T09:00:00.000Z'),
     dueDate: new Date('2026-03-12T09:00:00.000Z'),
@@ -77,7 +77,7 @@ const DEMO_INVOICES: DemoInvoiceSeed[] = [
       { productId: 'p6', productTitle: 'Аппарат для микродермабразии ProSkin', quantity: 2, unitPrice: 3000, total: 6000 }
     ],
     payment: {
-      amount: 19965,
+      amount: 16500,
       method: 'bank_transfer',
       reference: 'BT-DEMO-2002'
     }
@@ -86,8 +86,8 @@ const DEMO_INVOICES: DemoInvoiceSeed[] = [
     orderId: 'demo_b2b_order_003',
     subtotal: 13200,
     taxRate: 21,
-    taxAmount: 2772,
-    total: 15972,
+    taxAmount: 2290.91,
+    total: 13200,
     status: 'overdue',
     issuedDate: new Date('2026-01-15T09:00:00.000Z'),
     dueDate: new Date('2026-02-14T09:00:00.000Z'),

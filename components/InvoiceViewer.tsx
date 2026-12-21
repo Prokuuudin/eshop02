@@ -26,6 +26,9 @@ export default function InvoiceViewer({ invoice, onClose, onRecordPayment }: Inv
   const locale = getLocaleFromLanguage(language)
   const formatPrice = (value: number): string => formatEuro(value, locale)
 
+  // The invoice stores no delivery, discount or points of its order, only what they change in total.
+  const adjustments = Math.round((invoice.total - invoice.subtotal) * 100) / 100
+
   const statusLabel = t(`account.invoice.status.${invoice.status}`, invoice.status)
 
   const handleRecordPayment = (e: React.FormEvent) => {
@@ -100,14 +103,22 @@ export default function InvoiceViewer({ invoice, onClose, onRecordPayment }: Inv
               <span>{t('account.invoiceViewer.itemsTotal')}</span>
               <span>{formatPrice(invoice.subtotal)}</span>
             </div>
-            <div className="flex justify-between text-gray-700 dark:text-gray-300">
-              <span>{t('account.invoiceViewer.vatWithRate', undefined, { rate: invoice.taxRate })}</span>
-              <span>{formatPrice(invoice.taxAmount)}</span>
-            </div>
+            {adjustments !== 0 && (
+              <div className="flex justify-between text-gray-700 dark:text-gray-300">
+                <span>{t('account.invoiceViewer.adjustments')}</span>
+                <span>{formatPrice(adjustments)}</span>
+              </div>
+            )}
             <div className="border-t border-border pt-2 flex justify-between font-bold text-lg text-foreground">
               <span>{t('account.invoiceViewer.totalToPay')}</span>
               <span>{formatPrice(invoice.total)}</span>
             </div>
+            {invoice.taxAmount > 0 && (
+              <div className="flex justify-between text-sm text-muted-foreground">
+                <span>{t('account.invoiceViewer.vatWithRate', undefined, { rate: invoice.taxRate })}</span>
+                <span>{formatPrice(invoice.taxAmount)}</span>
+              </div>
+            )}
           </div>
 
           {/* Payment Status */}

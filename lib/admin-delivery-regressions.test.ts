@@ -98,6 +98,43 @@ describe('transactional admin delivery and pricing edits', () => {
       expect((await edit({ items: [{ id: 'p1', quantity: 2, lineKey: 'legacy:o1:0' }] })).items[0].price).toBe(60)
     })
   })
+  describe('an order imported from the old shop (VAT on top of net prices)', () => {
+    const lines = [{ id: 'p1', quantity: 1, lineKey: 'legacy:o1:0' }]
+    beforeEach(() => {
+      Object.assign(current, {
+        paymentProvider: null, paymentMethod: 'Payments.CheckMoneyOrder', deliveryMethod: 'Old shop pickup', stockReservationStatus: 'committed',
+        items: [{ ...product, price: 100, quantity: 1 }], subtotal: 100, tax: 21, delivery: 0, bonusSpent: null, total: 121,
+      })
+      tx.product.findMany.mockResolvedValue([{ ...product, price: 121 }])
+    })
+    it.each([
+      ['quantity', { items: [{ id: 'p1', quantity: 2 }] }],
+      ['added line', { items: [...lines, { id: 'p2', quantity: 1 }] }],
+      ['option', { items: [{ id: 'p1', quantity: 1, selectedVariants: [{ groupName: 'Size', value: 'L' }] }] }],
+      ['delivery method', { deliveryMethod: 'courier' as const }],
+      ['country', { country: 'LT' as const }],
+      ['pickup store', { pickupStoreId: 'riga-office' }],
+    ])('refuses a change of the %s', async (_, change) => {
+      await expect(edit({ items: lines, deliveryMethod: undefined, ...change })).rejects.toMatchObject({ code: 'imported_order_amounts' })
+      expect(tx.order.update).not.toHaveBeenCalled()
+      expect(tx.product.updateMany).not.toHaveBeenCalled()
+    })
+    it.each(['unpaid', 'paid'])('still changes the address of an %s one and nothing else', async (paymentStatus) => {
+      current.paymentStatus = paymentStatus
+      const result = await edit({ items: lines, deliveryMethod: undefined, address: 'Street 2', city: 'Jelgava', postalCode: 'LV-3001' })
+      expect(tx.order.update).toHaveBeenCalledExactlyOnceWith({ where: { id: 'o1' }, data: { address: 'Street 2', city: 'Jelgava', postalCode: 'LV-3001' } })
+      expect(result).toMatchObject({ subtotal: 100, tax: 21, total: 121, deliveryMethod: 'Old shop pickup', address: 'Street 2' })
+      expect(tx.product.updateMany).not.toHaveBeenCalled()
+    })
+    it('is recognised by its amounts once staff recorded a payment provider', async () => {
+      current.paymentProvider = 'manual'
+      await expect(edit({ items: [{ id: 'p1', quantity: 2 }] })).rejects.toMatchObject({ code: 'imported_order_amounts' })
+    })
+  })
+  it('needs a delivery method for an order of this shop', async () => {
+    await expect(edit({ deliveryMethod: undefined })).rejects.toMatchObject({ code: 'invalid_item' })
+    expect(tx.order.update).not.toHaveBeenCalled()
+  })
   it('clears pickup on pickup → post', async () => {
     current.deliveryMethod = 'pickup'; current.pickupStoreId = 'riga-office'
     const result = await edit({ deliveryMethod: 'post', deliveryLocationId: getDeliveryLocations('post', 'LV')[0].id })

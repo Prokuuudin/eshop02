@@ -1,7 +1,8 @@
 import { DELIVERY_METHOD_NAMES_LV, type CheckoutDeliveryMethod } from './delivery'
 import { Order } from '@/lib/orders-store'
 import { translations } from '@/data/translations'
-import { displayOrderTax } from '@/lib/tax'
+import { pointsToEuros } from '@/lib/bonus-program'
+import { orderVat } from '@/lib/tax'
 import { giftInvoiceText, giftUnitsOf } from '@/lib/gift-offer-text'
 import { localizeVariantLabel } from '@/lib/variant-group-label'
 import { COMPANY } from '@/data/company'
@@ -30,10 +31,13 @@ const LABELS: Record<InvoiceLang, Record<string, string>> = {
     qty: 'Daudzums',
     price: 'Cena',
     amount: 'Summa',
-    subtotal: 'Starpsumma',
+    goodsWithVat: 'Preces ar PVN',
+    goodsWithoutVat: 'Preces bez PVN',
+    bonusSpent: 'Izmantotie bonusi',
     delivery: 'Piegāde',
     discount: 'Atlaide',
     tax: 'PVN 21%',
+    taxIncluded: 'T.sk. PVN 21% par precēm',
     total: 'KOPĀ',
     phone: 'Tālr.',
     sku: 'Artikuls',
@@ -60,10 +64,13 @@ const LABELS: Record<InvoiceLang, Record<string, string>> = {
     qty: 'Qty',
     price: 'Price',
     amount: 'Amount',
-    subtotal: 'Subtotal',
+    goodsWithVat: 'Goods incl. VAT',
+    goodsWithoutVat: 'Goods excl. VAT',
+    bonusSpent: 'Bonus points used',
     delivery: 'Delivery',
     discount: 'Discount',
     tax: 'VAT (21%)',
+    taxIncluded: 'Incl. VAT 21% on goods',
     total: 'TOTAL',
     phone: 'Phone',
     sku: 'SKU',
@@ -225,8 +232,11 @@ export function buildInvoiceHtml(
     ? `<tr><td>${L.discount}</td><td>−${eur(order.discount)}</td></tr>`
     : ''
 
-  const taxAmount = displayOrderTax(order)
-  const goodsWithoutVat = Math.max(0, order.subtotal - order.discount) / 1.21
+  const amountRow = (label: string, amount: string) => `<tr><td>${label}:</td><td>${amount}</td></tr>`
+  const bonusEuros = pointsToEuros(order.bonusSpent ?? 0)
+  // The rows above the total add up to it. VAT inside the prices is only a part of them,
+  // so it stands below; on an imported order it is an addend of its own.
+  const { included, vat, goodsWithoutVat } = orderVat(order)
 
   const invoiceNumber = esc(order.id)
   const customer = `${esc(order.firstName)} ${esc(order.lastName)}`
@@ -255,11 +265,11 @@ export function buildInvoiceHtml(
 <style>
   @page{size:A4;margin:14mm} *{box-sizing:border-box} body{font-family:"Times New Roman",serif;font-size:15px;line-height:1.35;color:#111;margin:0;padding:24px;background:#fff;max-width:900px;margin-inline:auto}
   table{border-collapse:collapse;width:100%}
-  .top{display:flex;justify-content:space-between;align-items:flex-start;min-height:82px;margin-bottom:16px;padding:2px 2px 0}.top-meta{line-height:1.3}.order-number{font-size:19px}.brand-logo{display:block;width:190px;height:auto;margin-top:0}
-  .supplier{border:1px solid #555;padding:12px 14px;margin-bottom:26px}.supplier-grid,.parties{display:grid;grid-template-columns:1fr 1fr;gap:34px}.supplier-grid{margin-top:5px}.parties{margin:0 6px 32px}.line{line-height:1.6;padding:0 6px}.section-title{font-weight:bold;margin-bottom:5px}
+  .top{display:flex;justify-content:space-between;align-items:flex-start;min-height:82px;margin-bottom:8px;padding:2px 2px 0}.top-meta{line-height:1.3}.order-number{font-size:19px}.brand-logo{display:block;width:190px;height:auto;margin-top:0}
+  .supplier{border:1px solid #555;padding:12px 14px;margin-bottom:12px}.supplier-grid,.parties{display:grid;grid-template-columns:1fr 1fr;gap:34px}.supplier-grid{margin-top:5px}.parties{margin:0 6px 16px}.line{line-height:1.6;padding:0 6px}.section-title{font-weight:bold;margin-bottom:5px}
   .items{table-layout:fixed}.items th,.items td,.notes th,.notes td{border:1px solid #444;padding:7px 8px;line-height:1.25;text-align:center;vertical-align:middle}.items th,.notes th{background:#ccc;font-weight:normal}.items td:nth-child(2),.items td:nth-child(3),.items td:nth-child(4),.items td:nth-child(5){white-space:nowrap}
   .totals{width:340px;margin:3px 0 0 auto}.totals td{padding:3px 4px;line-height:1.35}.totals td:first-child{text-align:right}.totals td:last-child{width:105px;text-align:right;white-space:nowrap}.total-row td{font-weight:bold;padding-top:5px}.words{margin-top:10px;text-align:right;font-weight:bold;line-height:1.4}
-  .seller-name{display:inline-block;margin-bottom:2px;font-size:18px;font-weight:700}.method-line{display:inline-block;font-weight:700;line-height:1.4}.payment-info{margin-top:30px;line-height:1.55}.payment-reference{display:inline-block;margin-bottom:2px;font-size:18px;font-weight:700}.notes-title{margin-top:2px}.notes{margin-top:6px}.notes td{height:29px}
+  .seller-name{display:inline-block;margin-bottom:2px;font-size:18px;font-weight:700}.method-line{display:inline-block;font-weight:700;line-height:1.4}.payment-info{margin-top:14px;line-height:1.55}.payment-reference{display:inline-block;margin-bottom:2px;font-size:18px;font-weight:700}.notes-title{margin-top:2px}.notes{margin-top:6px}.notes td{height:29px}
   @media print{body{padding:0}}
 </style>
 </head>
@@ -280,9 +290,13 @@ export function buildInvoiceHtml(
 </table>
 
 <table class="totals">
-  <tr><td>${lang === 'lv' ? 'Kopā bez PVN' : 'Goods excl. VAT'}:</td><td>${eur(goodsWithoutVat)}</td></tr>
+  ${amountRow(included ? L.goodsWithVat : L.goodsWithoutVat, eur(order.subtotal))}
   ${discountRow}
-  <tr><td>${L.tax}:</td><td>${eur(taxAmount)}</td></tr><tr><td>${L.delivery}:</td><td>${eur(order.delivery)}</td></tr><tr class="total-row"><td>${lang === 'lv' ? 'Pasūtījuma summa' : L.total}:</td><td>${eur(order.total)}</td></tr>
+  ${amountRow(L.delivery, eur(order.delivery))}
+  ${bonusEuros > 0 ? amountRow(L.bonusSpent, `−${eur(bonusEuros)}`) : ''}
+  ${included ? '' : amountRow(L.tax, eur(vat))}
+  <tr class="total-row"><td>${lang === 'lv' ? 'Pasūtījuma summa' : L.total}:</td><td>${eur(order.total)}</td></tr>
+  ${included ? amountRow(L.goodsWithoutVat, eur(goodsWithoutVat)) + amountRow(L.taxIncluded, eur(vat)) : ''}
 </table>
 <div class="words">${L.amountWords}: ${esc(words)}</div>
 <div class="payment-info"><strong class="payment-reference">${L.paymentReference}: ${invoiceNumber}</strong><br/><br/>${L.orderDate}: ${date}<br/><br/>${L.paymentWarning}<div class="section-title notes-title">${L.notes}</div></div>

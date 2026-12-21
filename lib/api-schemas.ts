@@ -52,7 +52,8 @@ export const adminOrderUpdateSchema = z.object({
   deliveryLocationId: z.string().trim().max(100).optional(),
   country: z.enum(['LV', 'LT', 'EE']).optional(),
   postalCode: z.string().trim().max(50).optional(),
-  deliveryMethod: z.enum(acceptedDeliveryMethodIds),
+  // Required by the store for every order of this shop; an imported order has none of these.
+  deliveryMethod: z.enum(acceptedDeliveryMethodIds).optional(),
 }).strict()
 
 export const paymentMethodSchema = z.enum(['bank', 'cash'])

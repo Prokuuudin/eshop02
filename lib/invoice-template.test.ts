@@ -45,7 +45,7 @@ describe('buildInvoiceHtml', () => {
     expect(html).toContain('Maksātājs')
     expect(html).toContain('Saņēmējs')
     expect(html).toContain('Maksāšanas veids: Apmaksa ar karti')
-    expect(html).toContain('Kopā bez PVN:</td><td>41.32 €')
+    expect(html).toContain('Preces bez PVN:</td><td>41.32 €')
     expect(html).toContain('class="brand-logo" src="/invoice-logo-2026.png"')
     expect(html).toContain('class="order-number"')
     expect(html).not.toContain('https://hairshop.lv')
@@ -176,7 +176,7 @@ describe('buildInvoiceHtml', () => {
     expect(html).toContain('<html lang="en">')
     expect(html).toContain('INVOICE')
     expect(html).toContain('Goods supplier:</div>')
-    expect(html).toContain('VAT (21%)')
+    expect(html).toContain('Incl. VAT 21% on goods')
     expect(html).toContain('shampoo for coloured hair')
     expect(html).not.toContain('шампунь')
     expect(html).not.toContain('RĒĶINS')
@@ -332,5 +332,65 @@ describe('buildInvoiceHtml payer block', () => {
     expect(lv).toContain('<tr><td>Atlaide</td><td>−8.00 €</td></tr>')
     expect(buildInvoiceHtml(gift, undefined, 'en')).toContain('incl. gift: 1 pc, 100% discount: −8.00 €')
     expect(buildInvoiceHtml({ ...gift, items: [{ ...item, promotionRules: undefined, promotionDiscount: 4, promotionDiscountedUnits: 1 }] } as unknown as Order)).not.toContain('dāvanā')
+  })
+})
+
+describe('invoice totals', () => {
+  /** Rows of the totals table: label and amount in cents. */
+  const rowsOf = (values: Record<string, unknown>, lang: 'lv' | 'en' = 'lv') => {
+    const html = buildInvoiceHtml({ ...order, ...values } as unknown as Order, undefined, lang)
+    const table = html.slice(html.indexOf('<table class="totals">'), html.indexOf('<div class="words">'))
+    return [...table.matchAll(/<tr[^>]*><td>([^<]*?):?<\/td><td>(−?)([\d.]+) €<\/td><\/tr>/g)]
+      .map(([, label, minus, amount]) => [label, Math.round(Number(amount) * 100) * (minus ? -1 : 1)] as const)
+  }
+  /** What stands above the total has to add up to it. */
+  const expectSum = (rows: ReturnType<typeof rowsOf>, total: string) => {
+    const index = rows.findIndex(([label]) => label === total)
+    expect(rows.slice(0, index).reduce((sum, [, cents]) => sum + cents, 0)).toBe(rows[index][1])
+  }
+
+  it.each([
+    ['discount only', { subtotal: 121, discount: 60.5, delivery: 0, tax: 10.5, total: 60.5 }],
+    ['delivery', { subtotal: 121, discount: 0, delivery: 10, tax: 21, total: 131 }],
+    ['discount, delivery and points', { subtotal: 121, discount: 60.5, delivery: 10, tax: 10.5, bonusSpent: 500, total: 65.5 }],
+    ['staff order without stored VAT', { subtotal: 121, discount: 0, delivery: 0, tax: 0, total: 121 }],
+    ['company', { subtotal: 121, discount: 0, delivery: 0, tax: 21, total: 121, legalDetails: { customerType: 'company', companyName: 'SIA Tests', regNumber: '1', vatNumber: 'LV1', legalAddress: 'x', bankName: '', iban: '' } }],
+  ])('add up with VAT inside the prices: %s', (_, values) => {
+    expectSum(rowsOf(values), 'Pasūtījuma summa')
+    expectSum(rowsOf(values, 'en'), 'TOTAL')
+  })
+
+  it('name the VAT as a part of the goods, below the total', () => {
+    const values = { subtotal: 121, discount: 60.5, delivery: 10, tax: 10.5, bonusSpent: 500, total: 65.5 }
+    expect(rowsOf(values)).toEqual([
+      ['Preces ar PVN', 12100], ['Atlaide', -6050], ['Piegāde', 1000], ['Izmantotie bonusi', -500], ['Pasūtījuma summa', 6550],
+      ['Preces bez PVN', 5000], ['T.sk. PVN 21% par precēm', 1050],
+    ])
+    expect(rowsOf(values, 'en')).toEqual([
+      ['Goods incl. VAT', 12100], ['Discount', -6050], ['Delivery', 1000], ['Bonus points used', -500], ['TOTAL', 6550],
+      ['Goods excl. VAT', 5000], ['Incl. VAT 21% on goods', 1050],
+    ])
+  })
+
+  it('keeps the historical zero VAT and cent-exact total after a provider change', () => {
+    const values = { paymentMethod: 'Payments.CheckMoneyOrder', paymentProvider: 'manual',
+      subtotal: 100.03, discount: 0.02, delivery: 5.07, tax: 0, total: 105.08 }
+    const lv = rowsOf(values)
+    const en = rowsOf(values, 'en')
+    expect(lv).toEqual([
+      ['Preces bez PVN', 10003], ['Atlaide', -2], ['Piegāde', 507], ['PVN 21%', 0], ['Pasūtījuma summa', 10508],
+    ])
+    expect(en).toEqual([
+      ['Goods excl. VAT', 10003], ['Discount', -2], ['Delivery', 507], ['VAT (21%)', 0], ['TOTAL', 10508],
+    ])
+    expectSum(lv, 'Pasūtījuma summa')
+    expectSum(en, 'TOTAL')
+  })
+
+  it('keep VAT on top for an order imported from the old shop', () => {
+    const rows = rowsOf({ paymentMethod: 'Payments.CheckMoneyOrder', subtotal: 110, discount: 10, delivery: 10, tax: 23.1, total: 133.1 })
+    expect(rows).toEqual([
+      ['Preces bez PVN', 11000], ['Atlaide', -1000], ['Piegāde', 1000], ['PVN 21%', 2310], ['Pasūtījuma summa', 13310],
+    ])
   })
 })

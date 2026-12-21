@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import { Prisma } from '@/generated/prisma/client'
-import { extractVat } from './tax'
+import { extractVat, orderVat } from './tax'
 import { getDeliveryLocations } from './delivery-locations'
 import { DEFAULT_COMMERCE_SETTINGS } from './commerce-settings'
 
@@ -14,7 +14,7 @@ const tx = vi.hoisted(() => ({
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/prisma', () => ({ prisma: { $transaction: (fn: (client: typeof tx) => unknown) => fn(tx) } }))
 vi.mock('@/lib/server-audit', () => ({ appendServerAudit: vi.fn() }))
-import { updateServerOrderByAdmin, type AdminOrderUpdateInput } from './orders-data-store'
+import { updateServerOrderByAdmin, updateServerOrderPayment, type AdminOrderUpdateInput } from './orders-data-store'
 
 const product = { id: 'p1', title: 'Item', brand: 'Brand', image: '', category: 'hair', rating: 5, stock: 10, sku: 'SKU1', price: 60 }
 const request = new NextRequest('https://shop.test/api/admin/orders')
@@ -97,6 +97,91 @@ describe('transactional admin delivery and pricing edits', () => {
       current.items = [{ ...product, quantity: 1 }]
       expect((await edit({ items: [{ id: 'p1', quantity: 2, lineKey: 'legacy:o1:0' }] })).items[0].price).toBe(60)
     })
+  })
+  describe('an order imported from the old shop (VAT on top of net prices)', () => {
+    const lines = [{ id: 'p1', quantity: 1, lineKey: 'legacy:o1:0' }]
+    beforeEach(() => {
+      Object.assign(current, {
+        paymentProvider: null, paymentMethod: 'Payments.CheckMoneyOrder', deliveryMethod: 'Old shop pickup', stockReservationStatus: 'committed',
+        items: [{ ...product, price: 100, quantity: 1 }], subtotal: 100, tax: 21, delivery: 0, bonusSpent: null, total: 121,
+      })
+      tx.product.findMany.mockResolvedValue([{ ...product, price: 121 }])
+    })
+    it.each([
+      ['quantity', { items: [{ id: 'p1', quantity: 2 }] }],
+      ['added line', { items: [...lines, { id: 'p2', quantity: 1 }] }],
+      ['option', { items: [{ id: 'p1', quantity: 1, selectedVariants: [{ groupName: 'Size', value: 'L' }] }] }],
+      ['variant label', { items: [{ id: 'p1', quantity: 1, variantLabel: 'Size: L' }] }],
+      ['delivery location', { deliveryLocationId: getDeliveryLocations('post', 'LV')[0].id }],
+      ['delivery location object', { deliveryLocation: getDeliveryLocations('post', 'LV')[0] }],
+      ['delivery method', { deliveryMethod: 'courier' as const }],
+      ['country', { country: 'LT' as const }],
+      ['pickup store', { pickupStoreId: 'riga-office' }],
+    ])('refuses a change of the %s', async (_, change) => {
+      await expect(edit({ items: lines, deliveryMethod: undefined, ...change })).rejects.toMatchObject({ code: 'imported_order_amounts' })
+      expect(tx.order.update).not.toHaveBeenCalled()
+      expect(tx.product.updateMany).not.toHaveBeenCalled()
+    })
+    it.each(['unpaid', 'paid'])('still changes the address of an %s one and nothing else', async (paymentStatus) => {
+      current.paymentStatus = paymentStatus
+      const result = await edit({ items: lines, deliveryMethod: undefined, address: 'Street 2', city: 'Jelgava', postalCode: 'LV-3001' })
+      expect(tx.order.update).toHaveBeenCalledExactlyOnceWith({ where: { id: 'o1' }, data: { address: 'Street 2', city: 'Jelgava', postalCode: 'LV-3001' } })
+      expect(result).toMatchObject({ subtotal: 100, tax: 21, total: 121, deliveryMethod: 'Old shop pickup', address: 'Street 2' })
+      expect(tx.product.updateMany).not.toHaveBeenCalled()
+    })
+    it('is recognised once staff recorded a payment provider', async () => {
+      current.paymentProvider = 'manual'
+      await expect(edit({ items: [{ id: 'p1', quantity: 2 }] })).rejects.toMatchObject({ code: 'imported_order_amounts' })
+    })
+
+    it('prevents an address edit from switching a historical inferred pickup store', async () => {
+      Object.assign(current, { deliveryMethod: 'pickup', pickupStoreId: null, deliveryLocation: null,
+        address: 'Original store, LV-1073', tax: 0, total: 100, paymentProvider: 'manual' })
+      await expect(edit({ items: lines, deliveryMethod: 'pickup', address: 'Other store, LV-1029' }))
+        .rejects.toMatchObject({ code: 'imported_order_amounts' })
+      expect(tx.order.update).not.toHaveBeenCalled()
+      const result = await edit({ items: lines, deliveryMethod: 'pickup', address: 'Corrected store address, LV-1073' })
+      expect(result).toMatchObject({ tax: 0, total: 100, address: 'Corrected store address, LV-1073' })
+    })
+
+    it('keeps the zero-tax historical model after an actual payment-provider update', async () => {
+      Object.assign(current, { subtotal: 100.03, discount: 0.02, delivery: 5.07, tax: 0, total: 105.08, bonusSpent: 0,
+        items: [{ ...product, price: 100.03, quantity: 1 }], deliveryMethod: 'courier', paymentSessionId: 'original' })
+      // Prisma leaves omitted (undefined) fields intact.
+      tx.order.update.mockImplementationOnce(async ({ data }) => {
+        current = { ...current, ...Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)) }
+        return current
+      })
+      const recorded = await updateServerOrderPayment('o1', { paymentProvider: 'manual' })
+      expect(recorded).toMatchObject({ paymentProvider: 'manual', paymentMethod: 'Payments.CheckMoneyOrder', paymentStatus: 'unpaid' })
+      expect(orderVat(recorded!)).toEqual({ included: false, vat: 0, goodsWithoutVat: 100.01 })
+
+      tx.order.update.mockClear()
+      for (const change of [
+        { items: [{ id: 'p1', quantity: 2 }] },
+        { items: [{ id: 'p1', quantity: 1, selectedVariants: [{ groupName: 'Size', value: 'L' }] }] },
+        { items: [{ id: 'p1', quantity: 1, variantLabel: 'Size: L' }] },
+        { deliveryLocationId: getDeliveryLocations('post', 'LV')[0].id },
+        { pickupStoreId: 'imanta' },
+        { country: 'LT' as const },
+      ]) {
+        await expect(edit(change)).rejects.toMatchObject({ code: 'imported_order_amounts' })
+      }
+      expect(tx.order.update).not.toHaveBeenCalled()
+
+      const financial = { subtotal: 100.03, discount: 0.02, delivery: 5.07, tax: 0, total: 105.08, bonusSpent: 0,
+        items: current.items, paymentSessionId: 'original', paymentStatus: 'unpaid', paymentProvider: 'manual',
+        deliveryMethod: 'courier', country: 'LV' }
+      const result = await edit({ items: lines, address: 'Street 2', city: 'Jelgava', postalCode: 'LV-3001' })
+      expect(tx.order.update).toHaveBeenCalledExactlyOnceWith({ where: { id: 'o1' }, data: { address: 'Street 2', city: 'Jelgava', postalCode: 'LV-3001' } })
+      expect(result).toMatchObject(financial)
+      expect(tx.product.findMany).not.toHaveBeenCalled()
+      expect(tx.product.updateMany).not.toHaveBeenCalled()
+    })
+  })
+  it('needs a delivery method for an order of this shop', async () => {
+    await expect(edit({ deliveryMethod: undefined })).rejects.toMatchObject({ code: 'invalid_item' })
+    expect(tx.order.update).not.toHaveBeenCalled()
   })
   it('clears pickup on pickup → post', async () => {
     current.deliveryMethod = 'pickup'; current.pickupStoreId = 'riga-office'

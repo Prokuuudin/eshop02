@@ -10,7 +10,6 @@ type CartDrawerSummary = {
   bonusToEarn: number
   subtotal: number
   tax: number
-  netSubtotal: number
   finalTotal: number
   discount: number
   wholesaleGuard: ReturnType<typeof getWholesaleOrderGuard>
@@ -51,7 +50,6 @@ export function getCartDrawerSummary(
     bonusToEarn,
     subtotal,
     tax,
-    netSubtotal: finalTotal - tax,
     finalTotal,
     discount,
     wholesaleGuard: getWholesaleOrderGuard(subtotal),

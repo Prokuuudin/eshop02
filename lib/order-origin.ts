@@ -5,7 +5,7 @@ import type { Prisma } from '@/generated/prisma/client'
  * as the customers' purchase history ("My orders", the admin customer profile), but they are not
  * orders of the new shop and must not appear in the admin order list or in its sales figures.
  *
- * An imported order is recognised by two facts that must BOTH hold:
+ * The fail-open admin list and sales filters require both facts:
  * - no payment provider: the import never set one, while every order created by this application
  *   (checkout and admin) records 'manual' or 'paysera';
  * - a nopCommerce payment method: the import kept the old shop's system name ("Payments.*",
@@ -18,10 +18,17 @@ import type { Prisma } from '@/generated/prisma/client'
 export const LEGACY_PAYMENT_METHOD_PREFIXES = ['Payments.', 'DevPartner.'] as const
 export const LEGACY_UNKNOWN_PAYMENT_METHOD = 'unknown'
 
-export function isLegacyImportedOrder(order: { paymentProvider?: string | null; paymentMethod: string }): boolean {
-  if (order.paymentProvider != null) return false
+/**
+ * Financial paths must recognise the imported payment method even after staff record
+ * a payment provider. The payment method itself is preserved by payment updates.
+ */
+export function hasLegacyPaymentMethod(order: { paymentMethod: string }): boolean {
   return order.paymentMethod === LEGACY_UNKNOWN_PAYMENT_METHOD
     || LEGACY_PAYMENT_METHOD_PREFIXES.some((prefix) => order.paymentMethod.startsWith(prefix))
+}
+
+export function isLegacyImportedOrder(order: { paymentProvider?: string | null; paymentMethod: string }): boolean {
+  return order.paymentProvider == null && hasLegacyPaymentMethod(order)
 }
 
 /** Prisma filter: orders of the new shop (everything except imported nopCommerce history). */

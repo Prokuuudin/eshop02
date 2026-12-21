@@ -294,6 +294,15 @@ describe('POST /api/admin/orders', () => {
     expect(createServerOrder).not.toHaveBeenCalled()
   })
 
+  it.each(['Payments.CheckMoneyOrder', 'DevPartner.Payments.PaySera', 'unknown'])(
+    'reserves the historical method %s for imported orders', async (paymentMethod) => {
+      vi.mocked(requireAdminPermission).mockResolvedValue(ADMIN_USER as never)
+      const res = await POST(makeRequest({ ...VALID_BODY, paymentMethod }))
+      expect(res.status).toBe(400)
+      expect(createServerOrder).not.toHaveBeenCalled()
+    },
+  )
+
   it('creates the order under an admin-set unit price, recomputing totals server-side', async () => {
     vi.mocked(requireAdminPermission).mockResolvedValue(ADMIN_USER as never)
     vi.mocked(prisma.product.findMany).mockResolvedValue([CATALOG_PRODUCT] as never)

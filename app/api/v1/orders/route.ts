@@ -12,6 +12,7 @@ import { InvalidVariantSelectionError, ProductUnavailableError, recomputeOrderPr
 import { createServerOrder, ExistingCheckoutOrderError, InsufficientStockError, PromoCodeUsageLimitError, type ServerOrder } from '@/lib/orders-data-store'
 import { CheckoutKeyReusedError, isSamePurchase } from '@/lib/checkout-idempotency'
 import { parseOrderCustomerComment } from '@/lib/order-customer-comment'
+import { hasLegacyPaymentMethod } from '@/lib/order-origin'
 import { withCampaignSplit } from '@/lib/orders-data-mapping'
 import { buildLineKey } from '@/lib/cart-store'
 import { buildVariantKey, isSelectedVariantsInput, resolveSelectedVariants } from '@/lib/product-variants'
@@ -122,6 +123,9 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
     if (!address) {
       return errorResponse('Address is required', 400)
+    }
+    if (typeof payment === 'string' && hasLegacyPaymentMethod({ paymentMethod: payment })) {
+      return errorResponse('invalid_payment_method', 400)
     }
     // `notes` is the legacy public API name for the buyer's comment. It is not
     // the internal manager note stored in OrderNote.

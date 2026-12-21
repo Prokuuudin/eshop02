@@ -1,4 +1,4 @@
-import { VAT_RATE } from '@/lib/tax'
+import { orderVat, VAT_RATE } from '@/lib/tax'
 import { NextRequest, NextResponse } from 'next/server'
 import { logApiError } from '@/lib/observability'
 import { getInvoicesByCompany, createInvoiceInDb } from '@/lib/invoices-data-store'
@@ -52,6 +52,15 @@ export async function POST(req: NextRequest): Promise<Response> {
     const companyId = order.companyId ?? user.companyId ?? ''
     if (user.platformRole !== 'admin' && user.companyId !== companyId) {
       return NextResponse.json({ error: 'forbidden' }, { status: 403 })
+    }
+
+    // Corporate invoices use VAT-inclusive prices. Historical net-price orders
+    // retain their original order invoice and cannot be issued in this format.
+    if (!orderVat(order).included) {
+      return NextResponse.json({
+        error: 'historical_order_invoice',
+        message: 'A new corporate invoice cannot be issued for an order with historical net prices.',
+      }, { status: 422 })
     }
 
     const invoice = await createInvoiceInDb({

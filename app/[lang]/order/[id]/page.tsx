@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { Button } from '@/components/ui/button';
 import { formatDate } from '@/lib/utils';
 import { pointsToEuros } from '@/lib/bonus-program';
+import { orderVat } from '@/lib/tax';
 import ReturnRequestDialog from '@/components/ReturnRequestDialog';
 import { GiftNote } from '@/components/GiftNote';
 import { giftUnitsOf } from '@/lib/gift-offer-text';
@@ -34,6 +35,7 @@ export default function OrderPage({ params, searchParams }: PageProps): React.Re
   const displayPhone = COMPANY.phone.replace(/^(\+371)(\d{8})$/, '$1 $2')
   const displayAddress = formatOrderAddressLatvian(order)
   const destination = getOrderDeliveryDestination(order)
+  const { included: vatIncluded, vat } = orderVat(order)
   // Company invoices carry a registration number, not a personal code — and a
   // guest with no session can never pass the server's canAccessOrder check anyway.
 return (
@@ -311,12 +313,14 @@ return (
                                         </span>
                                     </div>
                                 )}
-                                <div className="flex justify-between">
-                                    <span>{t('order.taxVat')}:</span>
-                                    <span className="font-medium text-foreground">
-                                        {formatCurrency(order.tax)}
-                                    </span>
-                                </div>
+                                {!vatIncluded && (
+                                    <div className="flex justify-between">
+                                        <span>{t('order.taxVat')}:</span>
+                                        <span className="font-medium text-foreground">
+                                            {formatCurrency(vat)}
+                                        </span>
+                                    </div>
+                                )}
                                 <div className="flex justify-between">
                                     <span>{t('order.shipping')}:</span>
                                     <span className="font-medium text-foreground">
@@ -326,11 +330,19 @@ return (
                                     </span>
                                 </div>
                             </div>
-                            <div className="mb-3 flex justify-between border-b border-border pb-3 text-lg font-bold text-foreground">
-                                <span>{t('order.total')}:</span>
-                                <span className="text-primary">
-                                    {formatCurrency(order.total)}
-                                </span>
+                            <div className="mb-3 border-b border-border pb-3">
+                                <div className="flex justify-between text-lg font-bold text-foreground">
+                                    <span>{t('order.total')}:</span>
+                                    <span className="text-primary">
+                                        {formatCurrency(order.total)}
+                                    </span>
+                                </div>
+                                {vatIncluded && (
+                                    <div className="mt-1 flex justify-between text-sm text-muted-foreground">
+                                        <span>{t('order.vatIncluded')}</span>
+                                        <span>{formatCurrency(vat)}</span>
+                                    </div>
+                                )}
                             </div>
 
                             {order.promoCode && (

@@ -233,20 +233,24 @@ x-api-key: your-api-key
                 "status": "issued",
                 "issuedDate": "2024-04-01T10:00:00Z",
                 "dueDate": "2024-05-01T10:00:00Z",
-                "subtotal": 10000,
-                "tax": 1200,
-                "total": 11200,
-                "remaining": 11200
+                "subtotal": 121.0,
+                "tax": 21.0,
+                "total": 131.0,
+                "remaining": 131.0
             }
         ],
         "summary": {
             "paidTotal": 50000,
-            "pendingTotal": 11200,
+            "pendingTotal": 131.0,
             "overdueTotal": 5600
         }
     }
 }
 ```
+
+`subtotal` is the goods as priced in the order, VAT included, before the order discount. `tax` is the
+VAT contained in the goods, for information only: it is not added to `total`. `total` is the amount to
+pay: goods − discount + delivery − bonus points.
 
 #### GET /invoices/:id
 

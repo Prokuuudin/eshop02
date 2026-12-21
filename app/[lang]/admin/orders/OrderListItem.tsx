@@ -7,6 +7,7 @@ import React from 'react';
 import Image from 'next/image';
 import { formatDate, formatEuro } from '@/lib/utils';
 import { pointsToEuros } from '@/lib/bonus-program';
+import { orderVat } from '@/lib/tax';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
@@ -63,6 +64,7 @@ export function OrderListItem({ order, state }: { order: Order; state: OrdersSta
                     const payStatus = order.paymentStatus ?? 'unpaid';
                     const isStatusSaving = statusSavingIds.has(order.id);
                     const destination = getOrderDeliveryDestination(order);
+                    const { included: vatIncluded, vat } = orderVat(order);
                     const customerComment = order.customerComment?.trim();
                     const rowRef = React.useRef<HTMLDivElement>(null);
                     const [emailCopied, setEmailCopied] = React.useState(false);
@@ -578,13 +580,13 @@ export function OrderListItem({ order, state }: { order: Order; state: OrdersSta
                                                             : formatEuro(order.delivery, locale)}
                                                     </span>
                                                 </div>
-                                                {order.tax > 0 && (
+                                                {!vatIncluded && vat > 0 && (
                                                     <div className="flex justify-between gap-6">
                                                         <span className="text-muted-foreground">
                                                             {l('Налог (НДС)', 'Tax (VAT)', 'Nodoklis (PVN)')}
                                                         </span>
                                                         <span className="text-foreground">
-                                                            {formatEuro(order.tax, locale)}
+                                                            {formatEuro(vat, locale)}
                                                         </span>
                                                     </div>
                                                 )}
@@ -603,6 +605,12 @@ export function OrderListItem({ order, state }: { order: Order; state: OrdersSta
                                                         {formatEuro(order.total, locale)}
                                                     </span>
                                                 </div>
+                                                {vatIncluded && (
+                                                    <div className="flex justify-between gap-6 text-muted-foreground">
+                                                        <span>{t('order.vatIncluded')}</span>
+                                                        <span>{formatEuro(vat, locale)}</span>
+                                                    </div>
+                                                )}
                                                 <div className="flex justify-between gap-6 text-emerald-700 dark:text-emerald-400 font-medium">
                                                     <span>{l('Прибыль', 'Profit', 'Peļņa')}</span>
                                                     <span>

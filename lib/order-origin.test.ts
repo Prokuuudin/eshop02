@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isLegacyImportedOrder, NEW_SHOP_ORDER_WHERE } from '@/lib/order-origin'
+import { hasLegacyPaymentMethod, isLegacyImportedOrder, NEW_SHOP_ORDER_WHERE } from '@/lib/order-origin'
 import { newShopOrderSql } from '@/lib/order-origin-sql'
 
 describe('isLegacyImportedOrder', () => {
@@ -28,6 +28,19 @@ describe('isLegacyImportedOrder', () => {
   it('does not depend on the order number or id format', () => {
     expect(isLegacyImportedOrder({ paymentProvider: 'manual', paymentMethod: 'bank' })).toBe(false)
     expect(isLegacyImportedOrder({ paymentProvider: null, paymentMethod: 'Payments.PurchaseOrder' })).toBe(true)
+  })
+})
+
+describe('historical payment methods in financial paths', () => {
+  it.each(['Payments.CheckMoneyOrder', 'DevPartner.Payments.PaySera', 'unknown'])(
+    'recognises %s after the payment provider is recorded', (paymentMethod) => {
+      const order = { paymentMethod, paymentProvider: 'manual' }
+      expect(hasLegacyPaymentMethod(order)).toBe(true)
+    },
+  )
+
+  it.each(['bank', 'cash', 'card', 'paysera'])('recognises %s as a new-shop payment method', (paymentMethod) => {
+    expect(hasLegacyPaymentMethod({ paymentMethod })).toBe(false)
   })
 })
 

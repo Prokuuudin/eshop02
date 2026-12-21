@@ -28,6 +28,8 @@ import { companyPromoRefusal, resolveLineItems } from '@/lib/server-pricing'
 import { splitDiscount } from '@/lib/discount-split'
 import { isSecondItemProductEligible, toCents } from '@/lib/second-item-discount'
 import { getValidOldPrice } from '@/lib/product-campaign-price'
+import { hasLegacyPaymentMethod } from '@/lib/order-origin'
+import { getOrderPickupStore } from '@/lib/order-address'
 import {
   adjustOrderStock,
   assertNoAwaitingAllocation,
@@ -505,6 +507,41 @@ export async function updateServerOrderByAdmin(
     await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`
     const current = await tx.order.findUnique({ where: { id: orderId } })
     if (!current) throw new AdminOrderUpdateError('Order not found', 'not_found')
+    const currentItems = current.items as ServerOrderItem[]
+    const oldSubtotal = toNum(current.subtotal)
+    const oldDiscount = toNum(current.discount)
+
+    // An order of the old shop has VAT on top of net prices. Today's prices include VAT, so no
+    // recalculation can be right for it: only the address may change, also after the payment.
+    if (hasLegacyPaymentMethod(current) || !isOrderTaxIncluded({
+      subtotal: oldSubtotal, discount: oldDiscount, delivery: toNum(current.delivery),
+      tax: toNum(current.tax), total: toNum(current.total), bonusSpent: current.bonusSpent ?? undefined,
+    })) {
+      const sameLines = input.items.length === currentItems.length && input.items.every((item, index) =>
+        item.id === currentItems[index].id && item.quantity === currentItems[index].quantity
+        && !item.selectedVariants?.length
+        && (item.variantLabel === undefined || item.variantLabel === currentItems[index].variantLabel))
+      const changesLegacyPickup = current.deliveryMethod === 'pickup' && !current.deliveryLocation
+        && getOrderPickupStore(current)?.id !== getOrderPickupStore({ ...current, address: input.address })?.id
+      if (!sameLines || changesLegacyPickup || input.deliveryLocationId || input.deliveryLocation
+        || (input.deliveryMethod && input.deliveryMethod !== current.deliveryMethod)
+        || (input.pickupStoreId && input.pickupStoreId !== current.pickupStoreId)
+        || (input.country && input.country !== current.country)) {
+        throw new AdminOrderUpdateError('Products and delivery of an order imported from the old shop cannot be edited', 'imported_order_amounts')
+      }
+      const { address, city, postalCode } = input
+      const updated = await tx.order.update({ where: { id: orderId }, data: { address, city, postalCode } })
+      await appendServerAudit(tx, request, admin, {
+        action: 'order.updated', entityType: 'order', entityId: orderId,
+        entityTitle: `${current.firstName} ${current.lastName}`.trim(),
+        before: { address: current.address, city: current.city, postalCode: current.postalCode },
+        after: { address, city, postalCode },
+      })
+      return updated
+    }
+    const { deliveryMethod } = input
+    if (!deliveryMethod) throw new AdminOrderUpdateError('Delivery method is required', 'invalid_item')
+
     if (current.paymentStatus === 'paid') {
       throw new AdminOrderUpdateError('Paid orders require a refund/adjustment workflow', 'paid_order')
     }
@@ -529,7 +566,6 @@ export async function updateServerOrderByAdmin(
       throw new AdminOrderUpdateError('One or more products are unavailable', 'invalid_item')
     }
 
-    const currentItems = current.items as ServerOrderItem[]
     try {
       await adjustOrderStock(tx, {
         orderId,
@@ -634,8 +670,6 @@ export async function updateServerOrderByAdmin(
       }, false)
     }
 
-    const oldSubtotal = toNum(current.subtotal)
-    const oldDiscount = toNum(current.discount)
     // Manual/campaign discounts have no promoCode; a destination-only edit must
     // retain their economic value just as it retains a promo discount.
     const discountRate = oldSubtotal > 0 ? oldDiscount / oldSubtotal : 0
@@ -652,26 +686,17 @@ export async function updateServerOrderByAdmin(
     const shippingSettings = await getShippingSettings(tx)
     let destination: ReturnType<typeof validateOrderDelivery>
     try {
-      destination = validateOrderDelivery({ ...input, country: input.country ?? current.country }, shippingSettings, { existingMethod: current.deliveryMethod })
+      destination = validateOrderDelivery({ ...input, deliveryMethod, country: input.country ?? current.country }, shippingSettings, { existingMethod: current.deliveryMethod })
     } catch (error) {
       throw new AdminOrderUpdateError(error instanceof Error ? error.message : 'Invalid destination', 'invalid_item')
     }
     const { country, deliveryLocation } = destination
-    const delivery = calcDeliveryFee(input.deliveryMethod, subtotal - discount, country, shippingSettings)
-    const currentTotals = {
-      subtotal: oldSubtotal,
-      discount: oldDiscount,
-      delivery: toNum(current.delivery),
-      tax: toNum(current.tax),
-      total: toNum(current.total),
-      bonusSpent: current.bonusSpent ?? undefined,
-    }
-    const taxIncluded = isOrderTaxIncluded(currentTotals)
-    const tax = taxIncluded ? extractVat(subtotal - discount) : toNum(current.tax)
+    const delivery = calcDeliveryFee(deliveryMethod, subtotal - discount, country, shippingSettings)
+    const tax = extractVat(subtotal - discount)
     const bonusSpent = current.bonusSpent ?? 0
     // bonusSpent is persisted in points (100 points = EUR 1), not in euros.
     // Subtracting the raw point count made edited orders commonly collapse to EUR 0.00.
-    const total = Math.max(0, Math.round((subtotal - discount + delivery - pointsToEuros(bonusSpent) + (taxIncluded ? 0 : tax)) * 100) / 100)
+    const total = Math.max(0, Math.round((subtotal - discount + delivery - pointsToEuros(bonusSpent)) * 100) / 100)
 
     const updated = await tx.order.update({
       where: { id: orderId },
@@ -682,7 +707,7 @@ export async function updateServerOrderByAdmin(
         delivery,
         tax,
         total,
-        deliveryMethod: input.deliveryMethod,
+        deliveryMethod,
         address: destination.address,
         city: destination.city,
         pickupStoreId: destination.pickupStoreId ?? null,

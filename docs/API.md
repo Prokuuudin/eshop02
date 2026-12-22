@@ -252,8 +252,8 @@ x-api-key: your-api-key
 VAT contained in the order, for information only: it is not added to `total`. For an order placed under
 the current rules it is the VAT of every line, rounded per line: the goods (free gift units excluded), the
 discount and the spent bonus points as negative lines, and the delivery. For an earlier order it is the VAT
-of the goods after the discount, as before. `total` is the amount to pay: goods − discount + delivery − bonus
-points.
+of the goods after the discount, as before. `vatModel` on orders identifies `net`, `goods` or `lines`. New orders use lines explicitly. `total` is the amount to pay: goods − discount + delivery − bonus
+points. Corporate invoices expose an immutable `vatSnapshot` of their model, delivery, discounts, bonus points and line VAT breakdown where applicable. A null snapshot denotes an older invoice with only the amounts stored at issuance.
 
 #### GET /invoices/:id
 

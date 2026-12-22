@@ -1,5 +1,6 @@
 import { calcDeliveryFee } from '@/lib/delivery'
 import { isOrderTaxIncluded } from '@/lib/tax'
+import { pointsToEuros } from '@/lib/bonus-program'
 import type { Order } from '@/lib/orders-store'
 
 import type { useAdminOrdersPage } from './useAdminOrdersPage'
@@ -41,6 +42,6 @@ export function calculateOrderEditSummary(
     ? Math.round(subtotal * originalDiscountRatio * 100) / 100
     : order.discount
   const delivery = calcDeliveryFee(deliveryMethod, subtotal - discount, order.country, settings)
-  const total = Math.max(0, subtotal - discount + delivery + (isOrderTaxIncluded(order) ? 0 : order.tax))
+  const total = Math.max(0, subtotal - discount + delivery - pointsToEuros(order.bonusSpent ?? 0) + (isOrderTaxIncluded(order) ? 0 : order.tax))
   return { subtotal, delivery, discount, total }
 }

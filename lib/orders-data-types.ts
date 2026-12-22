@@ -57,6 +57,7 @@ export type ServerOrder = {
   legalDetails?: ServerOrderLegalDetails
   subtotal: number
   tax: number
+  vatModel?: import('./tax').VatModel
   delivery: number
   deliveryMethod: string
   /** Server-validated pickup store; its destination is persisted in address/city. */
@@ -131,7 +132,7 @@ export class ExistingCheckoutOrderError extends Error {
 export class AdminOrderUpdateError extends Error {
   constructor(
     message: string,
-    readonly code: 'not_found' | 'paid_order' | 'released_stock' | 'invalid_item' | 'invalid_variant' | 'insufficient_stock' | 'awaiting_grins_sync' | 'second_item_campaign_missing' | 'imported_order_amounts'
+    readonly code: 'not_found' | 'paid_order' | 'released_stock' | 'invalid_item' | 'invalid_variant' | 'insufficient_stock' | 'awaiting_grins_sync' | 'second_item_campaign_missing' | 'imported_order_amounts' | 'bonus_spend_exceeds_total'
   ) {
     super(message)
     this.name = 'AdminOrderUpdateError'

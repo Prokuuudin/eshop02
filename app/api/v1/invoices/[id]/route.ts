@@ -28,6 +28,7 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
         paidDate: invoice.paidDate,
         subtotal: invoice.subtotal,
         tax: invoice.taxAmount,
+        vatSnapshot: invoice.vatSnapshot ?? null,
         total: invoice.total,
         remaining: invoice.remainingAmount,
         payments: invoice.paymentRecords,

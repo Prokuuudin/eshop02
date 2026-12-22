@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 vi.mock('@/lib/server-auth', () => ({ getServerUser: vi.fn() }))
-vi.mock('@/lib/invoices-data-store', () => ({ getInvoicesByCompany: vi.fn(), createInvoiceInDb: vi.fn() }))
+vi.mock('@/lib/invoices-data-store', () => ({ getInvoicesByCompany: vi.fn(), createInvoiceInDb: vi.fn(), InvoiceOrderChangedError: class extends Error {} }))
 vi.mock('@/lib/orders-data-store', () => ({ getServerOrderById: vi.fn(), canAccessOrder: vi.fn() }))
 
 import { getServerUser } from '@/lib/server-auth'
@@ -40,7 +40,7 @@ describe('/api/invoices tenant and money boundaries', () => {
     { paymentMethod: 'Payments.CheckMoneyOrder', paymentProvider: 'manual', tax: 0, total: 100 },
     { paymentMethod: 'DevPartner.Payments.PaySera', paymentProvider: 'manual', tax: 21, total: 121 },
     { paymentMethod: 'unknown', paymentProvider: 'manual', tax: 0, total: 100 },
-    { paymentMethod: 'bank', paymentProvider: 'manual', tax: 21, total: 121 },
+    { paymentMethod: 'bank', paymentProvider: 'manual', vatModel: 'net', tax: 21, total: 121 },
   ])('refuses direct corporate invoice requests for historical net prices: %o', async (historical) => {
     vi.mocked(getServerUser).mockResolvedValue({ platformRole: 'customer', companyId: 'company-a' } as never)
     vi.mocked(getServerOrderById).mockResolvedValue({
@@ -74,12 +74,12 @@ describe('/api/invoices tenant and money boundaries', () => {
 
   // The VAT the order shows: of the goods for an order placed before the stage 3 rules (also when staff stored
   // none), of every line for an order placed under them (goods 21.00, discount -1.74, delivery 0.88, points -0.17).
-  it.each([[19.26, 19.26], [0, 19.26], [19.97, 19.97]])('derives all monetary values and items from the authoritative order (stored VAT %s)', async (tax, invoiceVat) => {
+  it.each([['goods', 19.26, 19.26], ['goods', 0, 19.26], ['lines', 19.97, 19.97]])('derives all monetary values and items from the authoritative order (stored VAT %s)', async (vatModel, tax, invoiceVat) => {
     const user = { id: 'u1', email: 'buyer@test.com', platformRole: 'customer', companyId: 'company-a' }
     vi.mocked(getServerUser).mockResolvedValue(user as never)
     vi.mocked(getServerOrderById).mockResolvedValue({
       id: 'o1', companyId: 'company-a', paymentMethod: 'bank', paymentProvider: 'manual',
-      subtotal: 121, discount: 10.01, delivery: 5.07, bonusSpent: 100, tax, total: 115.06,
+      subtotal: 121, discount: 10.01, delivery: 5.07, bonusSpent: 100, tax, vatModel, total: 115.06,
       items: [
         { id: 'p1', title: 'Product', price: 60.5, quantity: 2 },
         { id: 'p2', title: 'Chair', price: 0, quantity: 1, variantLabel: 'BASE: BASE XM' },
@@ -95,11 +95,11 @@ describe('/api/invoices tenant and money boundaries', () => {
     expect(response.status).toBe(200)
     expect(createInvoiceInDb).toHaveBeenCalledWith(expect.objectContaining({
       companyId: 'company-a', orderId: 'o1', subtotal: 121, taxRate: 21, taxAmount: invoiceVat, total: 115.06,
-      status: 'issued', items: [
+      status: 'issued', vatSnapshot: expect.objectContaining({ model: vatModel, discount: 10.01, delivery: 5.07, bonusEuros: 1 }), items: [
         { productId: 'p1', productTitle: 'Product', quantity: 2, unitPrice: 60.5, total: 121 },
         { productId: 'p2', productTitle: 'Chair', variantLabel: 'BASE: BASE XM', quantity: 1, unitPrice: 0, total: 0 },
       ],
-    }))
+    }), expect.objectContaining({ id: 'o1', vatModel }))
     const [{ items }] = vi.mocked(createInvoiceInDb).mock.calls[0]
     expect(items?.[0]).not.toHaveProperty('variantLabel')
   })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { pointsToEuros } from './bonus-program'
-import { calculateOrderVat, extractVat, giftLineDiscounts, giftDiscountOf, lineVatCents, orderVat } from './tax'
+import { calculateOrderVat, calculateVatBreakdown, extractVat, giftLineDiscounts, giftDiscountOf, lineVatCents, orderVat } from './tax'
 import { toCents } from './second-item-discount'
 
 const order = (amounts: { subtotal: number; discount?: number; delivery?: number; bonusSpent?: number; tax?: number; total?: number }) => {
@@ -99,7 +99,7 @@ describe('gift discounts', () => {
 })
 
 describe('orderVat: the tax model an order was placed with', () => {
-  const placed = (amounts: { items: Array<{ price: number; quantity: number; promotionDiscount?: number; promotionId?: string; promotionRules?: never[] }>; discount?: number; delivery?: number; bonusSpent?: number; tax: number }) => {
+  const placed = (amounts: { vatModel?: 'lines' | 'goods'; items: Array<{ price: number; quantity: number; promotionDiscount?: number; promotionId?: string; promotionRules?: never[] }>; discount?: number; delivery?: number; bonusSpent?: number; tax: number }) => {
     const subtotal = amounts.items.reduce((sum, item) => sum + item.price * item.quantity, 0)
     const { discount = 0, delivery = 0, bonusSpent = 0 } = amounts
     return { paymentProvider: 'manual', paymentMethod: 'bank', subtotal, discount, delivery, bonusSpent, ...amounts,
@@ -107,7 +107,7 @@ describe('orderVat: the tax model an order was placed with', () => {
   }
 
   it('keeps the stored VAT of an order placed under the stage 3 rules, with delivery and points', () => {
-    expect(orderVat(placed({ items: [{ price: 60.5, quantity: 2 }], discount: 60.5, delivery: 10, bonusSpent: 500, tax: 11.37 })))
+    expect(orderVat(placed({ vatModel: 'lines', items: [{ price: 60.5, quantity: 2 }], discount: 60.5, delivery: 10, bonusSpent: 500, tax: 11.37 })))
       .toMatchObject({ model: 'lines', included: true, vat: 11.37, withoutVat: 54.13, deliveryVat: 1.74 })
   })
 
@@ -119,16 +119,41 @@ describe('orderVat: the tax model an order was placed with', () => {
   it('tells a staff order of before (no VAT stored) from an order whose VAT is really zero', () => {
     expect(orderVat(placed({ items: [{ price: 121, quantity: 1 }], tax: 0 }))).toMatchObject({ model: 'goods', vat: 21 })
     expect(orderVat({ ...placed({ items: [{ price: 121, quantity: 1 }], tax: 0 }), items: [] })).toMatchObject({ model: 'goods', vat: 21 })
-    expect(orderVat(placed({ items: [{ price: 9, quantity: 1 }], delivery: 3.99, bonusSpent: 1299, tax: 0 }))).toMatchObject({ model: 'lines', vat: 0 })
+    expect(orderVat(placed({ vatModel: 'lines', items: [{ price: 9, quantity: 1 }], delivery: 3.99, bonusSpent: 1299, tax: 0 }))).toMatchObject({ model: 'lines', vat: 0 })
   })
 
   it('does not change with fields that carry no money', () => {
-    const before = placed({ items: [{ price: 9, quantity: 2 }], bonusSpent: 500, tax: 2.25 })
+    const before = placed({ vatModel: 'lines', items: [{ price: 9, quantity: 2 }], bonusSpent: 500, tax: 2.25 })
     expect(orderVat({ ...before, address: 'New street 1', city: 'Jelgava' } as typeof before)).toEqual(orderVat(before))
     expect(orderVat(before).model).toBe('lines')
   })
 
+  it('uses the explicit version even when both VAT formulas agree', () => {
+    const before = placed({ items: [{ price: 121, quantity: 1 }], delivery: 5, bonusSpent: 500, tax: 21 })
+    expect(orderVat(before)).toMatchObject({ model: 'goods', deliveryVat: 0 })
+    expect(orderVat({ ...before, vatModel: 'lines' })).toMatchObject({ model: 'lines', vat: 21, deliveryVat: 0.87 })
+  })
+
+  it('never classifies an unversioned Pro order by its stored money', () => {
+    expect(orderVat(placed({ items: [{ price: 121, quantity: 1 }], tax: 20 }))).toMatchObject({ model: 'goods', vat: 21 })
+  })
+
   it('leaves an imported order alone', () => {
     expect(orderVat(imported({ subtotal: 100, tax: 21, total: 121 }))).toMatchObject({ model: 'net', vat: 21, deliveryVat: 0 })
+  })
+})
+
+
+describe('VAT rounding reconciliation', () => {
+  it.each([[9.01, 0.01], [9.02, -0.01]])('reconciles all points paying two lines of %s', (price, adjustment) => {
+    const result = calculateVatBreakdown({ lines: [line(price), line(price)], discount: 0, delivery: 0, bonusSpent: Math.round(price * 200) })
+    expect(result.gross).toBe(0)
+    expect(result.vat).toBe(0)
+    expect(result.roundingVat).toBe(adjustment)
+    expect(toCents(result.goods.reduce((sum, item) => sum + item.vat, 0) + result.bonus.vat + result.roundingVat)).toBe(0)
+  })
+
+  it('refuses a negative taxable amount before VAT calculation', () => {
+    expect(() => calculateOrderVat({ lines: [line(60.5)], discount: 0, delivery: 0, bonusSpent: 10000 })).toThrow(RangeError)
   })
 })

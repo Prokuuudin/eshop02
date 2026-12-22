@@ -1,7 +1,8 @@
-import { orderVat, VAT_RATE } from '@/lib/tax'
+import { orderVat, storedVatBreakdown, VAT_RATE } from '@/lib/tax'
+import { pointsToEuros } from '@/lib/bonus-program'
 import { NextRequest, NextResponse } from 'next/server'
 import { logApiError } from '@/lib/observability'
-import { getInvoicesByCompany, createInvoiceInDb } from '@/lib/invoices-data-store'
+import { getInvoicesByCompany, createInvoiceInDb, InvoiceOrderChangedError } from '@/lib/invoices-data-store'
 import { getServerUser } from '@/lib/server-auth'
 import { getServerOrderById, canAccessOrder } from '@/lib/orders-data-store'
 
@@ -64,6 +65,12 @@ export async function POST(req: NextRequest): Promise<Response> {
       }, { status: 422 })
     }
 
+    const breakdown = vat.model === 'lines' ? storedVatBreakdown(order) : undefined
+    if (breakdown && (Math.round(breakdown.vat * 100) !== Math.round(order.tax * 100)
+      || Math.round(breakdown.gross * 100) !== Math.round(order.total * 100))) {
+      return NextResponse.json({ error: 'order_vat_breakdown_mismatch' }, { status: 422 })
+    }
+
     const invoice = await createInvoiceInDb({
       id: String(body.id),
       invoiceNumber: String(body.invoiceNumber),
@@ -73,6 +80,14 @@ export async function POST(req: NextRequest): Promise<Response> {
       subtotal: order.subtotal,
       // The VAT the order shows, under the model it was placed with (lib/tax.ts).
       taxAmount: vat.vat,
+      vatSnapshot: {
+        model: vat.model === 'lines' ? 'lines' : 'goods',
+        goodsWithoutVat: vat.goodsWithoutVat,
+        discount: order.discount,
+        delivery: order.delivery,
+        bonusEuros: pointsToEuros(order.bonusSpent ?? 0),
+        ...(breakdown ? { breakdown } : {}),
+      },
       total: order.total,
       taxRate: VAT_RATE * 100,
       // A new invoice is always issued; only admins can move it to a settled state later.
@@ -90,9 +105,10 @@ export async function POST(req: NextRequest): Promise<Response> {
         unitPrice: it.price,
         total: it.price * it.quantity,
       })),
-    })
+    }, order)
     return NextResponse.json({ invoice })
   } catch (e) {
+    if (e instanceof InvoiceOrderChangedError) return NextResponse.json({ error: 'order_changed_retry' }, { status: 409 })
     logApiError("[invoices POST]", e)
     return NextResponse.json({ error: 'server_error' }, { status: 500 })
   }

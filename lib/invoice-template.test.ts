@@ -339,7 +339,7 @@ describe('invoice totals', () => {
   /** Rows of the totals table: label and amount in cents. */
   const rowsOf = (values: Record<string, unknown>, lang: 'lv' | 'en' = 'lv') => {
     const html = buildInvoiceHtml({ ...order, ...values } as unknown as Order, undefined, lang)
-    const table = html.slice(html.indexOf('<table class="totals">'), html.indexOf('<div class="words">'))
+    const table = html.slice(html.indexOf('<table class="totals">'), html.indexOf('</table>', html.indexOf('<table class="totals">')))
     return [...table.matchAll(/<tr[^>]*><td>([^<]*?):?<\/td><td>(−?)([\d.]+) €<\/td><\/tr>/g)]
       .map(([, label, minus, amount]) => [label, Math.round(Number(amount) * 100) * (minus ? -1 : 1)] as const)
   }
@@ -374,18 +374,32 @@ describe('invoice totals', () => {
 
   it('name the VAT of every line of an order placed under the stage 3 rules, below the total', () => {
     // 121.00 goods 21.00, discount line -10.50, delivery 1.74, 5.00 of points -0.87.
-    const values = { items: [{ ...order.items[0], price: 121, quantity: 1 }], subtotal: 121, discount: 60.5, delivery: 10, tax: 11.37, bonusSpent: 500, total: 65.5 }
+    const values = { vatModel: 'lines', items: [{ ...order.items[0], price: 121, quantity: 1 }], subtotal: 121, discount: 60.5, delivery: 10, tax: 11.37, bonusSpent: 500, total: 65.5 }
     const lv = rowsOf(values)
     const en = rowsOf(values, 'en')
     expect(lv).toEqual([
-      ['Preces ar PVN', 12100], ['Atlaide', -6050], ['Piegāde', 1000], ['Izmantotie bonusi', -500], ['Pasūtījuma summa', 6550],
+      ['Preces ar PVN', 12100], ['Atlaide (ATL)', -6050], ['Piegāde', 1000], ['Izmantotie bonusi (ATL)', -500], ['Pasūtījuma summa', 6550],
       ['Summa bez PVN', 5413], ['T.sk. PVN 21%', 1137],
     ])
     expect(en).toEqual([
-      ['Goods incl. VAT', 12100], ['Discount', -6050], ['Delivery', 1000], ['Bonus points used', -500], ['TOTAL', 6550],
+      ['Goods incl. VAT', 12100], ['Discount (ATL)', -6050], ['Delivery', 1000], ['Bonus points used (ATL)', -500], ['TOTAL', 6550],
       ['Total excl. VAT', 5413], ['Incl. VAT 21%', 1137],
     ])
     expectSum(lv, 'Pasūtījuma summa')
+  })
+
+  it('shows the discounted gift line and only the remaining discount as ATL', () => {
+    const item = { ...order.items[0], price: 9, quantity: 3, promotionId: 'gift', promotionDiscount: 9,
+      promotionRules: [{ campaignId: 'gift' }], promotionDiscountedUnits: 1 }
+    const values = { ...order, vatModel: 'lines', items: [item], subtotal: 27, discount: 10, delivery: 0, tax: 2.95, total: 17 }
+    const html = buildInvoiceHtml(values as unknown as Order, undefined, 'en')
+    expect(html).toContain('100% discount: −9.00 €')
+    expect(html).toContain('<td>9.00 €</td><td>3</td><td>18.00 €</td>')
+    expect(rowsOf(values, 'en')).toEqual([
+      ['Goods incl. VAT', 1800], ['Discount (ATL)', -100], ['Delivery', 0], ['TOTAL', 1700],
+      ['Total excl. VAT', 1405], ['Incl. VAT 21%', 295],
+    ])
+    expect(html).toContain('VAT breakdown')
   })
 
   it('keeps the historical zero VAT and cent-exact total after a provider change', () => {

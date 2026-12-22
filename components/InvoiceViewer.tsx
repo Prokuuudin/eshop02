@@ -28,6 +28,10 @@ export default function InvoiceViewer({ invoice, onClose, onRecordPayment }: Inv
 
   // The invoice stores no delivery, discount or points of its order, only what they change in total.
   const adjustments = Math.round((invoice.total - invoice.subtotal) * 100) / 100
+  const snapshot = invoice.vatSnapshot
+  const breakdown = snapshot?.breakdown
+  const goodsTotal = breakdown ? breakdown.goods.reduce((sum, line) => sum + line.gross, 0) : invoice.subtotal
+  const discount = breakdown ? -breakdown.discount.gross : snapshot?.discount ?? 0
 
   const statusLabel = t(`account.invoice.status.${invoice.status}`, invoice.status)
 
@@ -101,22 +105,42 @@ export default function InvoiceViewer({ invoice, onClose, onRecordPayment }: Inv
           <div className="bg-muted rounded-lg p-4 space-y-2">
             <div className="flex justify-between text-gray-700 dark:text-gray-300">
               <span>{t('account.invoiceViewer.itemsTotal')}</span>
-              <span>{formatPrice(invoice.subtotal)}</span>
+              <span>{formatPrice(goodsTotal)}</span>
             </div>
-            {adjustments !== 0 && (
+            {!snapshot && adjustments !== 0 && (
               <div className="flex justify-between text-gray-700 dark:text-gray-300">
                 <span>{t('account.invoiceViewer.adjustments')}</span>
                 <span>{formatPrice(adjustments)}</span>
               </div>
             )}
+            {snapshot && (
+              <>
+                {discount > 0 && <div className="flex justify-between"><span>{t('account.invoiceViewer.discount')}</span><span>{formatPrice(-discount)}</span></div>}
+                {snapshot.delivery > 0 && <div className="flex justify-between"><span>{t('account.invoiceViewer.delivery')}</span><span>{formatPrice(snapshot.delivery)}</span></div>}
+                {snapshot.bonusEuros > 0 && <div className="flex justify-between"><span>{t('account.invoiceViewer.bonus')}</span><span>{formatPrice(-snapshot.bonusEuros)}</span></div>}
+              </>
+            )}
             <div className="border-t border-border pt-2 flex justify-between font-bold text-lg text-foreground">
               <span>{t('account.invoiceViewer.totalToPay')}</span>
               <span>{formatPrice(invoice.total)}</span>
             </div>
-            {invoice.taxAmount > 0 && (
+            {snapshot && (
               <div className="flex justify-between text-sm text-muted-foreground">
-                <span>{t('account.invoiceViewer.vatWithRate', undefined, { rate: invoice.taxRate })}</span>
-                <span>{formatPrice(invoice.taxAmount)}</span>
+                <span>{t(snapshot.model === 'lines' ? 'account.invoiceViewer.totalWithoutVat' : 'account.invoiceViewer.goodsWithoutVat')}</span>
+                <span>{formatPrice(snapshot.model === 'lines' ? invoice.total - invoice.taxAmount : snapshot.goodsWithoutVat)}</span>
+              </div>
+            )}
+            <div className="flex justify-between text-sm text-muted-foreground">
+              <span>{t(snapshot?.model === 'lines' ? 'account.invoiceViewer.vatWithRate' : snapshot?.model === 'goods' ? 'account.invoiceViewer.goodsVatWithRate' : 'account.invoiceViewer.historicalVat', undefined, { rate: invoice.taxRate })}</span>
+              <span>{formatPrice(invoice.taxAmount)}</span>
+            </div>
+            {breakdown && (
+              <div className="space-y-1 text-xs text-muted-foreground">
+                {breakdown.goods.map((line, index) => <div key={index} className="flex justify-between"><span>{invoice.items?.[index]?.productTitle} · {t('account.invoiceViewer.lineVat')}</span><span>{formatPrice(line.vat)}</span></div>)}
+                {breakdown.discount.gross !== 0 && <div className="flex justify-between"><span>{t('account.invoiceViewer.discount')} · {t('account.invoiceViewer.lineVat')}</span><span>{formatPrice(breakdown.discount.vat)}</span></div>}
+                {breakdown.delivery.gross !== 0 && <div className="flex justify-between"><span>{t('account.invoiceViewer.delivery')} · {t('account.invoiceViewer.lineVat')}</span><span>{formatPrice(breakdown.delivery.vat)}</span></div>}
+                {breakdown.bonus.gross !== 0 && <div className="flex justify-between"><span>{t('account.invoiceViewer.bonus')} · {t('account.invoiceViewer.lineVat')}</span><span>{formatPrice(breakdown.bonus.vat)}</span></div>}
+                {breakdown.roundingVat !== 0 && <div className="flex justify-between"><span>{t('account.invoiceViewer.roundingVat')}</span><span>{formatPrice(breakdown.roundingVat)}</span></div>}
               </div>
             )}
           </div>
@@ -165,8 +189,9 @@ export default function InvoiceViewer({ invoice, onClose, onRecordPayment }: Inv
                       <p className="text-muted-foreground">
                         {item.quantity} × {formatPrice(item.unitPrice)}
                       </p>
+                      {!!breakdown?.goods[idx]?.giftDiscount && <p className="text-muted-foreground">{t('account.invoiceViewer.giftDiscount')} {formatPrice(-breakdown.goods[idx].giftDiscount)}</p>}
                     </div>
-                    <p className="font-medium">{formatPrice(item.total)}</p>
+                    <p className="font-medium">{formatPrice(breakdown?.goods[idx]?.gross ?? item.total)}</p>
                   </div>
                 ))}
               </div>

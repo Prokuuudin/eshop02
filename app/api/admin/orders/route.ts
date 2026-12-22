@@ -30,7 +30,7 @@ import { splitDiscount } from '@/lib/discount-split'
 import { withCampaignSplit, withDiscountShare } from '@/lib/orders-data-mapping'
 import { toCents } from '@/lib/second-item-discount'
 import { evaluateStaffOrderGifts } from '@/lib/staff-order-gifts'
-import { calculateOrderVat, giftLineDiscounts } from '@/lib/tax'
+import { calculateOrderVat, giftLineDiscounts, resolveVatModel } from '@/lib/tax'
 
 const ORDER_STATUS_VALUES = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] as const
 
@@ -121,6 +121,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
     const mapped = orders.map((row) => ({
       ...row,
+      vatModel: resolveVatModel(row),
       ...(customerNumbers[row.id] ? { customerCardNumber: customerNumbers[row.id] } : {}),
       items: repairOrderItemTitles(row.items, catalogTitles),
       createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
@@ -206,6 +207,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         : items.map((item, index) => withDiscountShare(item, manualShares?.[index])),
       subtotal,
       tax,
+      vatModel: 'lines',
       delivery,
       paymentMethod: input.paymentMethod,
       promoCode: giftApplies ? undefined : input.promoCode,

@@ -52,6 +52,7 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     decision: typeof import('@/app/api/returns/[id]/route')
     fullRefund: typeof import('@/app/api/admin/orders/full-refund/route')
     notify: typeof import('@/app/api/admin/returns/notify/route')
+    invoices: typeof import('@/app/api/invoices/route')
   }
   const P = { a: `gift-${tag}-a`, b: `gift-${tag}-b`, c: `gift-${tag}-c`, sized: `gift-${tag}-sized` }
   const KEYS = [GATE_KEY, 'promo-campaigns']
@@ -61,6 +62,7 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     assertNotProductionDatabaseUrl(process.env.DATABASE_URL, 'gift order integration tests')
     ;({ prisma } = await import('@/lib/prisma'))
     routes = {
+      invoices: await import('@/app/api/invoices/route'),
       shop: await import('@/app/api/orders/route'), partner: await import('@/app/api/v1/orders/route'), staff: await import('@/app/api/admin/orders/route'),
       staffEdit: (await import('@/lib/orders-data-store')).updateServerOrderByAdmin,
       returns: await import('@/app/api/returns/route'), decision: await import('@/app/api/returns/[id]/route'),
@@ -96,6 +98,7 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
 
   afterEach(async () => {
     const ids = (await prisma.order.findMany({ where: { email: buyer.email }, select: { id: true } })).map(({ id }) => id)
+    await prisma.invoice.deleteMany({ where: { orderId: { in: ids } } })
     await prisma.returnRequest.deleteMany({ where: { orderId: { in: ids } } })
     await prisma.orderNotificationOutbox.deleteMany({ where: { orderId: { in: ids } } })
     await prisma.stockAllocation.deleteMany({ where: { orderId: { in: ids } } })
@@ -145,6 +148,7 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
 
   it('gives the customer, the partner API and staff the same free unit and stores it with its rules', async () => {
     const shop = await place(ABC)
+    expect(shop.vatModel).toBe('lines')
     expect(money(shop)).toEqual([30, 8, 22])
     expect(free(shop)).toEqual([[P.a, 0, 0, 1], [P.b, 0, 0, 1], [P.c, 1, 8, 1]])
     expect(shop.items.map((item) => item.price)).toEqual([12, 10, 8])
@@ -155,6 +159,7 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     const partnerBody = await partner.json()
     expect(partner.status, JSON.stringify(partnerBody)).toBeLessThan(300)
     const [partnerOrder] = await prisma.order.findMany({ where: { email: buyer.email, id: { not: shop.id } } }) as unknown as ServerOrder[]
+    expect(partnerOrder.vatModel).toBe('lines')
     expect(money(partnerOrder)).toEqual([30, 8, 22])
     expect(free(partnerOrder)).toEqual(free(shop))
 
@@ -166,8 +171,32 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     const manualBody = await manual.json()
     expect(manual.status, JSON.stringify(manualBody)).toBeLessThan(300)
     const staffOrder = await stored(manualBody.order.id)
+    expect(staffOrder.vatModel).toBe('lines')
     expect(money(staffOrder)).toEqual([30, 8, 22])
     expect(free(staffOrder)).toEqual(free(shop))
+  })
+
+  it('freezes corporate invoice VAT at issuance even when the order is edited later', async () => {
+    const response = await checkout([{ id: P.a, quantity: 1 }])
+    const body = await response.json()
+    expect(response.status, JSON.stringify(body)).toBe(200)
+    const original = await stored(body.orderId)
+    expect(original.vatModel).toBe('lines')
+    auth.user = staff
+    const invoiceId = 'vat-invoice-' + tag
+    const issued = await routes.invoices.POST(send('/api/invoices', {
+      id: invoiceId, invoiceNumber: invoiceId, companyId: 'synthetic', orderId: original.id,
+      subtotal: 0.01, taxAmount: 0, total: 0.01,
+    }))
+    expect(issued.status, JSON.stringify(await issued.clone().json())).toBe(200)
+    const before = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })
+    expect(before.vatSnapshot).toMatchObject({ model: 'lines', breakdown: { vat: Number(original.tax), gross: Number(original.total) } })
+    const edited = await routes.staffEdit(original.id, {
+      items: [{ id: P.a, quantity: 2 }], deliveryMethod: 'pickup', pickupStoreId: 'riga-office', country: 'LV', address: 'Office', city: 'Riga',
+    }, staff, send('/api/admin/orders', {}))
+    expect(edited.vatModel).toBe('lines')
+    expect(edited.total).toBe(24)
+    expect(await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })).toEqual(before)
   })
 
   it('charges the full price while the switch is off and tells the customer when the shown total is gone', async () => {
@@ -329,15 +358,30 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
       }
       return amounts
     }
+    // Insert a historical snapshot with the old model from the start. Rewriting
+    // a newly issued lines order is deliberately prohibited by the migration.
+    const historicalCopy = async (order: ServerOrder, overrides: { items?: ServerOrder['items']; tax?: number; total?: number; paymentMethod?: string; vatModel?: 'net' }) => {
+      const row = await prisma.order.findUniqueOrThrow({ where: { id: order.id } })
+      const id = order.id + '-historical'
+      await prisma.order.create({ data: {
+        id, createdAt: row.createdAt, items: overrides.items ?? order.items, subtotal: row.subtotal,
+        discount: row.discount, tax: overrides.tax ?? row.tax, delivery: row.delivery, total: overrides.total ?? row.total,
+        vatModel: overrides.vatModel ?? null, deliveryMethod: row.deliveryMethod,
+        paymentMethod: overrides.paymentMethod ?? row.paymentMethod, paymentStatus: row.paymentStatus,
+        paymentProvider: row.paymentProvider, firstName: row.firstName, lastName: row.lastName,
+        email: row.email, phone: row.phone, address: row.address, city: row.city, country: row.country, userId: row.userId,
+      } })
+      return stored(id)
+    }
     /** An order as an older release stored it: the discount without its split. */
     const historical = async () => {
       await sale({ targetBrands: [`Disc ${tag}`] })
       const order = await place(ALL)
       const items = order.items.map(({ promotionDiscount: _split, ...item }) => item)
-      await prisma.order.update({ where: { id: order.id }, data: { items } })
+      const old = await historicalCopy(order, { items })
       // Neither the campaign nor the prices of today may matter.
       await sale({ targetBrands: ['Something else'], discountPercent: 90 })
-      return order
+      return old
     }
 
     beforeAll(async () => {
@@ -489,11 +533,13 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     })
 
     it('lets staff refund the payment of an old order with VAT on top, and never changes that order', async () => {
-      const { id } = await place(ALL)
-      const row = await prisma.order.findUniqueOrThrow({ where: { id } })
-      const goods = cents(row.total) - cents(row.delivery)
+      const order = await place(ALL)
+      const goods = cents(order.total) - cents(order.delivery)
       const paid = Math.round(goods * 1.21)
-      await prisma.order.update({ where: { id }, data: { tax: (paid - goods) / 100, total: (paid + cents(row.delivery)) / 100 } })
+      const { id } = await historicalCopy(order, {
+        vatModel: 'net', paymentMethod: 'Payments.CheckMoneyOrder', tax: (paid - goods) / 100,
+        total: (paid + cents(order.delivery)) / 100,
+      })
       const historicalRow = await prisma.order.findUniqueOrThrow({ where: { id } })
 
       const first = await askReturn(id, [{ productId: D.b, quantity: 1 }])

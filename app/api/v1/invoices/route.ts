@@ -46,6 +46,7 @@ export async function GET(req: NextRequest): Promise<Response> {
         paidDate: inv.paidDate,
         subtotal: inv.subtotal,
         tax: inv.taxAmount,
+        vatSnapshot: inv.vatSnapshot ?? null,
         total: inv.total,
         remaining: inv.remainingAmount,
         payments: inv.paymentRecords,

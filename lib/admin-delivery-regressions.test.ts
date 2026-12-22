@@ -52,9 +52,25 @@ describe('transactional admin delivery and pricing edits', () => {
       const doubled = await edit({ items: [{ id: 'p1', quantity: 2 }] })
       expect(doubled.tax).toBe(extractVat(120))
     })
+    it('keeps lines through two edits, including a VAT collision', async () => {
+      Object.assign(current, { vatModel: 'lines', subtotal: 60, tax: extractVat(60), total: 60, delivery: 0, bonusSpent: 0 })
+      const first = await edit({ deliveryMethod: 'pickup', pickupStoreId: 'riga-office' })
+      expect(first).toMatchObject({ vatModel: 'lines', delivery: 0, tax: extractVat(60) })
+      Object.assign(current, first)
+      const second = await edit({ deliveryMethod: 'post', deliveryLocationId: getDeliveryLocations('post', 'LV')[0].id })
+      expect(second.vatModel).toBe('lines')
+      expect(second.tax).toBe(calculateOrderVat({ lines: [{ price: 60, quantity: 1 }], discount: 0, delivery: second.delivery }))
+    })
+
+    it('rejects excess previously spent points before saving financial changes', async () => {
+      Object.assign(current, { vatModel: 'lines', subtotal: 120, items: [{ ...product, quantity: 2 }], bonusSpent: 10000, total: 30, tax: 5.21 })
+      await expect(edit()).rejects.toMatchObject({ code: 'bonus_spend_exceeds_total' })
+      expect(tx.order.update).not.toHaveBeenCalled()
+    })
+
     it('recalculates the VAT of every line for an order placed under the stage 3 rules', async () => {
       // Goods 10.41 + delivery 1.74 - 100 points 0.17.
-      Object.assign(current, { tax: 11.98 })
+      Object.assign(current, { tax: 11.98, vatModel: 'lines' })
       expect(orderVat(current as never).model).toBe('lines')
       const result = await edit({ address: 'Street 9' })
       expect(result.tax).toBe(11.98)

@@ -75,7 +75,16 @@ describe('GA4 analytics', () => {
       id: '1003', paymentStatus: 'paid', total: 65.5, tax: 11.37, shippingTax: 1.74, delivery: 10,
       items: [{ id: 'p1', title: 'Color', price: 121, quantity: 1 }],
     })
-    expect(parameters).toMatchObject({ value: 45.87, tax: 11.37, shipping: 10 })
+    expect(parameters).toMatchObject({ value: 45.87, tax: 11.37, shipping: 8.26 })
+    expect(Math.round((Number(parameters.value) + Number(parameters.tax) + Number(parameters.shipping)) * 100)).toBe(6550)
+  })
+
+  it('does not report shipping revenue for a lines order fully paid with points', () => {
+    const parameters = buildPurchaseParameters({
+      id: 'zero', total: 0, tax: 0, delivery: 3.99, shippingTax: 0.69,
+      items: [{ id: 'p1', title: 'Color', price: 9, quantity: 1 }],
+    })
+    expect(parameters).toMatchObject({ value: 0, tax: 0, shipping: 0 })
   })
 
   it('keeps discounted item lines equal to purchase value while preserving variants', () => {

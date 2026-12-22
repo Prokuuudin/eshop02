@@ -3,6 +3,9 @@ import { prisma } from '@/lib/prisma'
 import type { Invoice as PrismaInvoice } from '@/generated/prisma/client'
 import type { Invoice, PaymentRecord } from '@/lib/invoices-store'
 import { toNum } from '@/lib/decimal'
+import { isDeepStrictEqual } from 'node:util'
+import { mapDbToServerOrder } from '@/lib/orders-data-mapping'
+import type { ServerOrder } from '@/lib/orders-data-types'
 
 function mapDbToInvoice(row: PrismaInvoice): Invoice {
   return {
@@ -13,6 +16,7 @@ function mapDbToInvoice(row: PrismaInvoice): Invoice {
     subtotal: toNum(row.subtotal),
     taxRate: row.taxRate,
     taxAmount: toNum(row.taxAmount),
+    vatSnapshot: (row.vatSnapshot as Invoice['vatSnapshot']) ?? undefined,
     total: toNum(row.total),
     status: row.status as Invoice['status'],
     issuedDate: row.issuedDate,
@@ -44,27 +48,45 @@ export async function getInvoiceByOrder(orderId: string): Promise<Invoice | null
   return row ? mapDbToInvoice(row) : null
 }
 
-export async function createInvoiceInDb(invoice: Omit<Invoice, 'paymentRecords' | 'paidAmount' | 'remainingAmount'> & { id: string }): Promise<Invoice> {
-  const row = await prisma.invoice.create({
-    data: {
-      id: invoice.id,
-      invoiceNumber: invoice.invoiceNumber,
-      companyId: invoice.companyId,
-      orderId: invoice.orderId,
-      subtotal: invoice.subtotal,
-      taxRate: invoice.taxRate,
-      taxAmount: invoice.taxAmount,
-      total: invoice.total,
-      status: invoice.status,
-      issuedDate: new Date(invoice.issuedDate),
-      dueDate: new Date(invoice.dueDate),
-      paidDate: invoice.paidDate ? new Date(invoice.paidDate) : null,
-      paymentRecords: [],
-      paidAmount: 0,
-      remainingAmount: invoice.total,
-      notes: invoice.notes ?? null,
-      items: invoice.items ? (invoice.items as unknown as object[]) : undefined,
-    },
+export class InvoiceOrderChangedError extends Error {
+  constructor() {
+    super('Order changed before invoice issuance')
+    this.name = 'InvoiceOrderChangedError'
+  }
+}
+
+export async function createInvoiceInDb(invoice: Omit<Invoice, 'paymentRecords' | 'paidAmount' | 'remainingAmount'> & { id: string }, expectedOrder: ServerOrder): Promise<Invoice> {
+  const row = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${invoice.orderId} FOR SHARE`
+    const current = await tx.order.findUnique({ where: { id: invoice.orderId } })
+    if (!current) throw new InvoiceOrderChangedError()
+    const actual = mapDbToServerOrder(current)
+    const snapshot = ({ vatModel, subtotal, tax, discount, delivery, bonusSpent, total, items, companyId, userId, email }: ServerOrder) =>
+      ({ vatModel, subtotal, tax, discount, delivery, bonusSpent, total, items, companyId, userId, email })
+    if (!isDeepStrictEqual(snapshot(actual), snapshot(expectedOrder))) throw new InvoiceOrderChangedError()
+
+    return tx.invoice.create({
+      data: {
+        id: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        companyId: invoice.companyId,
+        orderId: invoice.orderId,
+        subtotal: invoice.subtotal,
+        taxRate: invoice.taxRate,
+        taxAmount: invoice.taxAmount,
+        vatSnapshot: invoice.vatSnapshot ?? undefined,
+        total: invoice.total,
+        status: invoice.status,
+        issuedDate: new Date(invoice.issuedDate),
+        dueDate: new Date(invoice.dueDate),
+        paidDate: invoice.paidDate ? new Date(invoice.paidDate) : null,
+        paymentRecords: [],
+        paidAmount: 0,
+        remainingAmount: invoice.total,
+        notes: invoice.notes ?? null,
+        items: invoice.items ? (invoice.items as unknown as object[]) : undefined,
+      },
+    })
   })
   return mapDbToInvoice(row)
 }

@@ -10,7 +10,9 @@ vi.mock('@/lib/prisma', () => ({ prisma: {
   $transaction: transactionMock,
 } }))
 
-import { createInvoiceInDb, getInvoicesByCompany, InvoicePaymentConflictError, recordPaymentInDb } from './invoices-data-store'
+import { createInvoiceInDb, getInvoicesByCompany, InvoiceOrderChangedError, InvoicePaymentConflictError, recordPaymentInDb } from './invoices-data-store'
+
+import { mapDbToServerOrder } from './orders-data-mapping'
 
 const row = (overrides: Record<string, unknown> = {}) => ({
   id: 'i1', invoiceNumber: 'INV-1', companyId: 'c1', orderId: 'o1', subtotal: 100,
@@ -23,7 +25,8 @@ describe('invoices-data-store', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     transactionMock.mockImplementation((callback) => callback({
-      invoice: { findUnique: findUniqueMock, update: updateMock },
+      invoice: { findUnique: findUniqueMock, update: updateMock, create: createMock },
+      order: { findUnique: findUniqueMock },
       $queryRaw: queryRawMock,
     }))
   })
@@ -37,13 +40,27 @@ describe('invoices-data-store', () => {
 
   it('initializes payment state from the authoritative invoice total', async () => {
     createMock.mockImplementation(async ({ data }) => row(data))
+    const orderRow = { ...row(), id: 'o1', createdAt: new Date(), items: [], vatModel: 'lines',
+      discount: 0, delivery: 0, paymentMethod: 'bank', userId: 'u1', email: 'synthetic@example.test' } as never
+    findUniqueMock.mockResolvedValue(orderRow)
     await createInvoiceInDb({
       id: 'i1', invoiceNumber: 'INV-1', companyId: 'c1', orderId: 'o1', subtotal: 100,
       taxRate: 21, taxAmount: 21, total: 121, status: 'issued', issuedDate: new Date(), dueDate: new Date(), items: [],
-    })
+    }, mapDbToServerOrder(orderRow))
     expect(createMock).toHaveBeenCalledWith({ data: expect.objectContaining({
       paymentRecords: [], paidAmount: 0, remainingAmount: 121,
     }) })
+  })
+
+  it('refuses issuance when the locked source order changed', async () => {
+    const orderRow = { ...row(), id: 'o1', createdAt: new Date(), items: [], vatModel: 'lines',
+      discount: 0, delivery: 0, paymentMethod: 'bank', userId: 'u1', email: 'synthetic@example.test' } as never
+    findUniqueMock.mockResolvedValue({ ...(orderRow as object), total: 130 })
+    await expect(createInvoiceInDb({
+      id: 'i1', invoiceNumber: 'INV-1', companyId: 'c1', orderId: 'o1', subtotal: 100,
+      taxRate: 21, taxAmount: 21, total: 121, status: 'issued', issuedDate: new Date(), dueDate: new Date(), items: [],
+    }, mapDbToServerOrder(orderRow))).rejects.toBeInstanceOf(InvoiceOrderChangedError)
+    expect(createMock).not.toHaveBeenCalled()
   })
 
   it('returns null and performs no update for a missing invoice payment', async () => {

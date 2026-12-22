@@ -260,6 +260,7 @@ async function migrateOrders() {
       delivery: Number(o.delivery) || 0,
       deliveryMethod: o.deliveryMethod || 'standard',
       paymentMethod: o.paymentMethod || 'unknown',
+      vatModel: 'net' as const,
       discount: Number(o.discount) || 0,
       total: Number(o.total) || 0,
       firstName: o.firstName || '',

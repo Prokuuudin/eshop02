@@ -195,6 +195,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       items: orderItems,
       subtotal: 0,
       tax: 0,
+      vatModel: 'lines',
       delivery: 0,
       paymentMethod: payment || 'transfer',
       discount: 0,

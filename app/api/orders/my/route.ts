@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { logApiError } from '@/lib/observability'
 import { prisma } from '@/lib/prisma'
 import { getServerUser } from '@/lib/server-auth'
+import { resolveVatModel } from '@/lib/tax'
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   try {
@@ -27,6 +28,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     const statusByOrderId = new Map(statusRows.map((row) => [row.orderId, row.status]))
     const orders = page.map((row) => ({
       ...row,
+      vatModel: resolveVatModel(row),
       status: statusByOrderId.get(row.id) ?? 'pending',
       createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
     }))

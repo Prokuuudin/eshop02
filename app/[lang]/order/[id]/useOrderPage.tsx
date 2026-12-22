@@ -181,7 +181,7 @@ function useOrderPageState({ params, searchParams }: PageProps) {
                 paymentStatus: serverOrder.paymentStatus,
                 total: serverOrder.total,
                 tax: vat.vat,
-                shippingTax: vat.deliveryVat,
+                shippingTax: vat.model === 'lines' ? vat.deliveryVat : undefined,
                 delivery: serverOrder.delivery,
                 promoCode: serverOrder.promoCode,
                 items: serverOrder.items.map((item) => ({

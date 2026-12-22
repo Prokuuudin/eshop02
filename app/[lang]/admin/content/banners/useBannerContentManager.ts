@@ -10,6 +10,7 @@ import {
   type BannerForm,
   type BannerGroup,
 } from './banner-model'
+import { resolveScheduleForm, scheduleErrorFromResponse, scheduleFieldLabel, scheduleInput, scheduleProblemText, scheduleTimeFromInstant } from './banner-schedule-form'
 
 function useBannerContentManagerState() {
   const confirmAction = useAdminConfirm()
@@ -106,25 +107,27 @@ function useBannerContentManagerState() {
     if (uploadingBannerMedia || saving) return
     if (bannerForm.type !== 'sale' && !bannerForm.image.trim()) { showMsg(l('Загрузите фото или видео для баннера.', 'Upload a photo or video for the banner.', 'Augšupielādējiet banera foto vai video.'), true); return }
     if (bannerForm.type === 'sale' && !resolveLocaleText(bannerForm.title, 'ru').trim()) { showMsg(l('Укажите заголовок баннера.', 'Enter a banner title.', 'Norādiet banera virsrakstu.'), true); return }
+    const schedule = resolveScheduleForm(bannerForm)
+    if (!schedule.ok) {
+      const label = schedule.field && schedule.problem !== 'invalid_schedule_range' ? `${scheduleFieldLabel(schedule.field, l)}: ` : ''
+      showMsg(label + scheduleProblemText(schedule.problem, l), true)
+      return
+    }
+    // Riga wall-clock times go to the server, which converts them; empty fields remove the limit.
+    const item = { ...bannerForm, startsAt: scheduleInput(bannerForm.startsAt), endsAt: scheduleInput(bannerForm.endsAt) }
     setSaving(true)
     try {
-      if (editingBannerId) {
-        const res = await fetch(`/api/admin/banners/${editingBannerId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ kind: 'banner', item: bannerForm })
-        })
-        if (!res.ok) throw new Error()
-        showMsg(l('Баннер сохранён.', 'Banner saved.', 'Baneris saglabāts.'))
-      } else {
-        const res = await fetch('/api/admin/banners', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ kind: 'banner', item: bannerForm })
-        })
-        if (!res.ok) throw new Error()
-        showMsg(l('Баннер создан.', 'Banner created.', 'Baneris izveidots.'))
+      const res = await fetch(editingBannerId ? `/api/admin/banners/${editingBannerId}` : '/api/admin/banners', {
+        method: editingBannerId ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'banner', item })
+      })
+      if (!res.ok) {
+        const scheduleError = scheduleErrorFromResponse(await res.json().catch(() => null), l)
+        showMsg(scheduleError ?? l('Не удалось сохранить баннер.', 'Failed to save banner.', 'Neizdevās saglabāt baneri.'), true)
+        return
       }
+      showMsg(editingBannerId ? l('Баннер сохранён.', 'Banner saved.', 'Baneris saglabāts.') : l('Баннер создан.', 'Banner created.', 'Baneris izveidots.'))
       resetBannerForm()
       await loadData()
     } catch {
@@ -222,7 +225,9 @@ function useBannerContentManagerState() {
       bgColor: banner.bgColor,
       textColor: banner.textColor,
       active: banner.active,
-      groupId: banner.groupId
+      groupId: banner.groupId,
+      startsAt: scheduleTimeFromInstant(banner.startsAt),
+      endsAt: scheduleTimeFromInstant(banner.endsAt),
     }
     setBannerForm(formValues)
     setInitialBannerForm(formValues)

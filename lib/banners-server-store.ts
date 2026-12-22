@@ -6,6 +6,10 @@ import { prisma, type ExtendedTransactionClient } from '@/lib/prisma'
 import { getBannerGroups, getBannerGroupsTx, DEFAULT_GROUP_ID, type BannerGroup, type BannerZone, type BannerDisplayType, type BannerScrollMode } from '@/lib/banner-groups-store'
 import { getBannerGroupAssignments, saveBannerGroupAssignment } from '@/lib/banner-group-assignment-store'
 import { appendServerAudit } from '@/lib/server-audit'
+import {
+  BANNER_SCHEDULES_KEY, InvalidBannerScheduleError, NO_SCHEDULE, isValidBannerSchedule, parseBannerSchedules,
+  type BannerSchedule,
+} from '@/lib/banner-schedule'
 import type { ServerUser } from '@/lib/server-auth'
 
 export type BannerType = 'sale' | 'image' | 'video'
@@ -34,6 +38,9 @@ export type Banner = {
   placement: BannerPlacement
   zone: BannerZone
   scrollMode: BannerScrollMode
+  /** Display period in UTC (see lib/banner-schedule.ts); null on a side means no limit. */
+  startsAt: string | null
+  endsAt: string | null
   createdAt: string
   updatedAt: string
 }
@@ -48,12 +55,16 @@ const ASSIGNMENTS_KEY = 'banner-group-assignments'
 const BANNERS_LOCK_KEY = 'admin-banners'
 const MUTABLE_FIELDS = [
   'type', 'title', 'subtitle', 'image', 'link', 'ctaLabel', 'ctaStyle',
-  'bgColor', 'textColor', 'active', 'order', 'groupId',
+  'bgColor', 'textColor', 'active', 'order', 'groupId', 'startsAt', 'endsAt',
 ] as const satisfies ReadonlyArray<keyof Banner>
 
-function mapDbToBanner(row: PrismaBanner, assignments: Record<string, string>, groupsById: Map<string, BannerGroup>): Banner {
+function mapDbToBanner(
+  row: PrismaBanner, assignments: Record<string, string>, groupsById: Map<string, BannerGroup>,
+  schedules: Record<string, BannerSchedule>,
+): Banner {
   const groupId = assignments[row.id] ?? DEFAULT_GROUP_ID
   const group = groupsById.get(groupId) ?? groupsById.get(DEFAULT_GROUP_ID)
+  const schedule = schedules[row.id] ?? NO_SCHEDULE
   return {
     id: row.id,
     type: row.type as BannerType,
@@ -71,19 +82,22 @@ function mapDbToBanner(row: PrismaBanner, assignments: Record<string, string>, g
     placement: group?.displayType ?? 'list',
     zone: group?.zone ?? 'sale',
     scrollMode: group?.scrollMode ?? 'auto',
+    startsAt: schedule.startsAt,
+    endsAt: schedule.endsAt,
     createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
     updatedAt: row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt),
   }
 }
 
 export async function readBannersData(): Promise<BannersData> {
-  const [banners, assignments, groups] = await Promise.all([
+  const [banners, assignments, groups, schedules] = await Promise.all([
     prisma.banner.findMany({ orderBy: [{ order: 'asc' }, { id: 'asc' }] }),
     getBannerGroupAssignments(),
     getBannerGroups(),
+    prisma.keyValueSetting.findUnique({ where: { key: BANNER_SCHEDULES_KEY } }).then((row) => parseBannerSchedules(row?.value)),
   ])
   const groupsById = new Map(groups.map((group) => [group.id, group]))
-  return { banners: banners.map((row) => mapDbToBanner(row, assignments, groupsById)) }
+  return { banners: banners.map((row) => mapDbToBanner(row, assignments, groupsById, schedules)) }
 }
 
 export async function writeBannersData(data: BannersData): Promise<void> {
@@ -137,6 +151,44 @@ async function writeAssignmentTx(tx: Tx, assignments: Record<string, string>): P
   })
 }
 
+async function schedulesTx(tx: Tx): Promise<Record<string, BannerSchedule>> {
+  const row = await tx.keyValueSetting.findUnique({ where: { key: BANNER_SCHEDULES_KEY } })
+  return parseBannerSchedules(row?.value)
+}
+
+async function writeSchedulesTx(tx: Tx, schedules: Record<string, BannerSchedule>): Promise<void> {
+  await tx.keyValueSetting.upsert({
+    where: { key: BANNER_SCHEDULES_KEY },
+    create: { key: BANNER_SCHEDULES_KEY, value: schedules as unknown as Prisma.InputJsonValue },
+    update: { value: schedules as unknown as Prisma.InputJsonValue },
+  })
+}
+
+/** An open period on both sides is stored as no entry at all, the state every older banner is in. */
+function setSchedule(schedules: Record<string, BannerSchedule>, id: string, banner: BannerSchedule): boolean {
+  const before = schedules[id] ?? NO_SCHEDULE
+  if (before.startsAt === banner.startsAt && before.endsAt === banner.endsAt) return false
+  if (banner.startsAt === null && banner.endsAt === null) delete schedules[id]
+  else schedules[id] = { startsAt: banner.startsAt, endsAt: banner.endsAt }
+  return true
+}
+
+/**
+ * Callers pass instants already converted from Europe/Riga time (resolveBannerScheduleInput); this only
+ * normalizes them and keeps a reversed or unreadable period out of storage.
+ */
+function checkedSchedule(startsAt: unknown, endsAt: unknown): BannerSchedule {
+  const side = (value: unknown): string | null => {
+    if (value === null || value === undefined) return null
+    const time = typeof value === 'string' ? Date.parse(value) : Number.NaN
+    if (!Number.isFinite(time)) throw new InvalidBannerScheduleError()
+    return new Date(time).toISOString()
+  }
+  const schedule = { startsAt: side(startsAt), endsAt: side(endsAt) }
+  if (!isValidBannerSchedule(schedule)) throw new InvalidBannerScheduleError()
+  return schedule
+}
+
 function assignmentValue(assignments: Record<string, string>, id: string): string {
   return assignments[id] ?? DEFAULT_GROUP_ID
 }
@@ -169,10 +221,12 @@ export async function createAdminBanner(
 ): Promise<Banner> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${BANNERS_LOCK_KEY}))`
-    const [rows, assignments, groups] = await Promise.all([
+    const schedule = checkedSchedule(item.startsAt, item.endsAt)
+    const [rows, assignments, groups, schedules] = await Promise.all([
       tx.banner.findMany({ orderBy: [{ order: 'asc' }, { id: 'asc' }] }),
       assignmentsTx(tx),
       getBannerGroupsTx(tx),
+      schedulesTx(tx),
     ])
     const group = groupFor(groups, item.groupId)
     let timestamp = Date.now()
@@ -186,11 +240,13 @@ export async function createAdminBanner(
       bgColor: item.bgColor ?? '#ffffff', textColor: item.textColor ?? 'dark', active: item.active ?? true,
       groupId: group.id, placement: group.displayType, zone: group.zone, scrollMode: group.scrollMode,
       order: rows.reduce((max, row) => Math.max(max, row.order), 0) + 1,
+      ...schedule,
       createdAt: now, updatedAt: now,
     }
     const created = await tx.banner.create({ data: { id: banner.id, ...rowData(banner) } })
     if (setAssignment(assignments, banner.id, banner.groupId)) await writeAssignmentTx(tx, assignments)
-    const saved = mapDbToBanner(created, assignments, new Map(groups.map((candidate) => [candidate.id, candidate])))
+    if (setSchedule(schedules, banner.id, schedule)) await writeSchedulesTx(tx, schedules)
+    const saved = mapDbToBanner(created, assignments, new Map(groups.map((candidate) => [candidate.id, candidate])), schedules)
     const changes = bannerChanges(null, saved)
     await appendServerAudit(tx, audit.request, audit.actor, {
       action: 'banner.created', entityType: 'banner', entityId: saved.id,
@@ -207,9 +263,9 @@ export async function updateAdminBanner(
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${BANNERS_LOCK_KEY}))`
     const row = await tx.banner.findUnique({ where: { id } })
     if (!row) return { status: 'not_found' as const }
-    const [assignments, groups] = await Promise.all([assignmentsTx(tx), getBannerGroupsTx(tx)])
+    const [assignments, groups, schedules] = await Promise.all([assignmentsTx(tx), getBannerGroupsTx(tx), schedulesTx(tx)])
     const groupsById = new Map(groups.map((group) => [group.id, group]))
-    const before = mapDbToBanner(row, assignments, groupsById)
+    const before = mapDbToBanner(row, assignments, groupsById, schedules)
     const requestedGroup = updates.groupId !== undefined && updates.groupId !== before.groupId
       ? groupFor(groups, updates.groupId)
       : groupFor(groups, before.groupId)
@@ -219,6 +275,10 @@ export async function updateAdminBanner(
       placement: requestedGroup.displayType,
       zone: requestedGroup.zone,
       scrollMode: requestedGroup.scrollMode,
+      ...checkedSchedule(
+        updates.startsAt === undefined ? before.startsAt : updates.startsAt,
+        updates.endsAt === undefined ? before.endsAt : updates.endsAt,
+      ),
       createdAt: before.createdAt,
       updatedAt: before.updatedAt,
     }
@@ -226,7 +286,8 @@ export async function updateAdminBanner(
     if (changes.fields.length === 0) return { status: 'unchanged' as const, banner: before }
     const savedRow = await tx.banner.update({ where: { id }, data: rowData(after) })
     if (setAssignment(assignments, id, after.groupId)) await writeAssignmentTx(tx, assignments)
-    const saved = mapDbToBanner(savedRow, assignments, groupsById)
+    if (setSchedule(schedules, id, after)) await writeSchedulesTx(tx, schedules)
+    const saved = mapDbToBanner(savedRow, assignments, groupsById, schedules)
     await appendServerAudit(tx, audit.request, audit.actor, {
       action: 'banner.updated', entityType: 'banner', entityId: id,
       entityTitle: saved.title || id, before: changes.before, after: changes.after,
@@ -242,12 +303,16 @@ export async function deleteAdminBanner(
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${BANNERS_LOCK_KEY}))`
     const row = await tx.banner.findUnique({ where: { id } })
     if (!row) return { status: 'not_found' as const }
-    const [assignments, groups] = await Promise.all([assignmentsTx(tx), getBannerGroupsTx(tx)])
-    const banner = mapDbToBanner(row, assignments, new Map(groups.map((group) => [group.id, group])))
+    const [assignments, groups, schedules] = await Promise.all([assignmentsTx(tx), getBannerGroupsTx(tx), schedulesTx(tx)])
+    const banner = mapDbToBanner(row, assignments, new Map(groups.map((group) => [group.id, group])), schedules)
     await tx.banner.delete({ where: { id } })
     if (id in assignments) {
       delete assignments[id]
       await writeAssignmentTx(tx, assignments)
+    }
+    if (id in schedules) {
+      delete schedules[id]
+      await writeSchedulesTx(tx, schedules)
     }
     await appendServerAudit(tx, audit.request, audit.actor, {
       action: 'banner.deleted', entityType: 'banner', entityId: id,

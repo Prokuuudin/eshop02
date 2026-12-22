@@ -17,6 +17,8 @@ vi.mock('@/lib/banner-groups-store', () => ({
 vi.mock('@/lib/storefront-cache', () => ({ STOREFRONT_CACHE_TAGS: { banners: 'storefront-banners' } }))
 vi.mock('next/cache', () => ({ revalidateTag: mocks.tag, revalidatePath: mocks.path }))
 
+import { InvalidBannerScheduleError } from '@/lib/banner-schedule'
+
 import { POST } from './route'
 import { PUT, DELETE } from './[id]/route'
 
@@ -92,5 +94,55 @@ describe('banner publication', () => {
     )
     expect(mocks.tag).toHaveBeenCalledWith('storefront-banners', { expire: 0 })
     expect(mocks.path).toHaveBeenCalledWith('/[lang]', 'layout')
+  })
+})
+
+describe('banner display period input', () => {
+  const params = { params: Promise.resolve({ id: 'old' }) }
+
+  it('converts Europe/Riga local times before storage and expires the storefront cache', async () => {
+    const res = await POST(request({ type: 'image', image: '/a.png', startsAt: { localTime: '2026-12-24T10:00' }, endsAt: null }))
+    expect(res.status).toBe(200)
+    expect(mocks.create).toHaveBeenCalledWith(
+      { type: 'image', image: '/a.png', startsAt: '2026-12-24T08:00:00.000Z', endsAt: null }, expect.anything(),
+    )
+    expect(mocks.tag).toHaveBeenCalledWith('storefront-banners', { expire: 0 })
+  })
+
+  it('updates only the named side and expires the storefront cache', async () => {
+    const res = await PUT(request({ endsAt: { localTime: '2027-07-01T10:00' } }, 'PUT'), params)
+    expect(res.status).toBe(200)
+    expect(mocks.update).toHaveBeenCalledWith('old', { endsAt: '2027-07-01T07:00:00.000Z' }, expect.anything())
+    expect(mocks.tag).toHaveBeenCalledWith('storefront-banners', { expire: 0 })
+    expect(mocks.path).toHaveBeenCalledWith('/[lang]', 'layout')
+  })
+
+  it('rejects malformed, skipped and raw-instant times before storage', async () => {
+    for (const startsAt of ['2026-12-24T08:00:00.000Z', { localTime: '2026-13-01T10:00' }, { localTime: '2027-03-28T03:30' }]) {
+      const res = await POST(request({ type: 'image', startsAt }))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({ error: 'invalid_schedule_time', field: 'startsAt' })
+    }
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.tag).not.toHaveBeenCalled()
+  })
+
+  it('returns the offsets to choose from for an hour repeated by the clock change', async () => {
+    const res = await PUT(request({ endsAt: { localTime: '2026-10-25T03:30' } }, 'PUT'), params)
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'invalid_schedule_time', field: 'endsAt', reason: 'offset_required', offsets: [180, 120] })
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  it('reports a reversed period without expiring the cache', async () => {
+    mocks.update.mockRejectedValue(new InvalidBannerScheduleError())
+    mocks.create.mockRejectedValue(new InvalidBannerScheduleError())
+    const update = await PUT(request({ endsAt: { localTime: '2026-01-01T10:00' } }, 'PUT'), params)
+    const create = await POST(request({ type: 'image', startsAt: { localTime: '2027-01-02T10:00' }, endsAt: { localTime: '2027-01-01T10:00' } }))
+    for (const res of [update, create]) {
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'invalid_schedule_range' })
+    }
+    expect(mocks.tag).not.toHaveBeenCalled()
   })
 })

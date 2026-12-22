@@ -7,6 +7,7 @@ import { filterEmptySubcategories } from '@/lib/filter-empty-subcategories'
 import { getBrandsConfigFromStore } from '@/lib/brands-server-store'
 import { brandSlug } from '@/lib/brand-slug'
 import { readBannersData, type Banner } from '@/lib/banners-server-store'
+import { isBannerLive } from '@/lib/banner-schedule'
 import { sanitizeStoredLink } from '@/lib/safe-link'
 import { attachVariantSummary, getProductOverrides, getVariantChildIds, mapDbToProduct, mergeProductsWithOverrides } from '@/lib/product-overrides-store'
 import { mapStorefrontCardRow, STOREFRONT_CARD_SELECT } from '@/lib/product-storefront-rows'
@@ -55,13 +56,24 @@ export const getCachedBrands = unstable_cache(async () => {
   return config.brands.filter((brand) => brand.isDistributor || activeBrandIds.has(brand.id))
 }, ['storefront-brands-v1'], { revalidate: 600, tags: [STOREFRONT_CACHE_TAGS.brands] })
 
-export const getCachedSaleBanners = unstable_cache(async (): Promise<Banner[]> => {
+/** Switched-on banners with their display periods; whether a period has started is decided per call below. */
+const loadSwitchedOnBanners = unstable_cache(async (): Promise<Banner[]> => {
   const data = await readBannersData()
   return data.banners
     .filter((banner) => banner.active && (banner.type === 'sale' || banner.type === 'image' || banner.type === 'video'))
     .sort((a, b) => a.order - b.order)
     .map((banner) => ({ ...banner, link: sanitizeStoredLink(banner.link) }))
-}, ['storefront-sale-banners-v1'], { revalidate: 600, tags: [STOREFRONT_CACHE_TAGS.banners] })
+}, ['storefront-sale-banners-v2'], { revalidate: 600, tags: [STOREFRONT_CACHE_TAGS.banners] })
+
+/**
+ * Banners on display now, in their stored order. The period check runs after the data cache on every
+ * call, so a scheduled banner appears and an expired one disappears at the next render without a cron
+ * job or cache invalidation. Statically rendered pages (layout footer promo) refresh within the
+ * cache's 600 s revalidation, which unstable_cache also applies to the page.
+ */
+export async function getCachedSaleBanners(now: Date = new Date()): Promise<Banner[]> {
+  return (await loadSwitchedOnBanners()).filter((banner) => isBannerLive(banner, now))
+}
 
 /**
  * Campaigns active right now. Resolved on every request, outside the data cache, and

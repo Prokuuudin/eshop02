@@ -71,7 +71,8 @@ vi.mock('@/lib/server-audit', () => ({
 }))
 
 import { prisma } from '@/lib/prisma'
-import { createAdminBanner, deleteAdminBanner, reorderAdminBanner, updateAdminBanner } from '@/lib/banners-server-store'
+import { createAdminBanner, deleteAdminBanner, readBannersData, reorderAdminBanner, updateAdminBanner } from '@/lib/banners-server-store'
+import { InvalidBannerScheduleError } from '@/lib/banner-schedule'
 
 const actor = { id: 'admin-1', email: 'admin@example.test' }
 const request = new NextRequest('https://shop.test/api/admin/banners', { method: 'POST' })
@@ -144,5 +145,86 @@ describe('audited banner mutations', () => {
     await expect(reorderAdminBanner('a', 'up', audit)).resolves.toBe('unchanged')
     expect(prisma.banner.update).not.toHaveBeenCalled()
     expect(state.audits).toEqual([])
+  })
+})
+
+describe('banner display periods', () => {
+  const START = '2026-12-24T08:00:00.000Z'
+  const END = '2026-12-31T22:00:00.000Z'
+  const schedules = () => state.settings.get('banner-schedules')
+
+  it('reads banners without a stored period as unlimited', async () => {
+    const { banners } = await readBannersData()
+    expect(banners.map(({ id, startsAt, endsAt }) => ({ id, startsAt, endsAt }))).toEqual([
+      { id: 'a', startsAt: null, endsAt: null }, { id: 'b', startsAt: null, endsAt: null }, { id: 'c', startsAt: null, endsAt: null },
+    ])
+  })
+
+  it('creates a banner with a period in the same transaction and audits it', async () => {
+    const banner = await createAdminBanner({ type: 'image', image: '/x.png', startsAt: START, endsAt: null }, audit)
+    expect(banner).toMatchObject({ startsAt: START, endsAt: null })
+    expect(schedules()).toEqual({ [banner.id]: { startsAt: START, endsAt: null } })
+    expect(state.audits[0]).toMatchObject({ action: 'banner.created', after: { startsAt: START, endsAt: null } })
+    expect((await readBannersData()).banners.find((item) => item.id === banner.id)).toMatchObject({ startsAt: START })
+  })
+
+  it('does not store an entry for a banner created without a period', async () => {
+    await createAdminBanner({ type: 'image', image: '/x.png' }, audit)
+    expect(state.settings.has('banner-schedules')).toBe(false)
+  })
+
+  it('changes one side, keeps the other and records both in the audit diff', async () => {
+    state.settings.set('banner-schedules', { b: { startsAt: START, endsAt: null } })
+    const result = await updateAdminBanner('b', { endsAt: END }, audit)
+    expect(result.banner).toMatchObject({ startsAt: START, endsAt: END })
+    expect(schedules()).toEqual({ b: { startsAt: START, endsAt: END } })
+    expect(state.audits).toEqual([expect.objectContaining({
+      action: 'banner.updated', before: { endsAt: null }, after: { endsAt: END },
+    })])
+  })
+
+  it('removes the entry when both sides are cleared, making the banner unlimited again', async () => {
+    state.settings.set('banner-schedules', { b: { startsAt: START, endsAt: END }, c: { startsAt: START, endsAt: null } })
+    await updateAdminBanner('b', { startsAt: null, endsAt: null }, audit)
+    expect(schedules()).toEqual({ c: { startsAt: START, endsAt: null } })
+  })
+
+  it('keeps the period when only the manual switch changes', async () => {
+    state.settings.set('banner-schedules', { b: { startsAt: START, endsAt: END } })
+    const result = await updateAdminBanner('b', { active: false }, audit)
+    expect(result.banner).toMatchObject({ active: false, startsAt: START, endsAt: END })
+    expect(schedules()).toEqual({ b: { startsAt: START, endsAt: END } })
+    expect(prisma.keyValueSetting.upsert).not.toHaveBeenCalledWith(expect.objectContaining({ where: { key: 'banner-schedules' } }))
+  })
+
+  it('reactivates a completed banner by moving its end', async () => {
+    state.settings.set('banner-schedules', { b: { startsAt: null, endsAt: '2026-01-01T00:00:00.000Z' } })
+    await updateAdminBanner('b', { endsAt: END }, audit)
+    expect(schedules()).toEqual({ b: { startsAt: null, endsAt: END } })
+  })
+
+  it('rejects a reversed or empty period without writing or auditing anything', async () => {
+    state.settings.set('banner-schedules', { b: { startsAt: START, endsAt: null } })
+    await expect(updateAdminBanner('b', { endsAt: START }, audit)).rejects.toBeInstanceOf(InvalidBannerScheduleError)
+    await expect(updateAdminBanner('b', { endsAt: '2026-12-01T00:00:00.000Z', title: 'changed' }, audit)).rejects.toBeInstanceOf(InvalidBannerScheduleError)
+    await expect(createAdminBanner({ type: 'image', startsAt: END, endsAt: START }, audit)).rejects.toBeInstanceOf(InvalidBannerScheduleError)
+    await expect(createAdminBanner({ type: 'image', startsAt: 'tomorrow' }, audit)).rejects.toBeInstanceOf(InvalidBannerScheduleError)
+    expect(schedules()).toEqual({ b: { startsAt: START, endsAt: null } })
+    expect(state.banners.map((banner) => [banner.id, banner.title])).toEqual([['a', 'a'], ['b', 'b'], ['c', 'c']])
+    expect(state.audits).toEqual([])
+  })
+
+  it('deletes the period together with the banner', async () => {
+    state.settings.set('banner-schedules', { b: { startsAt: START, endsAt: END }, c: { startsAt: START, endsAt: null } })
+    await deleteAdminBanner('b', audit)
+    expect(schedules()).toEqual({ c: { startsAt: START, endsAt: null } })
+    expect(state.audits[0]).toMatchObject({ action: 'banner.deleted', before: { startsAt: START, endsAt: END } })
+  })
+
+  it('restores the period when the deletion audit fails', async () => {
+    state.settings.set('banner-schedules', { b: { startsAt: START, endsAt: END } })
+    state.failAudit = true
+    await expect(deleteAdminBanner('b', audit)).rejects.toThrow('audit failed')
+    expect(schedules()).toEqual({ b: { startsAt: START, endsAt: END } })
   })
 })

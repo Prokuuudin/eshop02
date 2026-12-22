@@ -2,14 +2,15 @@
 
 ## Текущее состояние (22.12.2026)
 
-- **Этап 4 (комплексные проверки и ревью) выполнен; PR открыт** — номер, проверенный HEAD и состояние CI см. в разделе
-  «PR и CI». Merge и production-deploy не разрешены. Production, Neon и env не затрагивались; миграций нет.
-- Ветка `feat/2026-12-22-banner-scheduling`, основа `origin/main` `6b021327` (на 22.12 новых коммитов в main нет; открытые
-  PR #13, #14, #34, #68, #69 файлы задачи не трогают). Код: `fd38b0e2` (сервер), `90cea27f` (админка); остальные коммиты —
-  документ. Worktree `C:/Users/User/eshop02-work/worktrees/banner-scheduling` (свои `node_modules`; `next dev`/`next build`
-  дописывают `AGENTS.md` — откатывать, не коммитить).
-- **Следующий шаг:** решение владельца о merge PR; затем deploy только по отдельному одобрению через `docs/deploy-plesk.md`
-  §2a (env и миграции не нужны) и приёмка (см. «План», этап 5).
+- **PR #182 смержен в `main`:** merge commit `ce3cefedca8c98156241da4a748fe4f3073485c4` (22.12.2026 08:11Z, обычный merge,
+  `--match-head-commit 780d7b5e54e3abff48f701c941f5a192f5b0d67b`). CI на merge-коммите зелёный (см. «PR и CI»).
+- **Production-deploy не выполнялся и не разрешён.** Готов к deploy по `docs/deploy-plesk.md` §2a: env и миграции не нужны,
+  откат — предыдущий релиз. Production, Neon и env не затрагивались.
+- Код: `fd38b0e2` (сервер), `90cea27f` (админка). Ветка `feat/2026-12-22-banner-scheduling` смержена; worktree
+  `C:/Users/User/eshop02-work/worktrees/banner-scheduling` (свои `node_modules`; `next dev`/`next build` дописывают
+  `AGENTS.md` — откатывать, не коммитить).
+- **Следующий шаг:** отдельное разрешение владельца на production-deploy релиза с `ce3cefed` (или следующего за ним
+  документационного коммита `main`), затем приёмка (раздел «Вердикт»).
 
 ## Согласованные решения (владелец, 22.12.2026)
 
@@ -371,18 +372,20 @@
 
 ## PR и CI
 
-- **PR #182** «Schedule banner display periods», `feat/2026-12-22-banner-scheduling` → `main`, открыт 22.12.2026.
-- Проверенный HEAD: `bc84ddc94b0115c03661e2eca5e47e8c0edc66f6` — CI 11/11 pass: check-encoding, static-and-unit,
-  node24-runtime, chromium-critical-smoke, firefox-smoke, accessibility-webkit, account-merge-postgres,
-  email-delivery-mailpit, performance-smoke, GitGuardian. Merge state CLEAN, конфликтов нет, комментариев ревью нет.
-  Защиты ветки `main` нет — обязательными считаются все проверки CI.
-- Следующий за ним коммит меняет только этот документ (номер PR и результаты CI); его CI тоже должен пройти — итоговый
-  HEAD PR смотреть в GitHub.
+- **PR #182** «Schedule banner display periods», `feat/2026-12-22-banner-scheduling` → `main`.
+- Проверенный HEAD PR: `780d7b5e54e3abff48f701c941f5a192f5b0d67b` (код не менялся с `bc84ddc9`) — CI 10/10 pass:
+  check-encoding, static-and-unit, node24-runtime, chromium-critical-smoke, firefox-smoke, accessibility-webkit,
+  account-merge-postgres, email-delivery-mailpit, performance-smoke, GitGuardian. (В отчёте этапа 4 ошибочно указано
+  11/11 — проверок 10, все зелёные.) Merge state CLEAN, комментариев ревью нет. Защиты ветки `main` нет.
+- **Merge:** 22.12.2026 08:11Z, merge commit `ce3cefedca8c98156241da4a748fe4f3073485c4`, `--match-head-commit` = проверенный HEAD.
+- **CI на merge-коммите (push):** Quality Gates (8 заданий: static-and-unit, node24-runtime, chromium-critical-smoke,
+  firefox-smoke, accessibility-webkit, account-merge-postgres, email-delivery-mailpit, performance-smoke) и
+  Text Encoding Check — все success. GitGuardian запускается только для PR.
 - CI не запускает browser E2E с секретами и `next build` с БД; сборка и граница периода проверены локально (этап 4).
 
 ## Вердикт
 
-Этапы 1–4 выполнены. **GO на merge PR #182** по решению владельца. **GO на production-deploy** после merge — только по
-отдельному одобрению, через `docs/deploy-plesk.md` §2a: env и миграции не нужны; откат — предыдущий релиз. Приёмка после
-deploy: существующие баннеры на месте и в прежнем порядке; в админке статусы и справка RU/LV/EN; тестовый баннер
-с началом через несколько минут появляется на главной в заданную минуту и снимается отключением (или удаляется).
+Этапы 1–4 приняты, PR #182 смержен. **Готово к production-deploy по §2a — ждёт отдельного разрешения владельца.**
+Особенности кеширования подвала и неблокирующие замечания владелец принял (22.12.2026).
+Приёмка после deploy: существующие баннеры на месте и в прежнем порядке; в админке статусы и справка RU/LV/EN; тестовый
+баннер с началом через несколько минут появляется на главной в заданную минуту и снимается отключением (или удаляется).

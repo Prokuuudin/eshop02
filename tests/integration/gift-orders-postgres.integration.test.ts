@@ -1,3 +1,4 @@
+import { NEW_ORDER_VAT_MODEL, extractVat } from '@/lib/tax'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
@@ -148,7 +149,7 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
 
   it('gives the customer, the partner API and staff the same free unit and stores it with its rules', async () => {
     const shop = await place(ABC)
-    expect(shop.vatModel).toBe('lines')
+    expect(shop.vatModel).toBe(NEW_ORDER_VAT_MODEL)
     expect(money(shop)).toEqual([30, 8, 22])
     expect(free(shop)).toEqual([[P.a, 0, 0, 1], [P.b, 0, 0, 1], [P.c, 1, 8, 1]])
     expect(shop.items.map((item) => item.price)).toEqual([12, 10, 8])
@@ -159,7 +160,7 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     const partnerBody = await partner.json()
     expect(partner.status, JSON.stringify(partnerBody)).toBeLessThan(300)
     const [partnerOrder] = await prisma.order.findMany({ where: { email: buyer.email, id: { not: shop.id } } }) as unknown as ServerOrder[]
-    expect(partnerOrder.vatModel).toBe('lines')
+    expect(partnerOrder.vatModel).toBe(NEW_ORDER_VAT_MODEL)
     expect(money(partnerOrder)).toEqual([30, 8, 22])
     expect(free(partnerOrder)).toEqual(free(shop))
 
@@ -171,9 +172,32 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     const manualBody = await manual.json()
     expect(manual.status, JSON.stringify(manualBody)).toBeLessThan(300)
     const staffOrder = await stored(manualBody.order.id)
-    expect(staffOrder.vatModel).toBe('lines')
+    expect(staffOrder.vatModel).toBe(NEW_ORDER_VAT_MODEL)
     expect(money(staffOrder)).toEqual([30, 8, 22])
     expect(free(staffOrder)).toEqual(free(shop))
+  })
+
+  it('rejects a stale VAT preview before creation but replays an already committed checkout across writer modes', async () => {
+    const otherModel = NEW_ORDER_VAT_MODEL === 'goods' ? 'lines' : 'goods'
+    const request = (expectedVatModel: string, key: string) => new NextRequest('http://localhost/api/orders', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+      body: JSON.stringify({ order: { ...contact, paymentMethod: 'bank', language: 'en', items: [{ id: P.a, quantity: 1 }], expectedVatModel } }),
+    })
+    const before = await prisma.product.findUniqueOrThrow({ where: { id: P.a } })
+    const refused = await routes.shop.POST(request(otherModel, 'stale-' + tag))
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toEqual({ error: 'order_vat_model_changed' })
+    expect(await prisma.order.count({ where: { email: buyer.email } })).toBe(0)
+    expect((await prisma.product.findUniqueOrThrow({ where: { id: P.a } })).stock).toBe(before.stock)
+    const key = 'cross-release-' + tag
+    const accepted = await routes.shop.POST(request(NEW_ORDER_VAT_MODEL, key))
+    expect(accepted.status).toBe(200)
+    const order = await accepted.json()
+    const replay = await routes.shop.POST(request(otherModel, key))
+    expect(replay.status).toBe(200)
+    expect(await replay.json()).toMatchObject({ orderId: order.orderId, idempotent: true, order: { vatModel: NEW_ORDER_VAT_MODEL } })
+    expect(await prisma.order.count({ where: { email: buyer.email } })).toBe(1)
+    expect((await prisma.product.findUniqueOrThrow({ where: { id: P.a } })).stock).toBe(before.stock - 1)
   })
 
   it('freezes corporate invoice VAT at issuance even when the order is edited later', async () => {
@@ -181,7 +205,7 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     const body = await response.json()
     expect(response.status, JSON.stringify(body)).toBe(200)
     const original = await stored(body.orderId)
-    expect(original.vatModel).toBe('lines')
+    expect(original.vatModel).toBe(NEW_ORDER_VAT_MODEL)
     auth.user = staff
     const invoiceId = 'vat-invoice-' + tag
     const issued = await routes.invoices.POST(send('/api/invoices', {
@@ -190,11 +214,13 @@ suite('gift orders and returns on isolated PostgreSQL', () => {
     }))
     expect(issued.status, JSON.stringify(await issued.clone().json())).toBe(200)
     const before = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })
-    expect(before.vatSnapshot).toMatchObject({ model: 'lines', breakdown: { vat: Number(original.tax), gross: Number(original.total) } })
+    expect(before.vatSnapshot).toMatchObject({ model: NEW_ORDER_VAT_MODEL })
+    if (NEW_ORDER_VAT_MODEL === 'lines') expect(before.vatSnapshot).toMatchObject({ breakdown: { vat: Number(original.tax), gross: Number(original.total) } })
+    else expect(Number(original.tax)).toBe(extractVat(Number(original.subtotal) - Number(original.discount)))
     const edited = await routes.staffEdit(original.id, {
       items: [{ id: P.a, quantity: 2 }], deliveryMethod: 'pickup', pickupStoreId: 'riga-office', country: 'LV', address: 'Office', city: 'Riga',
     }, staff, send('/api/admin/orders', {}))
-    expect(edited.vatModel).toBe('lines')
+    expect(edited.vatModel).toBe(NEW_ORDER_VAT_MODEL)
     expect(edited.total).toBe(24)
     expect(await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })).toEqual(before)
   })

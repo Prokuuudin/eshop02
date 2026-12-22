@@ -18,6 +18,7 @@ vi.mock('@/lib/prisma', () => ({
 }))
 
 import { calculateCheckoutTotals } from '@/app/[lang]/checkout/checkout-totals'
+import { type NewOrderVatModel } from './tax'
 import { DEFAULT_BONUS_PROGRAM_CONFIG, type BonusProgramConfig } from './bonus-program'
 import { getCartDrawerSummary } from './cart-drawer-summary'
 import type { CartItem } from './cart-store'
@@ -46,7 +47,7 @@ const giftCampaign = {
   ...campaignBase, type: 'buy_x_get_y', discountPercent: 0, giftMechanic: 'cheapest', buyQuantity: 2, getQuantity: 1, maxApplications: null,
 }
 
-async function run({ lines, campaign, promoPercent, balance = 0, config: overrides }: Scenario) {
+async function run({ lines, campaign, promoPercent, balance = 0, config: overrides }: Scenario, vatModel: NewOrderVatModel) {
   const config = { ...DEFAULT_BONUS_PROGRAM_CONFIG, ...overrides }
   productFindMany.mockResolvedValue(lines.map(({ id, price, bonusRate = 0 }) => ({
     id, price, oldPrice: null, brand: 'Brand', category: 'hair', bulkPricingTiers: null, bonusRate,
@@ -72,6 +73,7 @@ async function run({ lines, campaign, promoPercent, balance = 0, config: overrid
   const cart = getCartDrawerSummary(cartItems, [], offer.discount, config)
   const checkout = calculateCheckoutTotals({
     subtotal: cart.subtotal,
+    vatModel,
     appliedPromo: code?.code,
     appliedPromoDiscountPct: code?.discount ?? null,
     campaignDiscount: offer.discount,
@@ -88,7 +90,7 @@ async function run({ lines, campaign, promoPercent, balance = 0, config: overrid
   })
   const order = (withCode: boolean, bonusSpent: number) => recomputeOrderPricing({
     items: request, promoCode: withCode ? 'SALE' : null, deliveryMethod: 'courier_latvia', bonusSpent, userBonusBalance: balance,
-  })
+  }, prisma, vatModel)
 
   const saved = await order(true, checkout.bonusSpentPoints)
   return {
@@ -132,8 +134,11 @@ describe('bonus forecast and VAT equal what the server credits and stores', () =
     ['configured rate', { lines: goods, config: { earnRatePercent: 2 } }, { cart: 61, beforePoints: 61, credited: 61 }],
     ['program switched off', { lines: goods, config: { enabled: false } }, { cart: 0, beforePoints: 0, credited: 0 }],
   ])('%s', async (_name, scenario, expected) => {
-    const { vat, ...result } = await run(scenario)
+    const { vat, ...result } = await run(scenario, 'goods')
+    const primary = await run(scenario, 'lines')
     expect(vat.checkout).toBe(vat.saved)
+    expect(primary.vat.checkout).toBe(primary.vat.saved)
+    expect({ ...primary, vat: undefined }).toEqual({ ...result, vat: undefined })
 
     expect(result).toEqual({
       cart: expected.cart,

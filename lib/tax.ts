@@ -20,6 +20,11 @@ type OrderTotals = {
 }
 
 export type VatModel = 'net' | 'goods' | 'lines'
+export type NewOrderVatModel = Exclude<VatModel, 'net'>
+
+/** Release-specific writer mode. Saved orders are always interpreted by their own model.
+ * The primary release changes this constant to 'lines' in a separately reviewed commit. */
+export const NEW_ORDER_VAT_MODEL: NewOrderVatModel = 'goods'
 
 type VatOrigin = { vatModel?: VatModel | null; paymentMethod?: string }
 
@@ -91,6 +96,13 @@ export function calculateVatBreakdown(input: { lines: VatLine[]; discount: numbe
 
 export function calculateOrderVat(input: Parameters<typeof calculateVatBreakdown>[0]): number {
   return calculateVatBreakdown(input).vat
+}
+
+/** New-order preview and persistence share the selected release model. */
+export function calculateVatForModel(model: NewOrderVatModel, input: Parameters<typeof calculateVatBreakdown>[0] & { subtotal: number }): number {
+  return model === 'goods'
+    ? extractVat((cents(input.subtotal) - cents(input.discount)) / 100)
+    : calculateOrderVat(input)
 }
 
 export type GiftSplit = {

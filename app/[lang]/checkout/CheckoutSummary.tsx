@@ -72,7 +72,7 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                                     </div>
                                 )}
                                 <div className="order-2 flex items-baseline gap-x-1 whitespace-nowrap">
-                                    <span>{t('checkout.summary.tax')}</span>
+                                    <span>{t(state.shippingSettings.newOrderVatModel === 'goods' ? 'order.vatIncluded' : 'checkout.summary.tax')}</span>
                                     <span className="font-medium text-foreground">{formatCurrency(taxAmount)}</span>
                                 </div>
                                 <div className="order-3 flex items-baseline gap-x-1 whitespace-nowrap">
@@ -184,7 +184,7 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                                     <span className="font-bold text-foreground">{formatCurrency(subtotal)}</span>
                                 </div>
                                 <div className="flex min-w-0 flex-col items-center justify-center gap-y-0.5 rounded-lg border border-primary/15 bg-card px-1 py-2.5 text-center">
-                                    <span>{t('checkout.summary.tax')}</span>
+                                    <span>{t(state.shippingSettings.newOrderVatModel === 'goods' ? 'order.vatIncluded' : 'checkout.summary.tax')}</span>
                                     <span className="font-bold text-foreground">{formatCurrency(taxAmount)}</span>
                                 </div>
                                 <div className="flex min-w-0 flex-col items-center justify-center gap-y-0.5 rounded-lg border border-primary/15 bg-card px-1 py-2.5 text-center">
@@ -365,7 +365,7 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                             )}
 
                             <div className="flex justify-between">
-                                <span>{t('checkout.summary.tax')}</span>
+                                <span>{t(state.shippingSettings.newOrderVatModel === 'goods' ? 'order.vatIncluded' : 'checkout.summary.tax')}</span>
                                 <span className="font-medium text-foreground">
                                     {formatCurrency(taxAmount)}
                                 </span>

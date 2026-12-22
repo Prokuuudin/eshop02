@@ -1,3 +1,4 @@
+import { NEW_ORDER_VAT_MODEL } from '@/lib/tax'
 import { isPriceableCart, PricingComplexityError } from '@/lib/cart-limits'
 import { assertGrinsCheckoutOpen, CheckoutMaintenanceError } from '@/lib/grins-import-maintenance'
 import { isAccountOwnerMissing } from '@/lib/account-owner-lock'
@@ -55,6 +56,8 @@ type CheckoutOrderInput = {
   bonusSpent?: unknown
   /** Total shown to the customer; the order is refused when it costs something else. */
   expectedTotal?: unknown
+  /** Preview version, never a request to choose the writer model. */
+  expectedVatModel?: unknown
   language?: unknown
   legalDetails?: unknown
   items?: unknown
@@ -69,6 +72,8 @@ class OrderTotalChangedError extends Error {
     this.name = 'OrderTotalChangedError'
   }
 }
+
+class OrderVatModelChangedError extends Error {}
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 
@@ -303,7 +308,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       items: [],
       subtotal: 0,
       tax: 0,
-      vatModel: 'lines',
+      vatModel: NEW_ORDER_VAT_MODEL,
       delivery: 0,
       discount: 0,
       total: 0,
@@ -331,6 +336,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
 
     let created = await createServerOrder(orderBase, async (tx, currentBonusBalance) => {
+      // The transaction checks an existing idempotency key before this callback.
+      // An already committed order therefore survives a cross-release retry.
+      if (order.expectedVatModel !== undefined && order.expectedVatModel !== NEW_ORDER_VAT_MODEL) {
+        throw new OrderVatModelChangedError()
+      }
       const pricing = await recomputeOrderPricing({
         items: lines.map(({ id, quantity, selectedVariants }) => ({
           id, quantity, variantKey: buildVariantKey(selectedVariants),
@@ -508,6 +518,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     }
     if (error instanceof ProductUnavailableError) {
       return NextResponse.json({ error: 'product_unavailable', items: error.items }, { status: 409 })
+    }
+    if (error instanceof OrderVatModelChangedError) {
+      return NextResponse.json({ error: 'order_vat_model_changed' }, { status: 409 })
     }
     if (error instanceof OrderTotalChangedError) {
       return NextResponse.json({ error: 'order_total_changed', total: error.total, discount: error.discount }, { status: 409 })

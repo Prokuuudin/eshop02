@@ -262,7 +262,7 @@ SELECT policyname, permissive, roles, cmd, qual, with_check FROM pg_policies WHE
 
 Ожидается: `rolcanlogin` = `t`, `rolconnlimit` = 25, `rolbypassrls`, `rolsuper` и `rolinherit` = `f`; гранты только на перечисленные таблицы и столбцы; политика `hairshop_kv_all_roles` — `PERMISSIVE`, `{public}`, `ALL`, `true`/`true`; `hairshop_build_ro_storefront_keys` — `RESTRICTIVE`, `{hairshop_build_ro}`, `SELECT`.
 
-Затем агент один раз подключается ролью через сборочный env и проверяет: `SHOW transaction_read_only` = `on`, `SELECT count(*) FROM "KeyValueSetting"` ≤ 8, `SELECT email FROM "User" LIMIT 1` отклонён. Перед каждой сборкой сверить `SHOW max_connections` и число активных сессий: свободно больше 25. **При первой реальной сборке** во время prerender контролировать число сессий роли (`SELECT count(*) FROM pg_stat_activity WHERE usename = 'hairshop_build_ro'`, ожидается пик до 20) и нагрузку Neon (Monitoring: CPU, соединения, ожидания). Превышение 25 соединений или заметный рост задержек витрины — остановить сборку и снизить `HAIRSHOP_BUILD_WORKERS` до 1.
+Затем агент один раз подключается ролью через сборочный env и проверяет: `SHOW transaction_read_only` = `on`, `SELECT count(*) FROM "KeyValueSetting"` ≤ 8 (с 22.12.2026 ≤ 9, см. «Изменения списка ключей»), `SELECT email FROM "User" LIMIT 1` отклонён. Перед каждой сборкой сверить `SHOW max_connections` и число активных сессий: свободно больше 25. **При первой реальной сборке** во время prerender контролировать число сессий роли (`SELECT count(*) FROM pg_stat_activity WHERE usename = 'hairshop_build_ro'`, ожидается пик до 20) и нагрузку Neon (Monitoring: CPU, соединения, ожидания). Превышение 25 соединений или заметный рост задержек витрины — остановить сборку и снизить `HAIRSHOP_BUILD_WORKERS` до 1.
 
 **Отмена.** Сначала, вне транзакции, закрыть вход и завершить сессии роли:
 
@@ -286,6 +286,45 @@ COMMIT;
 ```
 
 При ошибке транзакция откатывается целиком: роль остаётся без входа, RLS и политики на месте, доступ приложения не меняется.
+
+### Изменения списка ключей роли сборки
+
+Источник истины для политики — этот раздел: Prisma Migrate RLS не управляет. Каждое изменение меняет только условие
+`USING` политики `hairshop_build_ro_storefront_keys` через `ALTER POLICY`. Тип `RESTRICTIVE`, команда `SELECT`, роль,
+политика `hairshop_kv_all_roles`, гранты и параметры роли остаются прежними. Изменение проверяется сначала на
+временной ветке Neon, затем применяется к production. Выполняется под `neondb_owner`, одной транзакцией с
+`SET LOCAL lock_timeout = '5s'`.
+
+**22.12.2026 — добавлен `banner-schedules`** (разрешение владельца; сроки показа баннеров читает пререндер, см.
+`docs/tasks/banner-scheduling.md`). Без ключа сборка видела баннеры без сроков.
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+ALTER POLICY hairshop_build_ro_storefront_keys ON public."KeyValueSetting"
+  USING (key IN ('brands-config', 'categories-config', 'locale-config', 'site-content',
+                 'product-overrides', 'banner-groups', 'banner-group-assignments', 'bonusProgram',
+                 'banner-schedules'));
+COMMIT;
+```
+
+Исходное определение (`pg_policies` до изменения): `RESTRICTIVE`, `{hairshop_build_ro}`, `SELECT`,
+`qual = (key = ANY (ARRAY['brands-config', 'categories-config', 'locale-config', 'site-content', 'product-overrides',
+'banner-groups', 'banner-group-assignments', 'bonusProgram']))`, `with_check = null`. **Откат** — тот же `ALTER POLICY`
+со списком из восьми ключей без `'banner-schedules'`.
+
+Проверка:
+- **Временная ветка** (`rls-banner-schedules-20261222`, истекает 29.12.2026): до изменения роль сборки видела 6 строк
+  без `banner-schedules`, после изменения — 7 строк с ним, посторонних ключей 0. Откат на ветке вернул прежнее условие
+  и прежние 6 строк.
+- **Production:** применено 22.12.2026 в 11:03 по Риге, `COMMIT`.
+  - Политик по-прежнему две, `hairshop_kv_all_roles` без изменений.
+  - RLS включён, `FORCE` выключен.
+  - Атрибуты роли и её параметры не изменились: read-only, таймауты, лимит 25 соединений.
+  - Гранты на таблицы и столбцы не изменились: 4 табличных и 112 столбцовых, отпечаток совпал с исходным.
+  - Роль сборки: `transaction_read_only = on`, видны 7 разрешённых ключей, `banner-schedules` среди них, посторонних 0.
+  - Чтение `User.email` и таблицы `Session` отклонено, запись в `KeyValueSetting` отклонена.
+  - Health 200, `db: ok`.
 
 ### Проверка Plesk только на чтение
 

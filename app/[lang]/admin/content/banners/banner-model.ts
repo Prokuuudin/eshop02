@@ -1,4 +1,5 @@
 import { parseLocaleText, type LocaleText } from '@/lib/locale-text'
+import { EMPTY_SCHEDULE_TIME, type BannerScheduleForm } from './banner-schedule-form'
 
 export type BannerType = 'sale' | 'image' | 'video'
 export type TextColor = 'light' | 'dark'
@@ -58,15 +59,20 @@ export type Banner = {
   // Derived from the banner's group - display only, not submitted from the form.
   placement: BannerPlacement
   zone: BannerZone
+  // Display period, UTC instants; null on a side means no limit (lib/banner-schedule.ts).
+  startsAt: string | null
+  endsAt: string | null
   createdAt: string
   updatedAt: string
 }
 
-export type BannerForm = Omit<Banner, 'id' | 'order' | 'createdAt' | 'updatedAt' | 'placement' | 'zone'>
+export type BannerForm = Omit<Banner, 'id' | 'order' | 'createdAt' | 'updatedAt' | 'placement' | 'zone' | 'startsAt' | 'endsAt'>
+  & BannerScheduleForm
 
 export const EMPTY_BANNER: BannerForm = {
   type: 'sale', title: '', subtitle: '', image: '', link: '', ctaLabel: '',
   ctaStyle: 'primary', bgColor: '#ffffff', textColor: 'dark', active: true, groupId: DEFAULT_GROUP_ID,
+  startsAt: EMPTY_SCHEDULE_TIME, endsAt: EMPTY_SCHEDULE_TIME,
 }
 
 export function toLocaleForm(raw: string): LocaleText {

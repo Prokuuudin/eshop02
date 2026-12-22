@@ -33,8 +33,10 @@ export function useScheduleTime(initial = ''): {
   }
 }
 
-export function ScheduleTimeFields({ value, disabled }: {
+export function ScheduleTimeFields({ value, disabled, label }: {
   value: ReturnType<typeof useScheduleTime>; disabled: boolean
+  /** Field caption; the Europe/Riga zone is always appended. Defaults to the mailing wording. */
+  label?: string
 }): React.ReactElement {
   const { l } = useAdminLocale()
   const id = useId()
@@ -42,7 +44,7 @@ export function ScheduleTimeFields({ value, disabled }: {
   const ambiguity = value.time.localTime ? resolveScheduleTime({ localTime: value.time.localTime }) : null
   const options = ambiguity && 'error' in ambiguity && ambiguity.error === 'offset_required' ? ambiguity.offsets : undefined
   return <div className="space-y-2">
-    <label htmlFor={id} className="block text-sm font-medium">{l('Дата и время в Риге', 'Date and time in Riga', 'Datums un laiks Rīgā')} (Europe/Riga)</label>
+    <label htmlFor={id} className="block text-sm font-medium">{label ?? l('Дата и время в Риге', 'Date and time in Riga', 'Datums un laiks Rīgā')} (Europe/Riga)</label>
     <Input id={id} className="w-full sm:max-w-sm" type="datetime-local" value={value.time.localTime} disabled={disabled}
       onChange={event => value.setLocalTime(event.target.value)} />
     {options && <fieldset className="space-y-2 rounded-md border p-3 text-sm" disabled={disabled}>

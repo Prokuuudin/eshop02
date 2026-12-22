@@ -32,6 +32,12 @@ import {
 import type { useBannerContentManager } from './useBannerContentManager';
 import { useAdminLocale } from '@/lib/use-admin-locale';
 import { BANNER_MEDIA_ACCEPT, isVideoSource } from '@/lib/banner-media';
+import { bannerScheduleStatus } from '@/lib/banner-schedule';
+import { BannerScheduleFields } from './BannerScheduleFields';
+import BannerScheduleHelp from './BannerScheduleHelp';
+import { BANNER_STATUS_CLASSES, bannerPeriodText, bannerStatusLabel, nextScheduleChange, resolveScheduleForm } from './banner-schedule-form';
+
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 type BannerContentState = ReturnType<typeof useBannerContentManager>;
 
@@ -63,6 +69,19 @@ export default function BannersTab({ state }: { state: BannerContentState }): Re
             onMoveGroup,
           } = state;
     const sortedGroups = [...groups].sort((a, b) => a.order - b.order);
+    // Statuses follow the clock: recheck at the next start or end of a listed or edited banner.
+    // A moment already passed (the page was idle) fires at once.
+    const [now, setNow] = React.useState(() => Date.now());
+    const formPeriod = showBannerForm ? resolveScheduleForm(bannerForm) : null;
+    const nextChange = nextScheduleChange(
+        formPeriod?.ok ? [...banners, { active: true, startsAt: formPeriod.startsAt, endsAt: formPeriod.endsAt }] : banners,
+        now,
+    );
+    React.useEffect(() => {
+        if (nextChange === null) return;
+        const timer = setTimeout(() => setNow(Date.now()), Math.min(Math.max(nextChange - Date.now(), 0), MAX_TIMER_MS));
+        return () => clearTimeout(timer);
+    }, [nextChange]);
     return (
         <TabsContent value="banners" className="space-y-4 mt-4">
             <aside className="rounded-lg border border-blue-200 bg-blue-50/70 p-5 text-sm text-blue-950 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-100">
@@ -123,12 +142,14 @@ export default function BannersTab({ state }: { state: BannerContentState }): Re
                     <div>
                         <h3 className="text-base font-semibold">{l('Статус', 'Status', 'Statuss')}</h3>
                         <p className="mt-1 text-blue-900/80 dark:text-blue-100/80">
-                            {l('«Активен: Да» публикует баннер на сайте, «Нет» сохраняет его скрытым — можно готовить баннеры заранее и включать их позже.', 'Active "Yes" publishes the banner on the site; "No" keeps it saved but hidden — useful for preparing banners ahead of time.', 'Aktīvs "Jā" publicē baneri vietnē; "Nē" saglabā to paslēptu — noderīgi, lai gatavotu banerus iepriekš.')}
+                            {l('«Активен: Да» публикует баннер на сайте в его период показа, «Нет» отключает его при любых датах. Статус в списке: «Активен», «Запланирован», «Завершён» или «Отключён». Подробнее — в блоке «Как работает планирование баннеров».', 'Active "Yes" publishes the banner on the site during its display period; "No" disables it whatever the dates. List status: Active, Scheduled, Completed or Disabled. See "How banner scheduling works" for details.', 'Aktīvs "Jā" publicē baneri vietnē tā rādīšanas periodā; "Nē" to atspējo neatkarīgi no datumiem. Statuss sarakstā: "Aktīvs", "Ieplānots", "Pabeigts" vai "Atspējots". Sīkāk — blokā "Kā darbojas baneru plānošana".')}
                         </p>
                     </div>
                 </div>
                 </details>
             </aside>
+
+            <BannerScheduleHelp l={l} />
 
             {/* Group management */}
             <div className="space-y-3 rounded-lg border border-border bg-card p-4">
@@ -462,8 +483,8 @@ export default function BannersTab({ state }: { state: BannerContentState }): Re
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="yes">{l('Да — отображается на сайте', 'Yes — shown on the site', 'Jā — tiek rādīts vietnē')}</SelectItem>
-                                    <SelectItem value="no">{l('Нет — скрыт', 'No — hidden', 'Nē — paslēpts')}</SelectItem>
+                                    <SelectItem value="yes">{l('Да — показывается в период показа', 'Yes — shown during its display period', 'Jā — tiek rādīts rādīšanas periodā')}</SelectItem>
+                                    <SelectItem value="no">{l('Нет — отключён при любых датах', 'No — disabled whatever the dates', 'Nē — atspējots neatkarīgi no datumiem')}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>
@@ -497,6 +518,8 @@ export default function BannersTab({ state }: { state: BannerContentState }): Re
                             </Select>
                         </div>
                     </div>
+
+                    <BannerScheduleFields form={bannerForm} setForm={setBannerForm} disabled={saving || uploadingBannerMedia} now={now} />
 
                     <section className="space-y-2" aria-labelledby="admin-banner-preview-title">
                         <div className="flex items-center justify-between gap-3">
@@ -556,11 +579,13 @@ export default function BannersTab({ state }: { state: BannerContentState }): Re
                         const previewTitle = resolveLocaleText(banner.title, language);
                         const previewSubtitle = resolveLocaleText(banner.subtitle, language);
                         const bannerGroup = groups.find((g) => g.id === banner.groupId);
+                        const status = bannerScheduleStatus(banner, new Date(now));
+                        const period = bannerPeriodText(banner, l);
                         return (
                             <div
                                 key={banner.id}
-                                className={`rounded-lg border bg-card p-4 flex gap-3 items-start transition-opacity ${
-                                    banner.active ? 'border-border' : 'border-border opacity-50'
+                                className={`rounded-lg border bg-card p-4 flex flex-wrap gap-3 items-start transition-opacity sm:flex-nowrap ${
+                                    status === 'disabled' || status === 'completed' ? 'border-border opacity-60' : 'border-border'
                                 }`}
                             >
                                 {/* Preview thumbnail */}
@@ -604,16 +629,15 @@ export default function BannersTab({ state }: { state: BannerContentState }): Re
                                                 {l('Карусель', 'Carousel', 'Karuselis')}
                                             </span>
                                         )}
-                                        <span
-                                            className={`text-xs rounded-full px-2 py-0.5 font-medium ${
-                                                banner.active
-                                                    ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400'
-                                                    : 'bg-muted text-gray-500'
-                                            }`}
-                                        >
-                                            {banner.active ? l('Активен', 'Active', 'Aktīvs') : l('Скрыт', 'Hidden', 'Paslēpts')}
+                                        <span className={`text-xs rounded-full px-2 py-0.5 font-medium ${BANNER_STATUS_CLASSES[status]}`}>
+                                            {bannerStatusLabel(status, l)}
                                         </span>
                                     </div>
+                                    {period && (
+                                        <p className="text-xs text-muted-foreground mt-0.5">
+                                            {period}
+                                        </p>
+                                    )}
                                     {previewSubtitle && (
                                         <p className="text-xs text-muted-foreground mt-0.5 truncate">
                                             {previewSubtitle}
@@ -626,8 +650,8 @@ export default function BannersTab({ state }: { state: BannerContentState }): Re
                                     )}
                                 </div>
 
-                                {/* Controls */}
-                                <div className="flex items-center gap-1 flex-shrink-0">
+                                {/* Controls: a row of their own on phones, so the title and period keep the width */}
+                                <div className="flex w-full flex-wrap items-center gap-1 sm:w-auto sm:flex-shrink-0">
                                     <TooltipProvider>
                                     <Tooltip>
                                         <TooltipTrigger asChild>
@@ -672,11 +696,13 @@ export default function BannersTab({ state }: { state: BannerContentState }): Re
                                         disabled={saving}
                                         onClick={() => void onToggleBanner(banner)}
                                     >
-                                        {banner.active ? l('Скрыть', 'Hide', 'Paslēpt') : l('Показать', 'Show', 'Parādīt')}
+                                        {banner.active ? l('Отключить', 'Disable', 'Atspējot') : l('Включить', 'Enable', 'Iespējot')}
                                     </Button>
                                             </span>
                                         </TooltipTrigger>
-                                        <TooltipContent>{banner.active ? l('Скрыть', 'Hide', 'Paslēpt') : l('Показать', 'Show', 'Parādīt')}</TooltipContent>
+                                        <TooltipContent>{banner.active
+                                            ? l('Скрыть баннер при любых датах; сроки сохранятся', 'Hide the banner whatever the dates; its period is kept', 'Paslēpt baneri neatkarīgi no datumiem; termiņi saglabājas')
+                                            : l('Вернуть показ по периоду показа', 'Show it again within its display period', 'Atjaunot rādīšanu tā periodā')}</TooltipContent>
                                     </Tooltip>
                                     </TooltipProvider>
                                     <Button

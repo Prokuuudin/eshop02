@@ -67,17 +67,17 @@ export function calculateVatBreakdown(input: { lines: VatLine[]; discount: numbe
     const gross = cents(price) * quantity - gift
     return { gross: gross / 100, vat: lineVatCents(gross) / 100, giftDiscount: gift / 100 }
   })
-  const discount = -(cents(input.discount) - giftCents)
+  const discount = giftCents - cents(input.discount)
   const delivery = cents(input.delivery)
-  const bonus = -cents(pointsToEuros(input.bonusSpent ?? 0))
+  const bonus = 0 - cents(pointsToEuros(input.bonusSpent ?? 0))
   const gross = goods.reduce((sum, line) => sum + cents(line.gross), 0) + discount + delivery + bonus
   if (gross < 0) throw new RangeError('Discounts and bonus points exceed the order amount')
   const rawVat = goods.reduce((sum, line) => sum + cents(line.vat), 0) +
     lineVatCents(discount) + lineVatCents(delivery) + lineVatCents(bonus)
   // Keep the GrinS per-line rounding. At the boundary, reconcile explicitly:
   // a zero gross amount has zero VAT; a positive residual cannot have negative
-  // tax or tax greater than the residual. Show the difference in the document.
-  const roundingVat = gross === 0 || rawVat < 0 || rawVat > gross ? lineVatCents(gross) - rawVat : 0
+  // tax or be made up entirely of tax. Show the difference in the document.
+  const roundingVat = gross === 0 || rawVat < 0 || rawVat >= gross ? lineVatCents(gross) - rawVat : 0
   return {
     goods,
     discount: { gross: discount / 100, vat: lineVatCents(discount) / 100 },

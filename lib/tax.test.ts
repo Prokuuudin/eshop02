@@ -153,6 +153,11 @@ describe('VAT rounding reconciliation', () => {
     expect(toCents(result.goods.reduce((sum, item) => sum + item.vat, 0) + result.bonus.vat + result.roundingVat)).toBe(0)
   })
 
+  it('does not consume the entire positive residual as tax', () => {
+    const result = calculateVatBreakdown({ lines: [line(9.02), line(9.02)], discount: 0, delivery: 0, bonusSpent: 1803 })
+    expect(result).toMatchObject({ gross: 0.01, vat: 0, roundingVat: -0.01 })
+  })
+
   it('refuses a negative taxable amount before VAT calculation', () => {
     expect(() => calculateOrderVat({ lines: [line(60.5)], discount: 0, delivery: 0, bonusSpent: 10000 })).toThrow(RangeError)
   })

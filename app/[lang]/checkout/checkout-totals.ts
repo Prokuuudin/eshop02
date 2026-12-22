@@ -1,10 +1,11 @@
 import type { DeliveryMethod } from '@/lib/orders-store';
 import { calcEarnedPointsForPayment, eurosToPoints, pointsToEuros, type BonusLineItem, type PaymentEarnConfig } from '@/lib/bonus-program';
 import { calcDeliveryFee } from '@/lib/delivery';
-import { calculateOrderVat, giftLineDiscounts, type GiftSplit } from '@/lib/tax';
+import { calculateVatForModel, giftLineDiscounts, type GiftSplit, type NewOrderVatModel } from '@/lib/tax';
 
 type CheckoutTotalsInput = {
     subtotal: number;
+    vatModel: NewOrderVatModel;
     appliedPromo: string | undefined;
     appliedPromoDiscountPct: number | null;
     campaignDiscount: number;
@@ -60,7 +61,8 @@ export function calculateCheckoutTotals(input: CheckoutTotalsInput): {
     // (lib/server-pricing.ts). The server takes the promo code when it is at least the campaign discount.
     const usePromo = promoDiscount > 0 && promoDiscount >= input.campaignDiscount;
     const gifts = usePromo ? [] : giftLineDiscounts(input.earnItems.length, input.campaignLineDiscounts, input.campaignGiftRules);
-    const taxAmount = calculateOrderVat({
+    const taxAmount = calculateVatForModel(input.vatModel, {
+        subtotal: input.subtotal,
         lines: input.earnItems.map((item, index) => ({ price: item.price, quantity: item.quantity, giftDiscount: gifts[index] })),
         discount,
         delivery: deliveryFee,

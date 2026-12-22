@@ -1,3 +1,4 @@
+import { NEW_ORDER_VAT_MODEL, extractVat } from '@/lib/tax'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { AccountOwnerMissingError } from '@/lib/account-owner-lock'
 import { NextRequest, NextResponse } from 'next/server'
@@ -328,7 +329,8 @@ describe('POST /api/admin/orders', () => {
     expect(orderArg.delivery).toBe(10)
     expect(orderArg.total).toBe(55)
     // VAT of every line: goods 8.68, the discount line -0.87, delivery 1.74.
-    expect(orderArg.tax).toBe(9.55)
+    expect(orderArg.vatModel).toBe(NEW_ORDER_VAT_MODEL)
+    expect(orderArg.tax).toBe(NEW_ORDER_VAT_MODEL === 'goods' ? extractVat(orderArg.subtotal - orderArg.discount) : 9.55)
     expect(orderArg.paymentProvider).toBe('manual')
     expect(orderArg.userId).toBeUndefined()
     expect(createServerOrder).toHaveBeenCalledWith(
@@ -360,7 +362,7 @@ describe('POST /api/admin/orders', () => {
       expect(res.status).toBe(201)
       const order = vi.mocked(createServerOrder).mock.calls[0][0]
       // The free unit is a 100% discount inside the goods line: VAT 4.34 of 25 + 1.74 of delivery.
-      expect(order).toMatchObject({ subtotal: 50, discount: 25, delivery: 10, total: 35, tax: 6.08 })
+      expect(order).toMatchObject({ subtotal: 50, discount: 25, delivery: 10, total: 35, tax: NEW_ORDER_VAT_MODEL === 'goods' ? extractVat(25) : 6.08, vatModel: NEW_ORDER_VAT_MODEL })
       expect(order.promoCode).toBeUndefined()
       expect(order.items[0]).toMatchObject({ price: 25, promotionDiscount: 25, promotionDiscountedUnits: 1, promotionId: 'g', promotionRules: rules })
       expect(evaluateStaffOrderGifts).toHaveBeenCalledWith(VALID_BODY.items)

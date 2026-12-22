@@ -372,6 +372,7 @@ function useCheckoutPageState() {
             discount,
             total: finalGrandTotal,
             expectedTotal,
+            expectedVatModel: shippingSettings.newOrderVatModel,
             bonusSpent: bonusSpentPoints > 0 ? bonusSpentPoints : undefined,
             paymentStatus: 'unpaid' as import('@/lib/orders-store').PaymentStatus,
             paymentProvider: 'manual' as const,
@@ -500,6 +501,7 @@ function useCheckoutPageState() {
         adjustedBonusToEarn,
     } = calculateCheckoutTotals({
         subtotal,
+        vatModel: shippingSettings.newOrderVatModel,
         appliedPromo,
         appliedPromoDiscountPct,
         campaignDiscount: campaignOffer.discount,

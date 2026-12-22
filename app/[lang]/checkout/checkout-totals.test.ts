@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { calculateCheckoutTotals } from './checkout-totals';
 
 const base = {
+    vatModel: 'lines' as const,
     subtotal: 100,
     appliedPromo: undefined,
     appliedPromoDiscountPct: null,
@@ -29,6 +30,17 @@ describe('calculateCheckoutTotals', () => {
             deliveryMethod: 'courier_latvia',
         });
         expect(totals.deliveryFee).toBe(deliveryFee);
+    });
+
+    it('uses only discounted goods VAT in the fallback while preserving the amounts', () => {
+        const input = { ...base, subtotal: 60.5, earnItems: [{ price: 60.5, quantity: 1 }],
+            freeShipping: false, deliveryMethod: 'unisend' as const, bonusApplicable: true, bonusApplied: true,
+            bonusBalance: 500, maxBonusSpendPercent: 100 };
+        const goods = calculateCheckoutTotals({ ...input, vatModel: 'goods' });
+        const lines = calculateCheckoutTotals({ ...input, vatModel: 'lines' });
+        expect(goods).toMatchObject({ taxAmount: 10.5, finalGrandTotal: 57.5, bonusSpentPoints: 500 });
+        expect(lines.taxAmount).toBe(9.98);
+        expect({ ...goods, taxAmount: lines.taxAmount }).toEqual(lines);
     });
 
     it('uses the larger campaign discount and honors free shipping', () => {

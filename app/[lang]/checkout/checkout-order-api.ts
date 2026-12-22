@@ -3,10 +3,11 @@ type CheckoutOrderPayload = {
     [key: string]: unknown;
 };
 
-export type CheckoutOrderFailure = 'insufficient_stock' | 'product_unavailable' | 'invalid_variant' | 'payment_gateway_error' | 'checkout_maintenance' | 'pricing_too_complex' | 'server' | 'invalid_response' | 'network';
+export type CheckoutOrderFailure = 'insufficient_stock' | 'product_unavailable' | 'invalid_variant' | 'payment_gateway_error' | 'checkout_maintenance' | 'pricing_too_complex' | 'order_vat_model_changed' | 'server' | 'invalid_response' | 'network';
 
 export function checkoutOrderFailureMessage(reason: CheckoutOrderFailure, t: (key: string) => string): string {
     if (reason === 'pricing_too_complex') return t('checkout.errors.campaignEvaluation');
+    if (reason === 'order_vat_model_changed') return t('checkout.errors.vatModelChanged');
     if (reason === 'checkout_maintenance') return t('checkout.errors.maintenance');
     if (reason === 'payment_gateway_error') return t('checkout.errors.paymentGateway');
     if (reason === 'product_unavailable') return t('checkout.errors.productUnavailable');
@@ -53,7 +54,7 @@ export async function createCheckoutOrder(
             }
             return {
                 ok: false,
-                reason: payload?.error === 'insufficient_stock' || payload?.error === 'product_unavailable' || payload?.error === 'invalid_variant' || payload?.error === 'payment_gateway_error' || payload?.error === 'checkout_maintenance' || payload?.error === 'pricing_too_complex'
+                reason: payload?.error === 'insufficient_stock' || payload?.error === 'product_unavailable' || payload?.error === 'invalid_variant' || payload?.error === 'payment_gateway_error' || payload?.error === 'checkout_maintenance' || payload?.error === 'pricing_too_complex' || payload?.error === 'order_vat_model_changed'
                     ? payload.error : 'server',
             };
         }

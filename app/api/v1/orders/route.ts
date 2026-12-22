@@ -1,3 +1,4 @@
+import { NEW_ORDER_VAT_MODEL } from '@/lib/tax'
 import { isPriceableCart, PricingComplexityError } from '@/lib/cart-limits'
 import { CheckoutMaintenanceError } from '@/lib/grins-import-maintenance'
 import { isAccountOwnerMissing } from '@/lib/account-owner-lock'
@@ -195,7 +196,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       items: orderItems,
       subtotal: 0,
       tax: 0,
-      vatModel: 'lines',
+      vatModel: NEW_ORDER_VAT_MODEL,
       delivery: 0,
       paymentMethod: payment || 'transfer',
       discount: 0,

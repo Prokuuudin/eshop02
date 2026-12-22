@@ -4,6 +4,7 @@ const ruCheckout: Record<string, string> = {
   'checkout.customerComment.placeholder': 'Например: позвоните перед доставкой',
   'checkout.errors.campaignEvaluation': 'Не удалось рассчитать скидку корзины. Проверьте количество товаров и повторяющиеся позиции или попробуйте оформить заказ позже.',
   'checkout.errors.maintenance': 'Оформление заказов временно недоступно. Корзина сохранена. Попробуйте позже.',
+  'checkout.errors.vatModelChanged': 'Расчёт НДС изменился во время оформления. Обновите страницу и проверьте суммы перед повторной попыткой.',
   "checkout.delivery.omnivaCourier": "Курьер",
   "checkout.delivery.courierRiga": "Курьер по Риге и окрестностям",
   "checkout.delivery.courierLatvia": "Курьер по Латвии",

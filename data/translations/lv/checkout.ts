@@ -4,6 +4,7 @@ const lvCheckout: Record<string, string> = {
   'checkout.customerComment.placeholder': 'Piemēram: piezvaniet pirms piegādes',
   'checkout.errors.campaignEvaluation': 'Neizdevās aprēķināt groza atlaidi. Pārbaudiet preču daudzumu un atkārtotās pozīcijas vai mēģiniet noformēt pasūtījumu vēlāk.',
   'checkout.errors.maintenance': 'Pasūtījumu noformēšana īslaicīgi nav pieejama. Grozs ir saglabāts. Lūdzu, mēģiniet vēlāk.',
+  'checkout.errors.vatModelChanged': 'PVN aprēķins pasūtījuma laikā mainījās. Atjaunojiet lapu un pārbaudiet summas pirms atkārtota mēģinājuma.',
   "checkout.delivery.omnivaCourier": "Kurjers",
   "checkout.delivery.courierRiga": "Kurjers Rīgā un apkārtnē",
   "checkout.delivery.courierLatvia": "Kurjers Latvijā",

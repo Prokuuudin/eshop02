@@ -28,17 +28,34 @@ vi.mock('@/lib/prisma', () => ({
 import {
   resolveLineItems,
   getServerPromoDiscountPct,
-  recomputeOrderPricing,
+  recomputeOrderPricing as recomputeForModel,
   evaluatePromoCode,
   InvalidVariantSelectionError,
   ProductUnavailableError,
 } from './server-pricing'
 import { buildVariantKey } from './product-variants'
 
+const recomputeOrderPricing = (input: Parameters<typeof recomputeForModel>[0]) => recomputeForModel(input, undefined, 'lines')
+
 beforeEach(() => {
   vi.clearAllMocks()
   brandLineFindManyMock.mockResolvedValue([])
   productBrandLineFindManyMock.mockResolvedValue([])
+})
+
+describe('fallback writer pricing', () => {
+  it('uses the pinned model for a new order and leaves the total and points unchanged', async () => {
+    productFindManyMock.mockResolvedValue([{ id: 'p1', price: 60.5, brand: 'Brand', category: 'hair',
+      isActive: true, isDeleted: false, externalId: null, erpPriceMissing: false, bulkPricingTiers: null }])
+    promoCodeFindFirstMock.mockResolvedValue(null)
+    keyValueSettingFindUniqueMock.mockResolvedValue(null)
+    const input = { items: [{ id: 'p1', quantity: 1 }], deliveryMethod: 'unisend', country: 'LV' as const, bonusSpent: 500, userBonusBalance: 500 }
+    const fallback = await recomputeForModel(input, undefined, 'goods')
+    const primary = await recomputeForModel(input, undefined, 'lines')
+    expect(fallback).toMatchObject({ tax: 10.5, total: 57.5, bonusSpent: 500 })
+    expect(primary.tax).toBe(9.98)
+    expect({ ...fallback, tax: primary.tax }).toEqual(primary)
+  })
 })
 
 describe('resolveLineItems', () => {

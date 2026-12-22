@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma'
 import type { ExtendedTransactionClient } from '@/lib/prisma'
 import { calculatePrice } from '@/lib/customer-segmentation'
 import { calculateDiscount } from '@/lib/promo-codes'
-import { calculateOrderVat, giftLineDiscounts } from '@/lib/tax'
+import { calculateVatForModel, giftLineDiscounts, NEW_ORDER_VAT_MODEL, type NewOrderVatModel } from '@/lib/tax'
 import { calcEarnedPointsForPayment, pointsToEuros, eurosToPoints } from '@/lib/bonus-program'
 import { calcDeliveryFee } from '@/lib/delivery'
 import { getBonusProgramConfig } from '@/lib/bonus-config-server-store'
@@ -327,7 +327,7 @@ export type RecomputedPricing = {
 }
 
 /** Recompute an order's money fields authoritatively from the catalog. */
-export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb = prisma): Promise<RecomputedPricing> {
+export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb = prisma, vatModel: NewOrderVatModel = NEW_ORDER_VAT_MODEL): Promise<RecomputedPricing> {
   const items = await resolveLineItems(input.items, db)
   // An order may only contain purchasable catalog products. The client-price fallback in
   // resolveLineItems exists for previews; it must never price a real order.
@@ -368,10 +368,11 @@ export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb
   }
 
   const total = Math.max(0, Math.round((grandTotal - pointsToEuros(bonusSpent)) * 100) / 100)
-  // VAT inside the prices, stored with the order and never added to the total: every line as GrinS books it,
-  // the free units of a gift inside their line, delivery and the spent points included (lib/tax.ts).
+  // VAT is informational. Use the fixed writer model for new orders; gifts, delivery and points
+  // affect line VAT only in the primary release.
   const gifts = usePromo ? [] : giftLineDiscounts(items.length, campaign.lineDiscounts, campaign.giftRules)
-  const tax = calculateOrderVat({
+  const tax = calculateVatForModel(vatModel, {
+    subtotal,
     lines: items.map((item, index) => ({ price: item.price, quantity: item.quantity, giftDiscount: gifts[index] })),
     discount,
     delivery,

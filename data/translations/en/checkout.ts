@@ -4,6 +4,7 @@ const enCheckout: Record<string, string> = {
   'checkout.customerComment.placeholder': 'For example: call before delivery',
   'checkout.errors.campaignEvaluation': 'Cannot calculate the cart discount. Check quantities and duplicate lines, or retry checkout later.',
   'checkout.errors.maintenance': 'Checkout is temporarily unavailable. Your cart is saved. Please try again later.',
+  'checkout.errors.vatModelChanged': 'VAT presentation changed during checkout. Refresh the page and review the amounts before retrying.',
   "checkout.delivery.omnivaCourier": "Courier",
   "checkout.delivery.courierRiga": "Courier in Riga and surroundings",
   "checkout.delivery.courierLatvia": "Courier in Latvia",

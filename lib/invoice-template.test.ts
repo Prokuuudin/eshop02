@@ -372,6 +372,22 @@ describe('invoice totals', () => {
     ])
   })
 
+  it('name the VAT of every line of an order placed under the stage 3 rules, below the total', () => {
+    // 121.00 goods 21.00, discount line -10.50, delivery 1.74, 5.00 of points -0.87.
+    const values = { items: [{ ...order.items[0], price: 121, quantity: 1 }], subtotal: 121, discount: 60.5, delivery: 10, tax: 11.37, bonusSpent: 500, total: 65.5 }
+    const lv = rowsOf(values)
+    const en = rowsOf(values, 'en')
+    expect(lv).toEqual([
+      ['Preces ar PVN', 12100], ['Atlaide', -6050], ['Piegāde', 1000], ['Izmantotie bonusi', -500], ['Pasūtījuma summa', 6550],
+      ['Summa bez PVN', 5413], ['T.sk. PVN 21%', 1137],
+    ])
+    expect(en).toEqual([
+      ['Goods incl. VAT', 12100], ['Discount', -6050], ['Delivery', 1000], ['Bonus points used', -500], ['TOTAL', 6550],
+      ['Total excl. VAT', 5413], ['Incl. VAT 21%', 1137],
+    ])
+    expectSum(lv, 'Pasūtījuma summa')
+  })
+
   it('keeps the historical zero VAT and cent-exact total after a provider change', () => {
     const values = { paymentMethod: 'Payments.CheckMoneyOrder', paymentProvider: 'manual',
       subtotal: 100.03, discount: 0.02, delivery: 5.07, tax: 0, total: 105.08 }

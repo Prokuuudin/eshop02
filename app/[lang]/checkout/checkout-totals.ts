@@ -1,13 +1,16 @@
 import type { DeliveryMethod } from '@/lib/orders-store';
 import { calcEarnedPointsForPayment, eurosToPoints, pointsToEuros, type BonusLineItem, type PaymentEarnConfig } from '@/lib/bonus-program';
 import { calcDeliveryFee } from '@/lib/delivery';
-import { extractVat } from '@/lib/tax';
+import { calculateOrderVat, giftLineDiscounts, type GiftSplit } from '@/lib/tax';
 
 type CheckoutTotalsInput = {
     subtotal: number;
     appliedPromo: string | undefined;
     appliedPromoDiscountPct: number | null;
     campaignDiscount: number;
+    /** Per-line split of the campaigns, to keep the free units of a gift inside their lines. */
+    campaignLineDiscounts?: GiftSplit['lineDiscounts'];
+    campaignGiftRules?: GiftSplit['giftRules'];
     freeShipping: boolean;
     country?: import('@/lib/delivery').DeliveryCountry;
     shippingSettings?: import('@/lib/commerce-settings').CommerceSettings;
@@ -16,7 +19,7 @@ type CheckoutTotalsInput = {
     bonusApplied: boolean;
     bonusBalance: number;
     maxBonusSpendPercent: number;
-    /** Lines and program settings for the forecast; points are credited only after payment. */
+    /** Lines (also of the VAT) and program settings for the forecast; points are credited only after payment. */
     earnItems: BonusLineItem[];
     earnConfig: PaymentEarnConfig;
 };
@@ -45,7 +48,6 @@ export function calculateCheckoutTotals(input: CheckoutTotalsInput): {
     const deliveryFee = input.freeShipping
         ? 0
         : calcDeliveryFee(input.deliveryMethod, subtotalAfterDiscount, input.country, input.shippingSettings);
-    const taxAmount = extractVat(subtotalAfterDiscount);
     const grandTotal = subtotalAfterDiscount + deliveryFee;
     const maxBonusSpendPoints = input.bonusApplicable
         ? Math.min(input.bonusBalance, eurosToPoints((grandTotal * input.maxBonusSpendPercent) / 100))
@@ -54,6 +56,16 @@ export function calculateCheckoutTotals(input: CheckoutTotalsInput): {
     const bonusSpentPoints = input.bonusApplied ? maxBonusSpendPoints : 0;
     const bonusDiscount = pointsToEuros(bonusSpentPoints);
     const finalGrandTotal = grandTotal - bonusDiscount;
+    // Catalog prices include VAT: taxAmount is informational, the VAT the server stores with the order
+    // (lib/server-pricing.ts). The server takes the promo code when it is at least the campaign discount.
+    const usePromo = promoDiscount > 0 && promoDiscount >= input.campaignDiscount;
+    const gifts = usePromo ? [] : giftLineDiscounts(input.earnItems.length, input.campaignLineDiscounts, input.campaignGiftRules);
+    const taxAmount = calculateOrderVat({
+        lines: input.earnItems.map((item, index) => ({ price: item.price, quantity: item.quantity, giftDiscount: gifts[index] })),
+        discount,
+        delivery: deliveryFee,
+        bonusSpent: bonusSpentPoints,
+    });
     // Same formula the server uses when the payment is confirmed: goods actually paid
     // after promo/campaign discount and spent bonuses, delivery excluded, floored.
     const forecast = (total: number): number => calcEarnedPointsForPayment({

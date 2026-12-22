@@ -441,7 +441,7 @@ const lvAccount: Record<string, string> = {
   'account.invoiceViewer.status': 'Statuss',
   'account.invoiceViewer.itemsTotal': 'Preces ar PVN:',
   'account.invoiceViewer.adjustments': 'Piegāde, atlaides un bonusi:',
-  'account.invoiceViewer.vatWithRate': 'T.sk. PVN {rate}% par precēm:',
+  'account.invoiceViewer.vatWithRate': 'T.sk. PVN {rate}%:',
   'account.invoiceViewer.totalToPay': 'Kopa jamaksa:',
   'account.invoiceViewer.remainingToPay': 'Atlikums apmaksai:',
   'account.invoiceViewer.alreadyPaid': 'Jau apmaksats:',

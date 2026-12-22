@@ -10,7 +10,7 @@ import type { Order as PrismaOrder } from '@/generated/prisma/client'
 import type { ServerUser } from '@/lib/server-auth'
 import { toNum } from '@/lib/decimal'
 import type { ExtendedTransactionClient } from '@/lib/prisma'
-import { extractVat, isOrderTaxIncluded } from '@/lib/tax'
+import { calculateOrderVat, extractVat, giftDiscountOf, isOrderTaxIncluded, orderVat } from '@/lib/tax'
 import { appendServerAudit } from '@/lib/server-audit'
 import { consumeBonusLots, expireBonusPoints } from '@/lib/bonus-ledger'
 import { lockOrderBonusUser, reconcileOrderBonus } from '@/lib/order-bonus'
@@ -692,8 +692,15 @@ export async function updateServerOrderByAdmin(
     }
     const { country, deliveryLocation } = destination
     const delivery = calcDeliveryFee(deliveryMethod, subtotal - discount, country, shippingSettings)
-    const tax = extractVat(subtotal - discount)
     const bonusSpent = current.bonusSpent ?? 0
+    // The edited order keeps the VAT model it was placed with (lib/tax.ts orderVat).
+    const placedUnderLines = orderVat({
+      subtotal: oldSubtotal, discount: oldDiscount, delivery: toNum(current.delivery), tax: toNum(current.tax),
+      total: toNum(current.total), bonusSpent, paymentProvider: current.paymentProvider, paymentMethod: current.paymentMethod, items: currentItems,
+    }).model === 'lines'
+    const tax = placedUnderLines
+      ? calculateOrderVat({ lines: items.map((item) => ({ price: item.price, quantity: item.quantity, giftDiscount: giftDiscountOf(item) })), discount, delivery, bonusSpent })
+      : extractVat(subtotal - discount)
     // bonusSpent is persisted in points (100 points = EUR 1), not in euros.
     // Subtracting the raw point count made edited orders commonly collapse to EUR 0.00.
     const total = Math.max(0, Math.round((subtotal - discount + delivery - pointsToEuros(bonusSpent)) * 100) / 100)

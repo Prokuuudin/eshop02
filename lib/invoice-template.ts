@@ -38,6 +38,8 @@ const LABELS: Record<InvoiceLang, Record<string, string>> = {
     discount: 'Atlaide',
     tax: 'PVN 21%',
     taxIncluded: 'T.sk. PVN 21% par precēm',
+    totalWithoutVat: 'Summa bez PVN',
+    taxIncludedAll: 'T.sk. PVN 21%',
     total: 'KOPĀ',
     phone: 'Tālr.',
     sku: 'Artikuls',
@@ -71,6 +73,8 @@ const LABELS: Record<InvoiceLang, Record<string, string>> = {
     discount: 'Discount',
     tax: 'VAT (21%)',
     taxIncluded: 'Incl. VAT 21% on goods',
+    totalWithoutVat: 'Total excl. VAT',
+    taxIncludedAll: 'Incl. VAT 21%',
     total: 'TOTAL',
     phone: 'Phone',
     sku: 'SKU',
@@ -234,9 +238,9 @@ export function buildInvoiceHtml(
 
   const amountRow = (label: string, amount: string) => `<tr><td>${label}:</td><td>${amount}</td></tr>`
   const bonusEuros = pointsToEuros(order.bonusSpent ?? 0)
-  // The rows above the total add up to it. VAT inside the prices is only a part of them,
-  // so it stands below; on an imported order it is an addend of its own.
-  const { included, vat, goodsWithoutVat } = orderVat(order)
+  // The rows above the total add up to it. VAT inside the prices (of the goods, or of every line for an order
+  // of the stage 3 rules) is only a part of them, so it stands below; on an imported order it is an addend of its own.
+  const { model, included, vat, goodsWithoutVat, withoutVat } = orderVat(order)
 
   const invoiceNumber = esc(order.id)
   const customer = `${esc(order.firstName)} ${esc(order.lastName)}`
@@ -296,7 +300,8 @@ export function buildInvoiceHtml(
   ${bonusEuros > 0 ? amountRow(L.bonusSpent, `−${eur(bonusEuros)}`) : ''}
   ${included ? '' : amountRow(L.tax, eur(vat))}
   <tr class="total-row"><td>${lang === 'lv' ? 'Pasūtījuma summa' : L.total}:</td><td>${eur(order.total)}</td></tr>
-  ${included ? amountRow(L.goodsWithoutVat, eur(goodsWithoutVat)) + amountRow(L.taxIncluded, eur(vat)) : ''}
+  ${model === 'lines' ? amountRow(L.totalWithoutVat, eur(withoutVat)) + amountRow(L.taxIncludedAll, eur(vat))
+    : included ? amountRow(L.goodsWithoutVat, eur(goodsWithoutVat)) + amountRow(L.taxIncluded, eur(vat)) : ''}
 </table>
 <div class="words">${L.amountWords}: ${esc(words)}</div>
 <div class="payment-info"><strong class="payment-reference">${L.paymentReference}: ${invoiceNumber}</strong><br/><br/>${L.orderDate}: ${date}<br/><br/>${L.paymentWarning}<div class="section-title notes-title">${L.notes}</div></div>

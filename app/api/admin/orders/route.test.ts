@@ -327,6 +327,8 @@ describe('POST /api/admin/orders', () => {
     expect(orderArg.items.map((item) => item.promotionDiscount)).toEqual([5])
     expect(orderArg.delivery).toBe(10)
     expect(orderArg.total).toBe(55)
+    // VAT of every line: goods 8.68, the discount line -0.87, delivery 1.74.
+    expect(orderArg.tax).toBe(9.55)
     expect(orderArg.paymentProvider).toBe('manual')
     expect(orderArg.userId).toBeUndefined()
     expect(createServerOrder).toHaveBeenCalledWith(
@@ -357,7 +359,8 @@ describe('POST /api/admin/orders', () => {
       const res = await POST(makeRequest({ ...VALID_BODY, discount: 5, promoCode: 'SALE', expectedGiftDiscount: 25 }))
       expect(res.status).toBe(201)
       const order = vi.mocked(createServerOrder).mock.calls[0][0]
-      expect(order).toMatchObject({ subtotal: 50, discount: 25, delivery: 10, total: 35 })
+      // The free unit is a 100% discount inside the goods line: VAT 4.34 of 25 + 1.74 of delivery.
+      expect(order).toMatchObject({ subtotal: 50, discount: 25, delivery: 10, total: 35, tax: 6.08 })
       expect(order.promoCode).toBeUndefined()
       expect(order.items[0]).toMatchObject({ price: 25, promotionDiscount: 25, promotionDiscountedUnits: 1, promotionId: 'g', promotionRules: rules })
       expect(evaluateStaffOrderGifts).toHaveBeenCalledWith(VALID_BODY.items)

@@ -441,7 +441,7 @@ const ruAccount: Record<string, string> = {
   'account.invoiceViewer.status': 'Статус',
   'account.invoiceViewer.itemsTotal': 'Товары с НДС:',
   'account.invoiceViewer.adjustments': 'Доставка, скидки и баллы:',
-  'account.invoiceViewer.vatWithRate': 'В т.ч. НДС {rate}% за товары:',
+  'account.invoiceViewer.vatWithRate': 'В т.ч. НДС {rate}%:',
   'account.invoiceViewer.totalToPay': 'Итого к оплате:',
   'account.invoiceViewer.remainingToPay': 'Остаток к оплате:',
   'account.invoiceViewer.alreadyPaid': 'Уже оплачено:',

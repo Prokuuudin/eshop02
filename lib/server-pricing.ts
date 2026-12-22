@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma'
 import type { ExtendedTransactionClient } from '@/lib/prisma'
 import { calculatePrice } from '@/lib/customer-segmentation'
 import { calculateDiscount } from '@/lib/promo-codes'
-import { extractVat } from '@/lib/tax'
+import { calculateOrderVat, giftLineDiscounts } from '@/lib/tax'
 import { calcEarnedPointsForPayment, pointsToEuros, eurosToPoints } from '@/lib/bonus-program'
 import { calcDeliveryFee } from '@/lib/delivery'
 import { getBonusProgramConfig } from '@/lib/bonus-config-server-store'
@@ -346,8 +346,6 @@ export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb
     : discount > 0 && promo.eligibleIndexes ? splitDiscount(discount, items, promo.eligibleIndexes) : undefined
 
   const delivery = campaign.freeShipping ? 0 : calcDeliveryFee(input.deliveryMethod, subtotal - discount, input.country, await getShippingSettings(db))
-  // Catalog prices already include VAT — tax here is informational only, not added to the total.
-  const tax = extractVat(subtotal - discount)
   const grandTotal = subtotal - discount + delivery
 
   // Admin-configured bonus program (rate/caps) — the only authoritative source;
@@ -370,6 +368,15 @@ export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb
   }
 
   const total = Math.max(0, Math.round((grandTotal - pointsToEuros(bonusSpent)) * 100) / 100)
+  // VAT inside the prices, stored with the order and never added to the total: every line as GrinS books it,
+  // the free units of a gift inside their line, delivery and the spent points included (lib/tax.ts).
+  const gifts = usePromo ? [] : giftLineDiscounts(items.length, campaign.lineDiscounts, campaign.giftRules)
+  const tax = calculateOrderVat({
+    lines: items.map((item, index) => ({ price: item.price, quantity: item.quantity, giftDiscount: gifts[index] })),
+    discount,
+    delivery,
+    bonusSpent,
+  })
 
   // Forecast only: points are credited when the payment is confirmed (lib/order-bonus.ts),
   // recomputed there with this same formula from the order's final amounts. Base = goods

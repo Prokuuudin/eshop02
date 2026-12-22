@@ -56,7 +56,8 @@ export async function POST(req: NextRequest): Promise<Response> {
 
     // Corporate invoices use VAT-inclusive prices. Historical net-price orders
     // retain their original order invoice and cannot be issued in this format.
-    if (!orderVat(order).included) {
+    const vat = orderVat(order)
+    if (!vat.included) {
       return NextResponse.json({
         error: 'historical_order_invoice',
         message: 'A new corporate invoice cannot be issued for an order with historical net prices.',
@@ -70,7 +71,8 @@ export async function POST(req: NextRequest): Promise<Response> {
       orderId: order.id,
       // Authoritative amounts from the order נclient values are ignored.
       subtotal: order.subtotal,
-      taxAmount: order.tax,
+      // The VAT the order shows, under the model it was placed with (lib/tax.ts).
+      taxAmount: vat.vat,
       total: order.total,
       taxRate: VAT_RATE * 100,
       // A new invoice is always issued; only admins can move it to a settled state later.

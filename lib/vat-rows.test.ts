@@ -30,6 +30,8 @@ const text = (html: string) => html.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|'
 const goods = { id: 'o1', createdAt: '2026-12-01T10:00:00Z', items: [], firstName: 'Test', lastName: 'Buyer', email: 'a@example.test', phone: '1', address: 'x', city: 'Riga', country: 'LV', deliveryMethod: 'post', paymentStatus: 'unpaid' }
 const order = { ...goods, paymentProvider: 'manual', paymentMethod: 'bank', subtotal: 121, discount: 60.5, delivery: 10, tax: 10.5, bonusSpent: 500, total: 65.5 }
 const staffOrder = { ...order, discount: 0, delivery: 0, bonusSpent: 0, tax: 0, total: 121 }
+// Placed under the stage 3 rules: goods 21.00, discount line -10.50, delivery 1.74, points -0.87.
+const linesOrder = { ...order, items: [{ id: 'p1', title: 'Item', price: 121, quantity: 1 }], tax: 11.37 }
 const imported = { ...goods, paymentMethod: 'Payments.CheckMoneyOrder', subtotal: 100, discount: 0, delivery: 0, tax: 21, total: 121 }
 
 const screens = {
@@ -63,6 +65,15 @@ describe.each(Object.entries(screens))('VAT on %s', (_, render) => {
     expect(html).not.toContain('Tax (VAT)')
   })
 
+  it('stands below the total as the VAT of every line of an order placed under the stage 3 rules', () => {
+    const html = text(render(linesOrder))
+    const total = html.indexOf(`|${euro(linesOrder.total)}|`, html.search(/\|Total:?\|/))
+    expect(total).toBeGreaterThan(0)
+    expect(html.indexOf(`|Incl. VAT 21%|${euro(11.37)}|`)).toBeGreaterThan(total)
+    expect(html).not.toContain('on goods')
+    expect(html).not.toContain('Tax (VAT)')
+  })
+
   it('keeps zero historical VAT after the provider changes and renders the stored total', () => {
     const values = { ...imported, paymentProvider: 'manual', subtotal: 100.03, discount: 0.02, delivery: 5.07, tax: 0, total: 105.08 }
     const html = text(render(values))
@@ -83,6 +94,27 @@ describe.each(Object.entries(screens))('VAT on %s', (_, render) => {
   })
 })
 
+describe('profit of an order on the admin screen', () => {
+  const profit = (values: object) => text(renderToStaticMarkup(createElement(OrderListItem, {
+    order: values,
+    state: {
+      getOrderStatus: () => 'pending', getOrderNote: () => '', noteDrafts: {}, locale: 'en-US',
+      expandedOrders: new Set(['o1']), selectedIds: new Set(), paymentSavingIds: new Set(), statusSavingIds: new Set(),
+    },
+  } as unknown as Parameters<typeof OrderListItem>[0]))).match(/\|Profit\|([^|]+)\|/)?.[1]
+  beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => undefined))
+
+  it.each([
+    // 65.50 less the goods VAT and the delivery.
+    ['placed before the stage 3 rules', order, 45],
+    ['staff entered, stored without VAT', staffOrder, 100],
+    // 65.50 less 11.37 VAT and the delivery less its 1.74 VAT, which is already in the 11.37.
+    ['placed under the stage 3 rules', linesOrder, 45.87],
+  ])('is the total less the VAT and the delivery: %s', (_, values, expected) => {
+    expect(profit(values)).toBe(euro(expected))
+  })
+})
+
 describe('VAT on the invoice of a company', () => {
   const render = (amounts: { subtotal: number; taxAmount: number; total: number }) => text(renderToStaticMarkup(createElement(InvoiceViewer, {
     onClose: vi.fn(),
@@ -91,7 +123,7 @@ describe('VAT on the invoice of a company', () => {
 
   it('stands below the total, and the rows above add up to it', () => {
     expect(render({ subtotal: 121, taxAmount: 10.5, total: 65.5 })).toContain(
-      `|Items incl. VAT:|${euro(121)}|Delivery, discounts and points:|${euro(-55.5)}|Total to pay:|${euro(65.5)}|Incl. VAT 21% on goods:|${euro(10.5)}|`)
+      `|Items incl. VAT:|${euro(121)}|Delivery, discounts and points:|${euro(-55.5)}|Total to pay:|${euro(65.5)}|Incl. VAT 21%:|${euro(10.5)}|`)
   })
 
   it('has no adjustment row when goods are the whole total', () => {

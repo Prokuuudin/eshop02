@@ -72,7 +72,9 @@ describe('/api/invoices tenant and money boundaries', () => {
     expect(createInvoiceInDb).not.toHaveBeenCalled()
   })
 
-  it.each([19.26, 0])('derives all monetary values and items from the authoritative order (stored VAT %s)', async (tax) => {
+  // The VAT the order shows: of the goods for an order placed before the stage 3 rules (also when staff stored
+  // none), of every line for an order placed under them (goods 21.00, discount -1.74, delivery 0.88, points -0.17).
+  it.each([[19.26, 19.26], [0, 19.26], [19.97, 19.97]])('derives all monetary values and items from the authoritative order (stored VAT %s)', async (tax, invoiceVat) => {
     const user = { id: 'u1', email: 'buyer@test.com', platformRole: 'customer', companyId: 'company-a' }
     vi.mocked(getServerUser).mockResolvedValue(user as never)
     vi.mocked(getServerOrderById).mockResolvedValue({
@@ -92,7 +94,7 @@ describe('/api/invoices tenant and money boundaries', () => {
     }))
     expect(response.status).toBe(200)
     expect(createInvoiceInDb).toHaveBeenCalledWith(expect.objectContaining({
-      companyId: 'company-a', orderId: 'o1', subtotal: 121, taxRate: 21, taxAmount: tax, total: 115.06,
+      companyId: 'company-a', orderId: 'o1', subtotal: 121, taxRate: 21, taxAmount: invoiceVat, total: 115.06,
       status: 'issued', items: [
         { productId: 'p1', productTitle: 'Product', quantity: 2, unitPrice: 60.5, total: 121 },
         { productId: 'p2', productTitle: 'Chair', variantLabel: 'BASE: BASE XM', quantity: 1, unitPrice: 0, total: 0 },

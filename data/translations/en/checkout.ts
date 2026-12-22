@@ -195,6 +195,7 @@ const enCheckout: Record<string, string> = {
   'order.summaryTitle': 'Order summary',
   'order.taxVat': 'Tax (VAT)',
   'order.vatIncluded': 'Incl. VAT 21% on goods',
+  'order.vatIncludedAll': 'Incl. VAT 21%',
   'order.shipping': 'Shipping',
   'order.free': 'Free',
   'order.timelineTitle': 'Order timeline',

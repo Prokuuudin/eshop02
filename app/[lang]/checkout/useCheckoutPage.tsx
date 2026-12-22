@@ -496,6 +496,8 @@ function useCheckoutPageState() {
         appliedPromo,
         appliedPromoDiscountPct,
         campaignDiscount: campaignOffer.discount,
+        campaignLineDiscounts: campaignOffer.lineDiscounts,
+        campaignGiftRules: campaignOffer.giftRules,
         freeShipping: campaignOffer.freeShipping,
         deliveryMethod,
         country: formData.country,

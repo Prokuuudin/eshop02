@@ -17,6 +17,7 @@ import {
     type PaymentReturnState,
 } from '@/lib/payment-return-polling';
 import { GA4_READY_EVENT, trackPurchaseOnce } from '@/lib/analytics';
+import { orderVat } from '@/lib/tax';
 
 type PageProps = {
     params: Promise<{
@@ -173,11 +174,14 @@ function useOrderPageState({ params, searchParams }: PageProps) {
             // Only the freshly loaded API snapshot is authoritative. The persisted Zustand
             // order may be stale or user-modified and must never create a conversion.
             if (!serverOrder || serverOrder.paymentStatus !== 'paid') return;
+            // The VAT of the order under the model it was placed with (lib/tax.ts).
+            const vat = orderVat(serverOrder);
             trackPurchaseOnce({
                 id: serverOrder.id,
                 paymentStatus: serverOrder.paymentStatus,
                 total: serverOrder.total,
-                tax: serverOrder.tax,
+                tax: vat.vat,
+                shippingTax: vat.deliveryVat,
                 delivery: serverOrder.delivery,
                 promoCode: serverOrder.promoCode,
                 items: serverOrder.items.map((item) => ({

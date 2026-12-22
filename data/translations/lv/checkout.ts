@@ -195,6 +195,7 @@ const lvCheckout: Record<string, string> = {
   'order.summaryTitle': 'Pasūtījuma kopsumma',
   'order.taxVat': 'Nodoklis (PVN)',
   'order.vatIncluded': 'T.sk. PVN 21% par precēm',
+  'order.vatIncludedAll': 'T.sk. PVN 21%',
   'order.shipping': 'Piegāde',
   'order.free': 'Bezmaksas',
   'order.timelineTitle': 'Pasūtījuma laika līnija',

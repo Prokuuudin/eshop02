@@ -441,7 +441,7 @@ const enAccount: Record<string, string> = {
   'account.invoiceViewer.status': 'Status',
   'account.invoiceViewer.itemsTotal': 'Items incl. VAT:',
   'account.invoiceViewer.adjustments': 'Delivery, discounts and points:',
-  'account.invoiceViewer.vatWithRate': 'Incl. VAT {rate}% on goods:',
+  'account.invoiceViewer.vatWithRate': 'Incl. VAT {rate}%:',
   'account.invoiceViewer.totalToPay': 'Total to pay:',
   'account.invoiceViewer.remainingToPay': 'Remaining to pay:',
   'account.invoiceViewer.alreadyPaid': 'Already paid:',

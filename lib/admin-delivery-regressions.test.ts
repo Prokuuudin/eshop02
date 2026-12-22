@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import { Prisma } from '@/generated/prisma/client'
-import { extractVat, orderVat } from './tax'
+import { calculateOrderVat, extractVat, orderVat } from './tax'
 import { getDeliveryLocations } from './delivery-locations'
 import { DEFAULT_COMMERCE_SETTINGS } from './commerce-settings'
 
@@ -43,6 +43,26 @@ describe('transactional admin delivery and pricing edits', () => {
     expect(result.total).toBe(69)
     expect(result.paymentSessionId).toBeUndefined()
     expect(tx.product.updateMany).not.toHaveBeenCalled()
+  })
+  describe('VAT model of the edited order', () => {
+    it('keeps the goods-only VAT of an order placed before the stage 3 rules', async () => {
+      const result = await edit({ address: 'Street 9' })
+      expect(result.tax).toBe(10.41)
+      expect(orderVat(result).model).toBe('goods')
+      const doubled = await edit({ items: [{ id: 'p1', quantity: 2 }] })
+      expect(doubled.tax).toBe(extractVat(120))
+    })
+    it('recalculates the VAT of every line for an order placed under the stage 3 rules', async () => {
+      // Goods 10.41 + delivery 1.74 - 100 points 0.17.
+      Object.assign(current, { tax: 11.98 })
+      expect(orderVat(current as never).model).toBe('lines')
+      const result = await edit({ address: 'Street 9' })
+      expect(result.tax).toBe(11.98)
+      expect(orderVat(result).model).toBe('lines')
+      const doubled = await edit({ items: [{ id: 'p1', quantity: 2 }] })
+      expect(doubled.tax).toBe(calculateOrderVat({ lines: [{ price: 60, quantity: 2 }], discount: 0, delivery: doubled.delivery, bonusSpent: 100 }))
+      expect(doubled.tax).not.toBe(extractVat(120))
+    })
   })
   it.each([[0, 0, 70], [100, 10, 59], [1, 0, 69.99], [7000, 0, 0]])('preserves bonus %s and discount %s after a non-economic edit', async (bonusSpent, discount, total) => {
     Object.assign(current, { bonusSpent, discount, total, tax: extractVat(60 - discount) })
@@ -154,7 +174,7 @@ describe('transactional admin delivery and pricing edits', () => {
       })
       const recorded = await updateServerOrderPayment('o1', { paymentProvider: 'manual' })
       expect(recorded).toMatchObject({ paymentProvider: 'manual', paymentMethod: 'Payments.CheckMoneyOrder', paymentStatus: 'unpaid' })
-      expect(orderVat(recorded!)).toEqual({ included: false, vat: 0, goodsWithoutVat: 100.01 })
+      expect(orderVat(recorded!)).toMatchObject({ model: 'net', included: false, vat: 0, goodsWithoutVat: 100.01 })
 
       tx.order.update.mockClear()
       for (const change of [

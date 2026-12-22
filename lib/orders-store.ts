@@ -30,6 +30,7 @@ export interface Order {
   items: OrderItem[]
   subtotal: number
   tax: number
+  vatModel?: import('./tax').VatModel
   delivery: number
   deliveryMethod: DeliveryMethod
   /** Магазин самовывоза (id из data/stores.ts); только при deliveryMethod='pickup'. */

@@ -11,6 +11,15 @@ export interface PaymentRecord {
   recordedBy?: string // User ID who recorded this
 }
 
+export type InvoiceVatSnapshot = {
+  model: 'goods' | 'lines'
+  goodsWithoutVat: number
+  discount: number
+  delivery: number
+  bonusEuros: number
+  breakdown?: import('./tax').VatBreakdown
+}
+
 export interface Invoice {
   id: string
   invoiceNumber: string // Human-readable like INV-2024-001
@@ -20,7 +29,8 @@ export interface Invoice {
   // Amount details
   subtotal: number // Goods as priced in the order (VAT included), before its discount
   taxRate: number // Percentage (e.g. 18)
-  taxAmount: number // VAT contained in the goods, informational
+  taxAmount: number // VAT at issuance, informational
+  vatSnapshot?: InvoiceVatSnapshot
   total: number // To pay: goods - discount + delivery - points
   
   // Status and dates

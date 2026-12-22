@@ -64,7 +64,7 @@ export function OrderListItem({ order, state }: { order: Order; state: OrdersSta
                     const payStatus = order.paymentStatus ?? 'unpaid';
                     const isStatusSaving = statusSavingIds.has(order.id);
                     const destination = getOrderDeliveryDestination(order);
-                    const { included: vatIncluded, vat } = orderVat(order);
+                    const { model: vatModel, included: vatIncluded, vat, deliveryVat } = orderVat(order);
                     const customerComment = order.customerComment?.trim();
                     const rowRef = React.useRef<HTMLDivElement>(null);
                     const [emailCopied, setEmailCopied] = React.useState(false);
@@ -607,7 +607,7 @@ export function OrderListItem({ order, state }: { order: Order; state: OrdersSta
                                                 </div>
                                                 {vatIncluded && (
                                                     <div className="flex justify-between gap-6 text-muted-foreground">
-                                                        <span>{t('order.vatIncluded')}</span>
+                                                        <span>{t(vatModel === 'lines' ? 'order.vatIncludedAll' : 'order.vatIncluded')}</span>
                                                         <span>{formatEuro(vat, locale)}</span>
                                                     </div>
                                                 )}
@@ -615,7 +615,8 @@ export function OrderListItem({ order, state }: { order: Order; state: OrdersSta
                                                     <span>{l('Прибыль', 'Profit', 'Peļņa')}</span>
                                                     <span>
                                                         {formatEuro(
-                                                            order.total - order.tax - order.delivery,
+                                                            // The VAT of the delivery is a part of `vat` already.
+                                                            order.total - vat - (order.delivery - deliveryVat),
                                                             locale
                                                         )}
                                                     </span>

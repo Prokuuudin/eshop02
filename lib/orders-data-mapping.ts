@@ -1,6 +1,7 @@
 import { Prisma } from '@/generated/prisma/client'
 import type { Order as PrismaOrder } from '@/generated/prisma/client'
 import { toNum } from './decimal'
+import { resolveVatModel } from './tax'
 import { toCents } from '@/lib/second-item-discount'
 import type { ServerOrder, ServerOrderItem, ServerOrderLegalDetails, ServerPaymentStatus } from './orders-data-types'
 import type { SelectedVariant } from '@/data/products'
@@ -114,6 +115,7 @@ export function mapDbToServerOrder(row: PrismaOrder): ServerOrder {
     legalDetails: (row as Record<string, unknown>).legalDetails as ServerOrderLegalDetails ?? undefined,
     subtotal: toNum(row.subtotal),
     tax: toNum(row.tax),
+    vatModel: resolveVatModel(row),
     delivery: toNum(row.delivery),
     deliveryLocation: (row.deliveryLocation as ServerOrder['deliveryLocation']) ?? undefined,
     deliveryLocationId: (row.deliveryLocation as ServerOrder['deliveryLocation'])?.id,
@@ -158,6 +160,7 @@ export function buildOrderData(order: Omit<ServerOrder, 'id'>): Omit<Prisma.Orde
     legalDetails: order.legalDetails ?? Prisma.DbNull,
     subtotal: order.subtotal,
     tax: order.tax,
+    vatModel: order.vatModel ?? 'lines',
     delivery: order.delivery,
     deliveryLocation: order.deliveryLocation ?? Prisma.DbNull,
     deliveryMethod: order.deliveryMethod,

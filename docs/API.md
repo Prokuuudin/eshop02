@@ -234,7 +234,7 @@ x-api-key: your-api-key
                 "issuedDate": "2024-04-01T10:00:00Z",
                 "dueDate": "2024-05-01T10:00:00Z",
                 "subtotal": 121.0,
-                "tax": 21.0,
+                "tax": 22.74,
                 "total": 131.0,
                 "remaining": 131.0
             }
@@ -249,8 +249,11 @@ x-api-key: your-api-key
 ```
 
 `subtotal` is the goods as priced in the order, VAT included, before the order discount. `tax` is the
-VAT contained in the goods, for information only: it is not added to `total`. `total` is the amount to
-pay: goods − discount + delivery − bonus points.
+VAT contained in the order, for information only: it is not added to `total`. For an order placed under
+the current rules it is the VAT of every line, rounded per line: the goods (free gift units excluded), the
+discount and the spent bonus points as negative lines, and the delivery. For an earlier order it is the VAT
+of the goods after the discount, as before. `vatModel` on orders identifies `net`, `goods` or `lines`. New orders use lines explicitly. `total` is the amount to pay: goods − discount + delivery − bonus
+points. Corporate invoices expose an immutable `vatSnapshot` of their model, delivery, discounts, bonus points and line VAT breakdown where applicable. A null snapshot denotes an older invoice with only the amounts stored at issuance.
 
 #### GET /invoices/:id
 

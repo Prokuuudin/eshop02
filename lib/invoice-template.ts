@@ -2,7 +2,7 @@ import { DELIVERY_METHOD_NAMES_LV, type CheckoutDeliveryMethod } from './deliver
 import { Order } from '@/lib/orders-store'
 import { translations } from '@/data/translations'
 import { pointsToEuros } from '@/lib/bonus-program'
-import { orderVat } from '@/lib/tax'
+import { orderVat, storedVatBreakdown } from '@/lib/tax'
 import { giftInvoiceText, giftUnitsOf } from '@/lib/gift-offer-text'
 import { localizeVariantLabel } from '@/lib/variant-group-label'
 import { COMPANY } from '@/data/company'
@@ -38,6 +38,10 @@ const LABELS: Record<InvoiceLang, Record<string, string>> = {
     discount: 'Atlaide',
     tax: 'PVN 21%',
     taxIncluded: 'T.sk. PVN 21% par precēm',
+    totalWithoutVat: 'Summa bez PVN',
+    taxIncludedAll: 'T.sk. PVN 21%',
+    roundingVat: 'PVN noapaļošanas korekcija',
+    taxBreakdown: 'PVN sadalījums',
     total: 'KOPĀ',
     phone: 'Tālr.',
     sku: 'Artikuls',
@@ -71,6 +75,10 @@ const LABELS: Record<InvoiceLang, Record<string, string>> = {
     discount: 'Discount',
     tax: 'VAT (21%)',
     taxIncluded: 'Incl. VAT 21% on goods',
+    totalWithoutVat: 'Total excl. VAT',
+    taxIncludedAll: 'Incl. VAT 21%',
+    roundingVat: 'VAT rounding adjustment',
+    taxBreakdown: 'VAT breakdown',
     total: 'TOTAL',
     phone: 'Phone',
     sku: 'SKU',
@@ -212,11 +220,16 @@ export function buildInvoiceHtml(
   const buyerAddress = normalizeInvoiceLocation(pickup?.address ?? order.address, lang)
   const buyerCity = normalizeInvoiceLocation(pickup?.city ?? order.city, lang)
 
+  const { model, included, vat, goodsWithoutVat, withoutVat } = orderVat(order)
+  const breakdown = model === 'lines' ? storedVatBreakdown(order) : undefined
+  const goodsTotal = breakdown ? breakdown.goods.reduce((sum, line) => sum + line.gross, 0) : order.subtotal
+  const discount = breakdown ? -breakdown.discount.gross : order.discount
+
   const itemRows = order.items
-    .map((item) => {
+    .map((item, index) => {
       const localTitle = titles?.[item.id] || translations[lang][`products.${item.id}.title`] || item.title
       const unitPrice = eur(item.price)
-      const lineTotal = eur(item.price * item.quantity)
+      const lineTotal = eur(breakdown?.goods[index]?.gross ?? item.price * item.quantity)
       // From the order, never the catalog: the option may have been renamed or removed since.
       const variantNote = item.variantLabel ? `<br/><small>${esc(localizeVariantLabel(item.variantLabel, lang))}</small>` : ''
       const gift = giftUnitsOf(item)
@@ -228,15 +241,19 @@ export function buildInvoiceHtml(
     })
     .join('')
 
-  const discountRow = order.discount > 0
-    ? `<tr><td>${L.discount}</td><td>−${eur(order.discount)}</td></tr>`
+  const discountRow = discount > 0
+    ? `<tr><td>${L.discount}${breakdown ? " (ATL)" : ""}</td><td>−${eur(discount)}</td></tr>`
     : ''
 
   const amountRow = (label: string, amount: string) => `<tr><td>${label}:</td><td>${amount}</td></tr>`
   const bonusEuros = pointsToEuros(order.bonusSpent ?? 0)
-  // The rows above the total add up to it. VAT inside the prices is only a part of them,
-  // so it stands below; on an imported order it is an addend of its own.
-  const { included, vat, goodsWithoutVat } = orderVat(order)
+  const vatRows = breakdown ? [
+    ...breakdown.goods.map((line, index) => amountRow(esc(titles?.[order.items[index].id] || order.items[index].title), eur(line.vat))),
+    ...(breakdown.discount.gross ? [amountRow(L.discount + ' (ATL)', eur(breakdown.discount.vat))] : []),
+    ...(breakdown.delivery.gross ? [amountRow(L.delivery, eur(breakdown.delivery.vat))] : []),
+    ...(breakdown.bonus.gross ? [amountRow(L.bonusSpent + ' (ATL)', eur(breakdown.bonus.vat))] : []),
+    ...(breakdown.roundingVat ? [amountRow(L.roundingVat, eur(breakdown.roundingVat))] : []),
+  ].join('') : ''
 
   const invoiceNumber = esc(order.id)
   const customer = `${esc(order.firstName)} ${esc(order.lastName)}`
@@ -290,14 +307,16 @@ export function buildInvoiceHtml(
 </table>
 
 <table class="totals">
-  ${amountRow(included ? L.goodsWithVat : L.goodsWithoutVat, eur(order.subtotal))}
+  ${amountRow(included ? L.goodsWithVat : L.goodsWithoutVat, eur(goodsTotal))}
   ${discountRow}
   ${amountRow(L.delivery, eur(order.delivery))}
-  ${bonusEuros > 0 ? amountRow(L.bonusSpent, `−${eur(bonusEuros)}`) : ''}
+  ${bonusEuros > 0 ? amountRow(L.bonusSpent + (breakdown ? " (ATL)" : ""), `−${eur(bonusEuros)}`) : ''}
   ${included ? '' : amountRow(L.tax, eur(vat))}
   <tr class="total-row"><td>${lang === 'lv' ? 'Pasūtījuma summa' : L.total}:</td><td>${eur(order.total)}</td></tr>
-  ${included ? amountRow(L.goodsWithoutVat, eur(goodsWithoutVat)) + amountRow(L.taxIncluded, eur(vat)) : ''}
+  ${model === 'lines' ? amountRow(L.totalWithoutVat, eur(withoutVat)) + amountRow(L.taxIncludedAll, eur(vat))
+    : included ? amountRow(L.goodsWithoutVat, eur(goodsWithoutVat)) + amountRow(L.taxIncluded, eur(vat)) : ''}
 </table>
+${breakdown ? `<table class="totals"><caption>${L.taxBreakdown}</caption>${vatRows}</table>` : ""}
 <div class="words">${L.amountWords}: ${esc(words)}</div>
 <div class="payment-info"><strong class="payment-reference">${L.paymentReference}: ${invoiceNumber}</strong><br/><br/>${L.orderDate}: ${date}<br/><br/>${L.paymentWarning}<div class="section-title notes-title">${L.notes}</div></div>
 <table class="notes"><thead><tr><th style="width:30%">${L.created}</th><th>${L.note}</th></tr></thead><tbody><tr><td>${created}</td><td></td></tr></tbody></table>

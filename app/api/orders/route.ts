@@ -303,6 +303,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       items: [],
       subtotal: 0,
       tax: 0,
+      vatModel: 'lines',
       delivery: 0,
       discount: 0,
       total: 0,

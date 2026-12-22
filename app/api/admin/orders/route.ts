@@ -30,6 +30,7 @@ import { splitDiscount } from '@/lib/discount-split'
 import { withCampaignSplit, withDiscountShare } from '@/lib/orders-data-mapping'
 import { toCents } from '@/lib/second-item-discount'
 import { evaluateStaffOrderGifts } from '@/lib/staff-order-gifts'
+import { calculateOrderVat, giftLineDiscounts, resolveVatModel } from '@/lib/tax'
 
 const ORDER_STATUS_VALUES = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] as const
 
@@ -120,6 +121,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
     const mapped = orders.map((row) => ({
       ...row,
+      vatModel: resolveVatModel(row),
       ...(customerNumbers[row.id] ? { customerCardNumber: customerNumbers[row.id] } : {}),
       items: repairOrderItemTitles(row.items, catalogTitles),
       createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
@@ -186,6 +188,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const destination = validateOrderDelivery(input, shippingSettings)
     const delivery = calcDeliveryFee(input.deliveryMethod, subtotal - discount, input.country, shippingSettings)
     const total = Math.max(0, Math.round((subtotal - discount + delivery) * 100) / 100)
+    const gifts = giftApplies ? giftLineDiscounts(items.length, gift.lineDiscounts, gift.giftRules) : []
+    const tax = calculateOrderVat({
+      lines: items.map((item, index) => ({ price: item.price, quantity: item.quantity, giftDiscount: gifts[index] })),
+      discount, delivery,
+    })
 
     const findCustomer = () => prisma.user.findFirst({
       where: { email: { equals: input.email, mode: 'insensitive' } },
@@ -199,7 +206,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         // Staff give a manual discount or a promo percentage on the whole order.
         : items.map((item, index) => withDiscountShare(item, manualShares?.[index])),
       subtotal,
-      tax: 0,
+      tax,
+      vatModel: 'lines',
       delivery,
       paymentMethod: input.paymentMethod,
       promoCode: giftApplies ? undefined : input.promoCode,

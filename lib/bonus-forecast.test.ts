@@ -75,6 +75,8 @@ async function run({ lines, campaign, promoPercent, balance = 0, config: overrid
     appliedPromo: code?.code,
     appliedPromoDiscountPct: code?.discount ?? null,
     campaignDiscount: offer.discount,
+    campaignLineDiscounts: offer.lineDiscounts,
+    campaignGiftRules: offer.giftRules,
     freeShipping: offer.freeShipping,
     deliveryMethod: 'courier_latvia',
     bonusApplicable: balance > 0,
@@ -88,6 +90,7 @@ async function run({ lines, campaign, promoPercent, balance = 0, config: overrid
     items: request, promoCode: withCode ? 'SALE' : null, deliveryMethod: 'courier_latvia', bonusSpent, userBonusBalance: balance,
   })
 
+  const saved = await order(true, checkout.bonusSpentPoints)
   return {
     cart: cart.bonusToEarn,
     checkoutBeforePoints: checkout.bonusToEarn,
@@ -95,11 +98,13 @@ async function run({ lines, campaign, promoPercent, balance = 0, config: overrid
     // The cart knows neither the promo code nor the points the customer will spend.
     creditedWithoutCodeAndPoints: (await order(false, 0)).bonusEarned,
     creditedWithoutPoints: (await order(true, 0)).bonusEarned,
-    credited: (await order(true, checkout.bonusSpentPoints)).bonusEarned,
+    credited: saved.bonusEarned,
+    // The VAT shown at checkout is the VAT stored with the order.
+    vat: { checkout: checkout.taxAmount, saved: saved.tax },
   }
 }
 
-describe('bonus forecast equals the points the server credits', () => {
+describe('bonus forecast and VAT equal what the server credits and stores', () => {
   beforeEach(() => { vi.stubEnv('BUY_X_GET_Y_ENABLED', 'true') })
   afterEach(() => { vi.unstubAllEnvs() })
 
@@ -127,7 +132,8 @@ describe('bonus forecast equals the points the server credits', () => {
     ['configured rate', { lines: goods, config: { earnRatePercent: 2 } }, { cart: 61, beforePoints: 61, credited: 61 }],
     ['program switched off', { lines: goods, config: { enabled: false } }, { cart: 0, beforePoints: 0, credited: 0 }],
   ])('%s', async (_name, scenario, expected) => {
-    const result = await run(scenario)
+    const { vat, ...result } = await run(scenario)
+    expect(vat.checkout).toBe(vat.saved)
 
     expect(result).toEqual({
       cart: expected.cart,

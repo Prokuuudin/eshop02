@@ -32,6 +32,8 @@ export type PurchaseInput = {
   paymentStatus?: string
   total: number
   tax?: number
+  /** VAT of the delivery when `tax` includes it (orders of the stage 3 VAT rules). */
+  shippingTax?: number
   delivery?: number
   promoCode?: string
   items: AnalyticsItemInput[]
@@ -133,8 +135,12 @@ function buildPurchaseItems(items: AnalyticsItemInput[], targetValueCents: numbe
 }
 
 export function buildPurchaseParameters(order: PurchaseInput): Ga4EventParameters {
-  const shipping = typeof order.delivery === 'number' ? money(order.delivery) : 0
   const tax = typeof order.tax === 'number' ? money(order.tax) : 0
+  const delivery = typeof order.delivery === 'number' ? money(order.delivery - (order.shippingTax ?? 0)) : 0
+  // Points can also pay for delivery. For lines, the net shipping revenue cannot
+  // exceed the amount of the order left after tax (goods are covered first).
+  const shipping = order.shippingTax === undefined ? delivery : Math.min(delivery, Math.max(0, money(order.total - tax)))
+  // Shipping is net when the saved tax includes delivery VAT.
   const targetValueCents = Math.max(0, Math.round((order.total - shipping - tax) * 100))
   const items = buildPurchaseItems(order.items, targetValueCents)
   const value = money(items.reduce((sum, item) => sum + item.price * item.quantity, 0))

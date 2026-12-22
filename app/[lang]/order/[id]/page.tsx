@@ -35,7 +35,7 @@ export default function OrderPage({ params, searchParams }: PageProps): React.Re
   const displayPhone = COMPANY.phone.replace(/^(\+371)(\d{8})$/, '$1 $2')
   const displayAddress = formatOrderAddressLatvian(order)
   const destination = getOrderDeliveryDestination(order)
-  const { included: vatIncluded, vat } = orderVat(order)
+  const { model: vatModel, included: vatIncluded, vat } = orderVat(order)
   // Company invoices carry a registration number, not a personal code — and a
   // guest with no session can never pass the server's canAccessOrder check anyway.
 return (
@@ -339,7 +339,7 @@ return (
                                 </div>
                                 {vatIncluded && (
                                     <div className="mt-1 flex justify-between text-sm text-muted-foreground">
-                                        <span>{t('order.vatIncluded')}</span>
+                                        <span>{t(vatModel === 'lines' ? 'order.vatIncludedAll' : 'order.vatIncluded')}</span>
                                         <span>{formatCurrency(vat)}</span>
                                     </div>
                                 )}

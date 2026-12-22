@@ -10,7 +10,7 @@ import type { Order as PrismaOrder } from '@/generated/prisma/client'
 import type { ServerUser } from '@/lib/server-auth'
 import { toNum } from '@/lib/decimal'
 import type { ExtendedTransactionClient } from '@/lib/prisma'
-import { extractVat, isOrderTaxIncluded } from '@/lib/tax'
+import { calculateOrderVat, extractVat, giftDiscountOf, resolveVatModel } from '@/lib/tax'
 import { appendServerAudit } from '@/lib/server-audit'
 import { consumeBonusLots, expireBonusPoints } from '@/lib/bonus-ledger'
 import { lockOrderBonusUser, reconcileOrderBonus } from '@/lib/order-bonus'
@@ -28,7 +28,6 @@ import { companyPromoRefusal, resolveLineItems } from '@/lib/server-pricing'
 import { splitDiscount } from '@/lib/discount-split'
 import { isSecondItemProductEligible, toCents } from '@/lib/second-item-discount'
 import { getValidOldPrice } from '@/lib/product-campaign-price'
-import { hasLegacyPaymentMethod } from '@/lib/order-origin'
 import { getOrderPickupStore } from '@/lib/order-address'
 import {
   adjustOrderStock,
@@ -272,7 +271,7 @@ export const createOrUpdateServerOrder = async (order: ServerOrder): Promise<Ser
   const existing = await prisma.order.findUnique({ where: { id: order.id } })
 
   const row = existing
-    ? await prisma.order.update({ where: { id: order.id }, data: buildOrderData(order) })
+    ? await prisma.order.update({ where: { id: order.id }, data: buildOrderData({ ...order, vatModel: existing.vatModel ?? resolveVatModel(existing) }) })
     : await createOrderWithSideEffects(order.id, order)
 
   return mapDbToServerOrder(row)
@@ -513,10 +512,8 @@ export async function updateServerOrderByAdmin(
 
     // An order of the old shop has VAT on top of net prices. Today's prices include VAT, so no
     // recalculation can be right for it: only the address may change, also after the payment.
-    if (hasLegacyPaymentMethod(current) || !isOrderTaxIncluded({
-      subtotal: oldSubtotal, discount: oldDiscount, delivery: toNum(current.delivery),
-      tax: toNum(current.tax), total: toNum(current.total), bonusSpent: current.bonusSpent ?? undefined,
-    })) {
+    const vatModel = resolveVatModel(current)
+    if (vatModel === 'net') {
       const sameLines = input.items.length === currentItems.length && input.items.every((item, index) =>
         item.id === currentItems[index].id && item.quantity === currentItems[index].quantity
         && !item.selectedVariants?.length
@@ -692,8 +689,19 @@ export async function updateServerOrderByAdmin(
     }
     const { country, deliveryLocation } = destination
     const delivery = calcDeliveryFee(deliveryMethod, subtotal - discount, country, shippingSettings)
-    const tax = extractVat(subtotal - discount)
     const bonusSpent = current.bonusSpent ?? 0
+    // Do not change points or their ledger during an order edit. Reject an edit
+    // that would make the saved redemption exceed the new price.
+    if (toCents(pointsToEuros(bonusSpent)) > toCents(subtotal - discount + delivery)) {
+      throw new AdminOrderUpdateError('Spent bonus points exceed the new order total', 'bonus_spend_exceeds_total')
+    }
+    const tax = vatModel === 'lines'
+      ? calculateOrderVat({ lines: items.map((item) => ({ price: item.price, quantity: item.quantity, giftDiscount: giftDiscountOf(item) })), discount, delivery, bonusSpent })
+      : extractVat(subtotal - discount)
+    if (vatModel === 'lines') {
+      // The migration protects financial writes from an older rollback release.
+      await tx.$queryRaw`SELECT set_config('hairshop.vat_writer', 'lines', true)`
+    }
     // bonusSpent is persisted in points (100 points = EUR 1), not in euros.
     // Subtracting the raw point count made edited orders commonly collapse to EUR 0.00.
     const total = Math.max(0, Math.round((subtotal - discount + delivery - pointsToEuros(bonusSpent)) * 100) / 100)
@@ -706,6 +714,7 @@ export async function updateServerOrderByAdmin(
         discount,
         delivery,
         tax,
+        vatModel,
         total,
         deliveryMethod,
         address: destination.address,

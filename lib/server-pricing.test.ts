@@ -153,6 +153,7 @@ describe('recomputeOrderPricing', () => {
 
     expect(r.delivery).toBe(10) // EUR 10, VAT included
     expect(r.total).toBe(16) // EUR 6 goods + EUR 10 courier
+    expect(r.tax).toBe(2.78) // VAT of the goods line 1.04 + of the delivery line 1.74
   })
 
   it('applies free delivery from €100 of subtotal', async () => {
@@ -198,6 +199,7 @@ describe('recomputeOrderPricing', () => {
     })
     expect(r.bonusSpent).toBe(300) // points
     expect(r.total).toBe(1000 - 3) // 300 points = €3.00; delivery free from €100
+    expect(r.tax).toBe(173.03) // 173.55 of the goods less 0.52 of the points (an ATL line)
   })
 
   it('caps bonus spend at the order total converted to points', async () => {
@@ -327,7 +329,7 @@ describe('recomputeOrderPricing', () => {
     expect(r.discount).toBe(100)
     expect(r.promoApplied).toBe(true)
     expect(r.delivery).toBe(0)
-    expect(r.tax).toBe(156.2) // VAT extracted for display: (1000-100) - 900/1.21
+    expect(r.tax).toBe(156.19) // goods line 173.55 less the order discount as an ATL line 17.36
     expect(r.total).toBe(900) // tax already included, not added
   })
 })
@@ -742,6 +744,15 @@ describe('recomputeOrderPricing — buy_x_get_y campaigns', () => {
     expect(r).toMatchObject({ subtotal: 26, discount: 6, total: 20, tax: 3.47, campaignApplied: true, campaignName: 'Plex 2+1' })
     expect(r.items.map((item) => item.price)).toEqual([10, 6])
     expect(r.lineDiscounts).toEqual([{ index: 1, campaignId: 'plex', discountedUnits: 1, discount: 6 }])
+  })
+
+  it('counts the free unit inside its line, the delivery and the points in the VAT', async () => {
+    productFindManyMock.mockResolvedValue([row('a', 10), row('b', 6)])
+    promoCodeFindFirstMock.mockResolvedValue(null)
+    campaigns(gift)
+    const r = await recomputeOrderPricing({ items: [{ id: 'a', quantity: 2 }, { id: 'b', quantity: 1 }], deliveryMethod: 'courier', bonusSpent: 500, userBonusBalance: 500 })
+    expect(r).toMatchObject({ subtotal: 26, discount: 6, delivery: 10, bonusSpent: 500, total: 25 })
+    expect(r.tax).toBe(4.34) // 3.47 + 0 for the free unit + 1.74 delivery - 0.87 points
   })
 
   it('uses the bulk-tier price of the line', async () => {

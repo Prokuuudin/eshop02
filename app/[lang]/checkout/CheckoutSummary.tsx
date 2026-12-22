@@ -24,7 +24,7 @@ type CheckoutState = Exclude<ReturnType<typeof useCheckoutPage>, React.ReactElem
 export function CheckoutSummary({ state, children }: { state: CheckoutState; children?: React.ReactNode }): React.ReactElement {
     const {
         t, language, currentUser, formatCurrency, promoCode, setPromoCode, appliedPromo,
-        setAppliedPromo, appliedPromoDiscountPct, setAppliedPromoDiscountPct, campaignOffer,
+        clearAppliedPromo, appliedPromoDiscountPct, campaignOffer,
         bonusApplied, setBonusApplied, promoError, setPromoError, applyBtnRef, checkoutItems,
         removeItem, updateQuantity, subtotal, handleApplyPromo, discount, deliveryFee, taxAmount,
         wholesaleGuard, userBonusBalance, bonusToEarn, bonusApplicable, maxBonusDiscount,
@@ -246,13 +246,11 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                             )}
                             {appliedPromo && (
                                 <div className="mt-2 p-2 bg-green-50 dark:bg-green-900/30 border border-green-200 dark:border-green-800 rounded text-sm text-green-700 dark:text-green-200">
-                                    {t('checkout.promo.applied')} ({appliedPromo} -
-                                    {appliedPromoDiscountPct}%)
+                                    {t('checkout.promo.applied')} ({appliedPromo} −{formatCurrency(appliedPromoDiscountPct ?? 0)})
                                     <button
                                         type="button"
                                         onClick={() => {
-                                            setAppliedPromo(undefined);
-                                            setAppliedPromoDiscountPct(null);
+                                            clearAppliedPromo();
                                             setPromoCode('');
                                         }}
                                         className="ml-2 underline"
@@ -344,7 +342,7 @@ export function CheckoutSummary({ state, children }: { state: CheckoutState; chi
                                         {appliedPromo && (
                                             <span className="text-muted-foreground">
                                                 {' '}
-                                                ({appliedPromo} −{appliedPromoDiscountPct}%)
+                                                ({appliedPromo} −{formatCurrency(appliedPromoDiscountPct ?? 0)})
                                             </span>
                                         )}
                                         {!appliedPromo && campaignOffer.campaignName && (

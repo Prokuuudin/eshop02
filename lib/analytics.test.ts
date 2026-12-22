@@ -69,6 +69,24 @@ describe('GA4 analytics', () => {
     })
   })
 
+  it('subtracts the VAT of the delivery once when the order VAT includes it', () => {
+    // An order of the stage 3 rules: 65.50 with 10.00 delivery, VAT 11.37 of which 1.74 is the delivery's.
+    const parameters = buildPurchaseParameters({
+      id: '1003', paymentStatus: 'paid', total: 65.5, tax: 11.37, shippingTax: 1.74, delivery: 10,
+      items: [{ id: 'p1', title: 'Color', price: 121, quantity: 1 }],
+    })
+    expect(parameters).toMatchObject({ value: 45.87, tax: 11.37, shipping: 8.26 })
+    expect(Math.round((Number(parameters.value) + Number(parameters.tax) + Number(parameters.shipping)) * 100)).toBe(6550)
+  })
+
+  it('does not report shipping revenue for a lines order fully paid with points', () => {
+    const parameters = buildPurchaseParameters({
+      id: 'zero', total: 0, tax: 0, delivery: 3.99, shippingTax: 0.69,
+      items: [{ id: 'p1', title: 'Color', price: 9, quantity: 1 }],
+    })
+    expect(parameters).toMatchObject({ value: 0, tax: 0, shipping: 0 })
+  })
+
   it('keeps discounted item lines equal to purchase value while preserving variants', () => {
     const parameters = buildPurchaseParameters({
       id: '1002', paymentStatus: 'paid', total: 24.2, tax: 3.2, delivery: 2,

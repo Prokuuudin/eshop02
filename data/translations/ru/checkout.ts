@@ -195,6 +195,7 @@ const ruCheckout: Record<string, string> = {
   'order.summaryTitle': 'Сумма заказа',
   'order.taxVat': 'Налог (НДС)',
   'order.vatIncluded': 'В т.ч. НДС 21% за товары',
+  'order.vatIncludedAll': 'В т.ч. НДС 21%',
   'order.shipping': 'Доставка',
   'order.free': 'Бесплатно',
   'order.timelineTitle': 'Таймлайн заказа',

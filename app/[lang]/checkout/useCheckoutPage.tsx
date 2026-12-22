@@ -146,8 +146,7 @@ function useCheckoutPageState() {
     const [pickupStoreId, setPickupStoreId] = useState('');
     const [cashLockAlert, setCashLockAlert] = useState(false);
     const [promoCode, setPromoCode] = useState('');
-    const [appliedPromo, setAppliedPromo] = useState<string | undefined>(undefined);
-    const [appliedPromoDiscountPct, setAppliedPromoDiscountPct] = useState<number | null>(null);
+    const [promoQuote, setPromoQuote] = useState<{ code: string; discount: number; signature: string } | null>(null);
     /** The server refused the order because it costs something else now; the customer decides. */
     const [changedTotal, setChangedTotal] = useState<{ shown: number; current: number } | null>(null);
     const [offerRevision, setOfferRevision] = useState(0);
@@ -216,7 +215,16 @@ function useCheckoutPageState() {
         return () => window.removeEventListener(GA4_READY_EVENT, attempt);
     }, [checkoutItems, language, subtotal, t]);
 
-    const campaignOffer = useCartCampaignOffer(checkoutItems, true, offerRevision);
+    const quotedCampaign = useCartCampaignOffer(checkoutItems, true, offerRevision);
+    const campaignOffer: typeof quotedCampaign = Math.round(quotedCampaign.discount * 100) <= Math.round(subtotal * 100)
+        ? quotedCampaign
+        : { discount: 0, freeShipping: false, evaluationStatus: 'failed' };
+    const promoItems = checkoutItems.map(({ id, quantity, selectedVariants }) => ({ id, quantity, variantKey: buildVariantKey(selectedVariants) }));
+    const promoSignature = JSON.stringify([promoItems, subtotal, formData.email]);
+    // A money quote expires when the lines, their price or its customer change.
+    const activePromo = promoQuote?.signature === promoSignature ? promoQuote : null;
+    const appliedPromo = activePromo?.code;
+    const appliedPromoDiscountPct = activePromo?.discount ?? null;
 
     // Оплата при получении возможна только в офисе (Rencēnu 10A) —
     // требуется самовывоз именно из «Рига Офис».
@@ -258,16 +266,15 @@ function useCheckoutPageState() {
             const data = await validatePromoCode({
                 code: promoCode,
                 email: formData.email,
-                items: checkoutItems.map(({ id, quantity, selectedVariants }) => ({ id, quantity, variantKey: buildVariantKey(selectedVariants) })),
+                items: promoItems,
             });
-            if (!data.valid) {
+            if (!data.valid || Math.round((data.discount ?? 0) * 100) > Math.round(subtotal * 100)) {
                 const message = t('checkout.promo.invalid');
                 setPromoError(message);
                 showToast(message, 'error');
                 return;
             }
-            setAppliedPromo(data.code ?? promoCode);
-            setAppliedPromoDiscountPct(data.discount ?? 0);
+            setPromoQuote({ code: data.code ?? promoCode, discount: data.discount ?? 0, signature: promoSignature });
             if (applyBtnRef.current) burstConfetti(applyBtnRef.current);
         } catch {
             const message = t('checkout.promo.invalid');
@@ -496,6 +503,8 @@ function useCheckoutPageState() {
         appliedPromo,
         appliedPromoDiscountPct,
         campaignDiscount: campaignOffer.discount,
+        campaignLineDiscounts: campaignOffer.lineDiscounts,
+        campaignGiftRules: campaignOffer.giftRules,
         freeShipping: campaignOffer.freeShipping,
         deliveryMethod,
         country: formData.country,
@@ -541,9 +550,8 @@ function useCheckoutPageState() {
         promoCode,
         setPromoCode,
         appliedPromo,
-        setAppliedPromo,
+        clearAppliedPromo: () => setPromoQuote(null),
         appliedPromoDiscountPct,
-        setAppliedPromoDiscountPct,
         campaignOffer,
         bonusApplied,
         setBonusApplied,

@@ -23,8 +23,8 @@ export type VatModel = 'net' | 'goods' | 'lines'
 export type NewOrderVatModel = Exclude<VatModel, 'net'>
 
 /** Release-specific writer mode. Saved orders are always interpreted by their own model.
- * The primary release changes this constant to 'lines' in a separately reviewed commit. */
-export const NEW_ORDER_VAT_MODEL: NewOrderVatModel = 'goods'
+ * The primary stage 3 release writes 'lines'; the compatible fallback release (PR #184) writes 'goods'. */
+export const NEW_ORDER_VAT_MODEL: NewOrderVatModel = 'lines'
 
 type VatOrigin = { vatModel?: VatModel | null; paymentMethod?: string }
 

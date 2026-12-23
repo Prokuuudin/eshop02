@@ -36,6 +36,7 @@ const LABELS: Record<InvoiceLang, Record<string, string>> = {
     bonusSpent: 'Izmantotie bonusi',
     delivery: 'Piegāde',
     discount: 'Atlaide',
+    secondItem: 'Otrā prece ar atlaidi',
     tax: 'PVN 21%',
     taxIncluded: 'T.sk. PVN 21% par precēm',
     totalWithoutVat: 'Summa bez PVN',
@@ -73,6 +74,7 @@ const LABELS: Record<InvoiceLang, Record<string, string>> = {
     bonusSpent: 'Bonus points used',
     delivery: 'Delivery',
     discount: 'Discount',
+    secondItem: 'Second item at a discount',
     tax: 'VAT (21%)',
     taxIncluded: 'Incl. VAT 21% on goods',
     totalWithoutVat: 'Total excl. VAT',
@@ -234,9 +236,11 @@ export function buildInvoiceHtml(
       const variantNote = item.variantLabel ? `<br/><small>${esc(localizeVariantLabel(item.variantLabel, lang))}</small>` : ''
       const gift = giftUnitsOf(item)
       const giftNote = gift ? `<br/><small>${giftInvoiceText(gift, eur(gift.discount), lang)}</small>` : ''
+      const secondItem = breakdown?.goods[index]?.secondItemDiscount ?? 0
+      const secondItemNote = secondItem > 0 ? `<br/><small>${L.secondItem}: −${eur(secondItem)}</small>` : ''
       return `
         <tr>
-          <td>${esc(localTitle)}${variantNote}${giftNote}</td><td>${esc(item.sku ?? '')}</td><td>${unitPrice}</td><td>${item.quantity}</td><td>${lineTotal}</td>
+          <td>${esc(localTitle)}${variantNote}${giftNote}${secondItemNote}</td><td>${esc(item.sku ?? '')}</td><td>${unitPrice}</td><td>${item.quantity}</td><td>${lineTotal}</td>
         </tr>`
     })
     .join('')

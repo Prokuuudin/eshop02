@@ -30,7 +30,7 @@ import { splitDiscount } from '@/lib/discount-split'
 import { withCampaignSplit, withDiscountShare } from '@/lib/orders-data-mapping'
 import { toCents } from '@/lib/second-item-discount'
 import { evaluateStaffOrderGifts } from '@/lib/staff-order-gifts'
-import { calculateVatForModel, giftLineDiscounts, NEW_ORDER_VAT_MODEL, resolveVatModel } from '@/lib/tax'
+import { calculateVatForModel, inLineDiscounts, NEW_ORDER_VAT_MODEL, resolveVatModel } from '@/lib/tax'
 
 const ORDER_STATUS_VALUES = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'] as const
 
@@ -188,10 +188,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const destination = validateOrderDelivery(input, shippingSettings)
     const delivery = calcDeliveryFee(input.deliveryMethod, subtotal - discount, input.country, shippingSettings)
     const total = Math.max(0, Math.round((subtotal - discount + delivery) * 100) / 100)
-    const gifts = giftApplies ? giftLineDiscounts(items.length, gift.lineDiscounts, gift.giftRules) : []
+    const inLine = giftApplies ? inLineDiscounts(items.length, gift) : []
     const tax = calculateVatForModel(NEW_ORDER_VAT_MODEL, {
       subtotal,
-      lines: items.map((item, index) => ({ price: item.price, quantity: item.quantity, giftDiscount: gifts[index] })),
+      lines: items.map((item, index) => ({ price: item.price, quantity: item.quantity, ...inLine[index] })),
       discount, delivery,
     })
 

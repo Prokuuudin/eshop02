@@ -43,18 +43,20 @@ export function lineVatCents(cents: number): number {
   return cents - net
 }
 
-/** A goods line: price × quantity, less the free units of a gift (a 100% discount inside the line). */
-export type VatLine = { price: number; quantity: number; giftDiscount?: number }
+/** A goods line: price × quantity, less the discounts inside the line: the free units of a gift (100%) and
+ *  the second item at a discount. */
+export type VatLine = { price: number; quantity: number; giftDiscount?: number; secondItemDiscount?: number }
 
 const cents = (euros: number): number => Math.round(euros * 100)
 
 /**
- * VAT of an order placed under the rules the accountant confirmed on GrinS invoices (22.12.2026): the VAT of every
- * line, rounded by the line amount, added up. Lines: every product, less its gift units; the rest of the order
- * discount (promo code, percentage, manual) as one negative ATL line; delivery; spent points as a negative ATL line.
+ * VAT of an order placed under the rules the accountant confirmed on GrinS invoices (22.12.2026, final 23.12.2026):
+ * the VAT of every line, rounded by the line amount, added up. Lines: every product, less its gift units and its
+ * second-item discount; the rest of the order discount (promo code, also one for some products, percentage, manual)
+ * as one negative ATL line; delivery; spent points as a negative ATL line.
  */
 export type VatBreakdown = {
-  goods: Array<{ gross: number; vat: number; giftDiscount: number }>
+  goods: Array<{ gross: number; vat: number; giftDiscount: number; secondItemDiscount: number }>
   discount: { gross: number; vat: number }
   delivery: { gross: number; vat: number }
   bonus: { gross: number; vat: number }
@@ -65,14 +67,15 @@ export type VatBreakdown = {
 }
 
 export function calculateVatBreakdown(input: { lines: VatLine[]; discount: number; delivery: number; bonusSpent?: number }): VatBreakdown {
-  let giftCents = 0
-  const goods = input.lines.map(({ price, quantity, giftDiscount = 0 }) => {
+  let inLineCents = 0
+  const goods = input.lines.map(({ price, quantity, giftDiscount = 0, secondItemDiscount = 0 }) => {
     const gift = cents(giftDiscount)
-    giftCents += gift
-    const gross = cents(price) * quantity - gift
-    return { gross: gross / 100, vat: lineVatCents(gross) / 100, giftDiscount: gift / 100 }
+    const secondItem = cents(secondItemDiscount)
+    inLineCents += gift + secondItem
+    const gross = cents(price) * quantity - gift - secondItem
+    return { gross: gross / 100, vat: lineVatCents(gross) / 100, giftDiscount: gift / 100, secondItemDiscount: secondItem / 100 }
   })
-  const discount = giftCents - cents(input.discount)
+  const discount = inLineCents - cents(input.discount)
   const delivery = cents(input.delivery)
   const bonus = 0 - cents(pointsToEuros(input.bonusSpent ?? 0))
   const gross = goods.reduce((sum, line) => sum + cents(line.gross), 0) + discount + delivery + bonus
@@ -108,14 +111,25 @@ export function calculateVatForModel(model: NewOrderVatModel, input: Parameters<
 export type GiftSplit = {
   lineDiscounts?: ReadonlyArray<{ index: number; campaignId: string; discount: number }>
   giftRules?: ReadonlyArray<{ index: number; rules: ReadonlyArray<{ campaignId: string }> }>
+  lineTerms?: ReadonlyArray<{ index: number; terms: ReadonlyArray<{ type: string; campaignId: string }> }>
 }
 
-/** Discount of the gift campaigns on every line of a priced order, in euros. */
-export function giftLineDiscounts(count: number, lineDiscounts: GiftSplit['lineDiscounts'], giftRules: GiftSplit['giftRules']): number[] {
-  const gifts = new Set((giftRules ?? []).flatMap(({ rules }) => rules.map(({ campaignId }) => campaignId)))
-  const result = Array.from({ length: count }, () => 0)
-  for (const { index, campaignId, discount } of lineDiscounts ?? []) {
-    if (gifts.has(campaignId) && index >= 0 && index < count) result[index] = (cents(result[index]) + cents(discount)) / 100
+/**
+ * Discounts inside every line of a priced order, in euros: gift campaigns and the second item at a discount.
+ * A line with a campaign discount but no conditions is a second-item line: of all campaign results, only a
+ * second-item split leaves its conditions out (see withCampaignSplit and the order edit, which reads it so).
+ */
+export function inLineDiscounts(count: number, split: GiftSplit): Array<Required<Pick<VatLine, 'giftDiscount' | 'secondItemDiscount'>>> {
+  const result = Array.from({ length: count }, () => ({ giftDiscount: 0, secondItemDiscount: 0 }))
+  for (const { index, campaignId, discount } of split.lineDiscounts ?? []) {
+    if (index < 0 || index >= count) continue
+    const rules = split.giftRules?.filter((line) => line.index === index).flatMap((line) => line.rules) ?? []
+    const terms = split.lineTerms?.filter((line) => line.index === index).flatMap((line) => line.terms) ?? []
+    const line = result[index]
+    if (rules.some((rule) => rule.campaignId === campaignId)) line.giftDiscount = (cents(line.giftDiscount) + cents(discount)) / 100
+    else if (rules.length + terms.length === 0 || terms.some((term) => term.type === 'second_item' && term.campaignId === campaignId)) {
+      line.secondItemDiscount = (cents(line.secondItemDiscount) + cents(discount)) / 100
+    }
   }
   return result
 }
@@ -125,6 +139,7 @@ type StoredLine = {
   promotionId?: string
   promotions?: ReadonlyArray<{ campaignId: string; discount: number }>
   promotionRules?: ReadonlyArray<{ campaignId: string }>
+  promotionTerms?: ReadonlyArray<{ type: string; campaignId: string }>
 }
 
 /** Gift discount of a stored order line (see withCampaignSplit): the part of its discount that gift campaigns give. */
@@ -137,6 +152,22 @@ export function giftDiscountOf(line: StoredLine): number {
   return line.promotionId && gifts.has(line.promotionId) ? line.promotionDiscount ?? 0 : 0
 }
 
+/** Second-item discount of a stored order line, read like inLineDiscounts reads a priced order. */
+export function secondItemDiscountOf(line: StoredLine): number {
+  if (!line.promotionRules?.length && !line.promotionTerms?.length) return line.promotionId ? line.promotionDiscount ?? 0 : 0
+  const secondItem = new Set((line.promotionTerms ?? []).filter(({ type }) => type === 'second_item').map(({ campaignId }) => campaignId))
+  if (secondItem.size === 0) return 0
+  if (line.promotions?.length) {
+    return line.promotions.reduce((sum, { campaignId, discount }) => sum + (secondItem.has(campaignId) ? cents(discount) : 0), 0) / 100
+  }
+  return line.promotionId && secondItem.has(line.promotionId) ? line.promotionDiscount ?? 0 : 0
+}
+
+/** A stored order line as a VAT line. */
+export function storedVatLine(item: StoredLine & { price: number; quantity: number }): VatLine {
+  return { price: item.price, quantity: item.quantity, giftDiscount: giftDiscountOf(item), secondItemDiscount: secondItemDiscountOf(item) }
+}
+
 type StoredOrder = OrderTotals & VatOrigin & {
   paymentProvider?: string | null
   paymentMethod: string
@@ -146,7 +177,7 @@ type StoredOrder = OrderTotals & VatOrigin & {
 /** VAT of a stored order by the stage 3 rules, from its own lines. */
 export function storedVatBreakdown(order: StoredOrder): VatBreakdown {
   return calculateVatBreakdown({
-    lines: (order.items ?? []).map((item) => ({ price: item.price, quantity: item.quantity, giftDiscount: giftDiscountOf(item) })),
+    lines: (order.items ?? []).map(storedVatLine),
     discount: order.discount,
     delivery: order.delivery,
     bonusSpent: order.bonusSpent,

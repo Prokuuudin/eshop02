@@ -190,6 +190,7 @@ export default function InvoiceViewer({ invoice, onClose, onRecordPayment }: Inv
                         {item.quantity} × {formatPrice(item.unitPrice)}
                       </p>
                       {!!breakdown?.goods[idx]?.giftDiscount && <p className="text-muted-foreground">{t('account.invoiceViewer.giftDiscount')} {formatPrice(-breakdown.goods[idx].giftDiscount)}</p>}
+                      {!!breakdown?.goods[idx]?.secondItemDiscount && <p className="text-muted-foreground">{t('account.invoiceViewer.secondItemDiscount')} {formatPrice(-breakdown.goods[idx].secondItemDiscount)}</p>}
                     </div>
                     <p className="font-medium">{formatPrice(breakdown?.goods[idx]?.gross ?? item.total)}</p>
                   </div>

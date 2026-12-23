@@ -8,7 +8,7 @@ type CheckoutPromoItem = {
 };
 
 /** Indexes in the gift fields refer to the evaluated items. */
-export type CampaignOffer = Pick<CampaignResult, 'discount' | 'freeShipping' | 'campaignName' | 'lineDiscounts' | 'giftRules' | 'giftHints'>;
+export type CampaignOffer = Pick<CampaignResult, 'discount' | 'freeShipping' | 'campaignName' | 'lineDiscounts' | 'giftRules' | 'lineTerms' | 'giftHints'>;
 
 export type PromoValidation = {
     valid: boolean;
@@ -35,6 +35,7 @@ export async function evaluateCampaignOffer(
         campaignName: result.campaignName,
         ...(Array.isArray(result.lineDiscounts) ? { lineDiscounts: result.lineDiscounts } : {}),
         ...(Array.isArray(result.giftRules) ? { giftRules: result.giftRules } : {}),
+        ...(Array.isArray(result.lineTerms) ? { lineTerms: result.lineTerms } : {}),
         ...(Array.isArray(result.giftHints) ? { giftHints: result.giftHints } : {}),
     };
 }

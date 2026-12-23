@@ -452,6 +452,7 @@ const lvAccount: Record<string, string> = {
   'account.invoiceViewer.lineVat': 'PVN',
   'account.invoiceViewer.roundingVat': 'PVN noapaļošanas korekcija:',
   'account.invoiceViewer.giftDiscount': 'Dāvana, 100% atlaide:',
+  'account.invoiceViewer.secondItemDiscount': 'Otrā prece ar atlaidi:',
   'account.invoiceViewer.totalToPay': 'Kopa jamaksa:',
   'account.invoiceViewer.remainingToPay': 'Atlikums apmaksai:',
   'account.invoiceViewer.alreadyPaid': 'Jau apmaksats:',

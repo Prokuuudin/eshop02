@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { pointsToEuros } from './bonus-program'
-import { calculateOrderVat, calculateVatBreakdown, extractVat, giftLineDiscounts, giftDiscountOf, lineVatCents, orderVat } from './tax'
+import { calculateOrderVat, calculateVatBreakdown, extractVat, giftDiscountOf, inLineDiscounts, lineVatCents, orderVat, secondItemDiscountOf, storedVatBreakdown } from './tax'
 import { toCents } from './second-item-discount'
 
 const order = (amounts: { subtotal: number; discount?: number; delivery?: number; bonusSpent?: number; tax?: number; total?: number }) => {
@@ -48,7 +48,7 @@ describe('orderVat', () => {
 })
 
 /** Lines of an order as GrinS books them (stage 3). */
-const line = (price: number, quantity = 1, giftDiscount = 0) => ({ price, quantity, giftDiscount })
+const line = (price: number, quantity = 1, giftDiscount = 0, secondItemDiscount = 0) => ({ price, quantity, giftDiscount, secondItemDiscount })
 
 describe('lineVatCents', () => {
   it.each([[1800, 312], [-500, -87], [399, 69], [297, 52], [0, 0], [1, 0], [-1, 0], [12100, 2100]])('of %i cents is %i', (cents, vat) => {
@@ -68,6 +68,9 @@ describe('calculateOrderVat: VAT of every line, added up', () => {
     ['8. an order staff entered', { lines: [line(121)] }, 21],
     ['2+1, points and delivery together', { lines: [line(9, 3, 9), line(4.5)], discount: 9, delivery: 3.99, bonusSpent: 500 }, 3.72],
     ['a gift next to an order discount', { lines: [line(9, 3, 9), line(9.99)], discount: 10 }, 4.68],
+    ['9. the second item at 50% is a discount inside its line, not ATL', { lines: [line(12.5, 2, 0, 6.25)], discount: 6.25 }, 3.25],
+    ['10. a promo code is one ATL line', { lines: [line(12.5, 2)], discount: 6.25 }, 3.26],
+    ['11. a second item next to a percentage campaign, which stays ATL', { lines: [line(12.5, 2, 0, 6.25), line(10)], discount: 7.25 }, 4.82],
   ])('%s', (_, input, vat) => {
     expect(calculateOrderVat({ discount: 0, delivery: 0, ...input })).toBe(vat)
   })
@@ -81,14 +84,36 @@ describe('calculateOrderVat: VAT of every line, added up', () => {
   })
 })
 
-describe('gift discounts', () => {
+describe('discounts inside the lines', () => {
   const giftRule = (campaignId: string) => ({ campaignId, giftMechanic: 'same_product', buyQuantity: 2, getQuantity: 1 }) as never
+  const term = (type: 'percent' | 'second_item', campaignId: string) => ({ type, campaignId })
   it('come from the campaign lines that are gifts', () => {
-    expect(giftLineDiscounts(2, [
-      { index: 0, campaignId: 'gift', discount: 9 },
-      { index: 1, campaignId: 'percent', discount: 1 },
-    ], [{ index: 0, rules: [giftRule('gift')] }])).toEqual([9, 0])
-    expect(giftLineDiscounts(1, undefined, undefined)).toEqual([0])
+    expect(inLineDiscounts(2, {
+      lineDiscounts: [{ index: 0, campaignId: 'gift', discount: 9 }, { index: 1, campaignId: 'percent', discount: 1 }],
+      giftRules: [{ index: 0, rules: [giftRule('gift')] }],
+      lineTerms: [{ index: 1, terms: [term('percent', 'percent')] }],
+    })).toEqual([{ giftDiscount: 9, secondItemDiscount: 0 }, { giftDiscount: 0, secondItemDiscount: 0 }])
+    expect(inLineDiscounts(1, {})).toEqual([{ giftDiscount: 0, secondItemDiscount: 0 }])
+  })
+  it('come from second-item lines, with their conditions or without them (a second-item campaign alone)', () => {
+    expect(inLineDiscounts(2, { lineDiscounts: [{ index: 0, campaignId: 'second', discount: 6.25 }] }))
+      .toEqual([{ giftDiscount: 0, secondItemDiscount: 6.25 }, { giftDiscount: 0, secondItemDiscount: 0 }])
+    expect(inLineDiscounts(2, {
+      lineDiscounts: [{ index: 0, campaignId: 'second', discount: 6.25 }, { index: 1, campaignId: 'percent', discount: 1 }],
+      lineTerms: [{ index: 0, terms: [term('second_item', 'second')] }, { index: 1, terms: [term('percent', 'percent')] }],
+    })).toEqual([{ giftDiscount: 0, secondItemDiscount: 6.25 }, { giftDiscount: 0, secondItemDiscount: 0 }])
+  })
+  it('read a stored second-item line back like a priced one', () => {
+    expect(secondItemDiscountOf({ promotionDiscount: 6.25, promotionId: 'second' })).toBe(6.25)
+    expect(secondItemDiscountOf({ promotionDiscount: 1.5 })).toBe(0)
+    expect(secondItemDiscountOf({ promotionDiscount: 7.25, promotions: [{ campaignId: 'second', discount: 6.25 }, { campaignId: 'percent', discount: 1 }], promotionTerms: [term('second_item', 'second'), term('percent', 'percent')] })).toBe(6.25)
+    expect(secondItemDiscountOf({ promotionDiscount: 1, promotionId: 'percent', promotionTerms: [term('percent', 'percent')] })).toBe(0)
+    expect(secondItemDiscountOf({ promotionDiscount: 9, promotionId: 'gift', promotionRules: [giftRule('gift')] })).toBe(0)
+  })
+  it('give a stored order the VAT it was placed with', () => {
+    const items = [{ price: 12.5, quantity: 2, promotionDiscount: 6.25, promotionId: 'second' }]
+    expect(storedVatBreakdown({ paymentMethod: 'bank', subtotal: 25, discount: 6.25, delivery: 0, tax: 3.25, total: 18.75, items }))
+      .toMatchObject({ vat: 3.25, goods: [{ gross: 18.75, secondItemDiscount: 6.25 }], discount: { gross: 0, vat: 0 } })
   })
   it('are read back from a stored line', () => {
     expect(giftDiscountOf({ promotionDiscount: 9, promotionId: 'gift', promotionRules: [giftRule('gift')] })).toBe(9)

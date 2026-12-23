@@ -1,7 +1,7 @@
 import type { DeliveryMethod } from '@/lib/orders-store';
 import { calcEarnedPointsForPayment, eurosToPoints, pointsToEuros, type BonusLineItem, type PaymentEarnConfig } from '@/lib/bonus-program';
 import { calcDeliveryFee } from '@/lib/delivery';
-import { calculateVatForModel, giftLineDiscounts, type GiftSplit, type NewOrderVatModel } from '@/lib/tax';
+import { calculateVatForModel, inLineDiscounts, type GiftSplit, type NewOrderVatModel } from '@/lib/tax';
 
 type CheckoutTotalsInput = {
     subtotal: number;
@@ -9,9 +9,10 @@ type CheckoutTotalsInput = {
     appliedPromo: string | undefined;
     appliedPromoDiscountPct: number | null;
     campaignDiscount: number;
-    /** Per-line split of the campaigns, to keep the free units of a gift inside their lines. */
+    /** Per-line split of the campaigns, to keep gifts and second items inside their lines. */
     campaignLineDiscounts?: GiftSplit['lineDiscounts'];
     campaignGiftRules?: GiftSplit['giftRules'];
+    campaignLineTerms?: GiftSplit['lineTerms'];
     freeShipping: boolean;
     country?: import('@/lib/delivery').DeliveryCountry;
     shippingSettings?: import('@/lib/commerce-settings').CommerceSettings;
@@ -60,10 +61,12 @@ export function calculateCheckoutTotals(input: CheckoutTotalsInput): {
     // Catalog prices include VAT: taxAmount is informational, the VAT the server stores with the order
     // (lib/server-pricing.ts). The server takes the promo code when it is at least the campaign discount.
     const usePromo = promoDiscount > 0 && promoDiscount >= input.campaignDiscount;
-    const gifts = usePromo ? [] : giftLineDiscounts(input.earnItems.length, input.campaignLineDiscounts, input.campaignGiftRules);
+    const inLine = usePromo ? [] : inLineDiscounts(input.earnItems.length, {
+        lineDiscounts: input.campaignLineDiscounts, giftRules: input.campaignGiftRules, lineTerms: input.campaignLineTerms,
+    });
     const taxAmount = calculateVatForModel(input.vatModel, {
         subtotal: input.subtotal,
-        lines: input.earnItems.map((item, index) => ({ price: item.price, quantity: item.quantity, giftDiscount: gifts[index] })),
+        lines: input.earnItems.map((item, index) => ({ price: item.price, quantity: item.quantity, ...inLine[index] })),
         discount,
         delivery: deliveryFee,
         bonusSpent: bonusSpentPoints,

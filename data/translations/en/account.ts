@@ -452,6 +452,7 @@ const enAccount: Record<string, string> = {
   'account.invoiceViewer.lineVat': 'VAT',
   'account.invoiceViewer.roundingVat': 'VAT rounding adjustment:',
   'account.invoiceViewer.giftDiscount': 'Gift, 100% discount:',
+  'account.invoiceViewer.secondItemDiscount': 'Second item at a discount:',
   'account.invoiceViewer.totalToPay': 'Total to pay:',
   'account.invoiceViewer.remainingToPay': 'Remaining to pay:',
   'account.invoiceViewer.alreadyPaid': 'Already paid:',

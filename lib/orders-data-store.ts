@@ -10,7 +10,7 @@ import type { Order as PrismaOrder } from '@/generated/prisma/client'
 import type { ServerUser } from '@/lib/server-auth'
 import { toNum } from '@/lib/decimal'
 import type { ExtendedTransactionClient } from '@/lib/prisma'
-import { calculateOrderVat, extractVat, giftDiscountOf, resolveVatModel } from '@/lib/tax'
+import { calculateOrderVat, extractVat, resolveVatModel, storedVatLine } from '@/lib/tax'
 import { appendServerAudit } from '@/lib/server-audit'
 import { consumeBonusLots, expireBonusPoints } from '@/lib/bonus-ledger'
 import { lockOrderBonusUser, reconcileOrderBonus } from '@/lib/order-bonus'
@@ -696,7 +696,7 @@ export async function updateServerOrderByAdmin(
       throw new AdminOrderUpdateError('Spent bonus points exceed the new order total', 'bonus_spend_exceeds_total')
     }
     const tax = vatModel === 'lines'
-      ? calculateOrderVat({ lines: items.map((item) => ({ price: item.price, quantity: item.quantity, giftDiscount: giftDiscountOf(item) })), discount, delivery, bonusSpent })
+      ? calculateOrderVat({ lines: items.map(storedVatLine), discount, delivery, bonusSpent })
       : extractVat(subtotal - discount)
     if (vatModel === 'lines') {
       // The migration protects financial writes from an older rollback release.

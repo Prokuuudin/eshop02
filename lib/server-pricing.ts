@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma'
 import type { ExtendedTransactionClient } from '@/lib/prisma'
 import { calculatePrice } from '@/lib/customer-segmentation'
 import { calculateDiscount } from '@/lib/promo-codes'
-import { calculateVatForModel, giftLineDiscounts, NEW_ORDER_VAT_MODEL, type NewOrderVatModel } from '@/lib/tax'
+import { calculateVatForModel, inLineDiscounts, NEW_ORDER_VAT_MODEL, type NewOrderVatModel } from '@/lib/tax'
 import { calcEarnedPointsForPayment, pointsToEuros, eurosToPoints } from '@/lib/bonus-program'
 import { calcDeliveryFee } from '@/lib/delivery'
 import { getBonusProgramConfig } from '@/lib/bonus-config-server-store'
@@ -368,12 +368,12 @@ export async function recomputeOrderPricing(input: RecomputeInput, db: PricingDb
   }
 
   const total = Math.max(0, Math.round((grandTotal - pointsToEuros(bonusSpent)) * 100) / 100)
-  // VAT is informational. Use the fixed writer model for new orders; gifts, delivery and points
-  // affect line VAT only in the primary release.
-  const gifts = usePromo ? [] : giftLineDiscounts(items.length, campaign.lineDiscounts, campaign.giftRules)
+  // VAT is informational. Use the fixed writer model for new orders; gifts, second items, delivery and
+  // points affect line VAT only in the primary release.
+  const inLine = usePromo ? [] : inLineDiscounts(items.length, campaign)
   const tax = calculateVatForModel(vatModel, {
     subtotal,
-    lines: items.map((item, index) => ({ price: item.price, quantity: item.quantity, giftDiscount: gifts[index] })),
+    lines: items.map((item, index) => ({ price: item.price, quantity: item.quantity, ...inLine[index] })),
     discount,
     delivery,
     bonusSpent,

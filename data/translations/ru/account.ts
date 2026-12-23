@@ -452,6 +452,7 @@ const ruAccount: Record<string, string> = {
   'account.invoiceViewer.lineVat': 'НДС',
   'account.invoiceViewer.roundingVat': 'Корректировка округления НДС:',
   'account.invoiceViewer.giftDiscount': 'Подарок, скидка 100%:',
+  'account.invoiceViewer.secondItemDiscount': 'Второй товар со скидкой:',
   'account.invoiceViewer.totalToPay': 'Итого к оплате:',
   'account.invoiceViewer.remainingToPay': 'Остаток к оплате:',
   'account.invoiceViewer.alreadyPaid': 'Уже оплачено:',

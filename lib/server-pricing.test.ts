@@ -681,6 +681,18 @@ describe('recomputeOrderPricing — second_item_discount campaigns', () => {
     expect(r.promoApplied).toBe(false)
   })
 
+  it('keeps the second-item discount inside its line for the VAT (rules of 23.12.2026), unlike a promo code', async () => {
+    productFindManyMock.mockResolvedValue([row('a', 12.5)])
+    promoCodeFindFirstMock.mockResolvedValue(null)
+    campaigns(secondItem)
+    const second = await recomputeOrderPricing({ items: [{ id: 'a', quantity: 2 }], deliveryMethod: 'pickup', userBonusBalance: null })
+    expect(second).toMatchObject({ discount: 6.25, total: 18.75, tax: 3.25 }) // VAT of the line 18.75; as an ATL line it would be 3.26
+    promoCodeFindFirstMock.mockResolvedValue(promo(25))
+    campaigns()
+    const code = await recomputeOrderPricing({ items: [{ id: 'a', quantity: 2 }], promoCode: 'SALE', deliveryMethod: 'pickup', userBonusBalance: null })
+    expect(code).toMatchObject({ discount: 6.25, total: 18.75, tax: 3.26, promoApplied: true })
+  })
+
   it('applies to the post-bulk-tier unit price', async () => {
     productFindManyMock.mockResolvedValue([row('a', 10, { bulkPricingTiers: [{ quantity: 4, pricePerUnit: 8 }] })])
     promoCodeFindFirstMock.mockResolvedValue(null)

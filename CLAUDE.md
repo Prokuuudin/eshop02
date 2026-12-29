@@ -50,6 +50,19 @@ Proportional to real risk:
 * **After review fixes:** verify the delta, not the whole project, unless the fix touches shared or critical code.
 * Do not rerun expensive checks without relevant changes. Never claim success without passing verification.
 
+## Code conventions
+
+* Before changing pages, components, styles, forms or API routes read [`.instructions.md`](./.instructions.md) and use the global `web-standards` skill for general web rules. Reuse `components/ui` and existing helpers before writing new ones.
+* Project skills live in [`.claude/skills/`](./.claude/skills/). An agent that does not load them itself opens the matching `SKILL.md` when the task fits its description.
+
+## Known agent mistakes
+
+A mistake that repeats, or that a later session would repeat, gets one line here; drop it once a check catches it.
+
+* 2026-08-17: a new test file overwrote an existing one and lost 11 tests → check that the path is free before creating a file, and compare the test count before and after.
+* 2026-09-11: raw `<select>` and checkboxes in new admin code → use `components/ui`.
+* 2026-10-21, repeated 2026-12-09: UTC timestamps without a time zone, read by raw `pg` on a Riga machine, looked hours off and led to false incident reports → select `col::text` or run Node with `TZ=UTC`.
+
 ## Domain rules
 
 * **Security:** separate exploitable vulnerability / architectural weakness / defense-in-depth / code quality; "critical" needs a realistic attack or failure path. Never weaken auth, authorization, CSRF, rate limiting, validation, security headers, payment verification or data protection.
